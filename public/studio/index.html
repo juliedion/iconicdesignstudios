@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0F2742" />
+    <title>Studio — Iconic Design Studios</title>
+    <link rel="icon" type="image/svg+xml" href="/iconic-favicon.svg?v=7" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Raleway:wght@500;600&family=Poppins:wght@300;400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/studio/studio.css?v=1" />
+    <script src="/studio/studio.js?v=2" defer></script>
+  </head>
+  <body>
+    <div class="boot" id="boot" aria-live="polite">Loading Studio…</div>
+
+    <!-- Sign in -->
+    <main class="login" id="login-view" hidden>
+      <form class="login-card" id="login-form" novalidate>
+        <div class="wordmark"><span class="wordmark-main">ICONIC</span><span class="wordmark-sub"><span class="rule"></span>STUDIO<span class="rule"></span></span></div>
+        <h1>Sign in</h1>
+        <p class="muted" id="login-note">Private dashboard for Iconic Design Studios.</p>
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256" />
+        <button class="btn btn-primary" type="submit" id="login-submit">Sign in</button>
+        <p class="form-error" id="login-error" role="alert"></p>
+      </form>
+    </main>
+
+    <!-- App -->
+    <div class="app" id="app-view" hidden>
+      <aside class="sidebar">
+        <div class="wordmark light"><span class="wordmark-main">ICONIC</span><span class="wordmark-sub"><span class="rule"></span>STUDIO<span class="rule"></span></span></div>
+        <nav class="nav" aria-label="Studio">
+          <a href="/studio" data-view="overview">Overview</a>
+          <a href="/studio/catalog" data-view="catalog">Yoycol catalog</a>
+          <a href="/studio/selections" data-view="selections">Selections <span class="badge" id="selection-count">0</span></a>
+        </nav>
+        <p class="nav-heading">Coming next</p>
+        <ul class="nav-soon">
+          <li>Trend Research</li><li>Categories</li><li>Design Generator</li><li>Design Library</li><li>Product Builder</li>
+          <li>Personalization</li><li>Pricing</li><li>Shopify</li><li>Automation</li><li>Settings</li>
+        </ul>
+        <div class="sidebar-foot">
+          <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
+          <button type="button" class="link-btn" id="logout">Sign out</button>
+        </div>
+      </aside>
+
+      <div class="main">
+        <header class="topbar">
+          <h1 id="view-title">Overview</h1>
+          <span class="pill" id="conn-pill" data-state="unknown">Yoycol: not checked</span>
+        </header>
+
+        <!-- Overview -->
+        <section class="view" id="view-overview" aria-labelledby="view-title">
+          <div class="cards">
+            <article class="card">
+              <h2>Yoycol connection</h2>
+              <p class="muted" id="conn-summary">Run a live test of your API keys.</p>
+              <dl class="facts" id="conn-facts"></dl>
+              <button class="btn btn-primary" type="button" id="test-connection">Test connection</button>
+            </article>
+            <article class="card">
+              <h2>Catalog</h2>
+              <dl class="facts" id="catalog-facts"><dt>Status</dt><dd>Not synced yet</dd></dl>
+              <a class="btn" href="/studio/catalog" data-view="catalog">Browse catalog</a>
+            </article>
+            <article class="card">
+              <h2>Shipping levels</h2>
+              <ul class="plain-list" id="shipping-levels"><li class="muted">Appears after a connection test.</li></ul>
+            </article>
+            <article class="card card-note">
+              <h2>Read-only mode</h2>
+              <p>This dashboard can browse Yoycol but <strong>cannot</strong> create designs, publish products, submit orders or make payments. Those arrive in later phases, each behind your approval.</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Catalog -->
+        <section class="view" id="view-catalog" hidden>
+          <div class="catalog-toolbar">
+            <label class="search"><span class="sr-only">Search products</span><input type="search" id="catalog-search" placeholder="Search Yoycol products…" autocomplete="off" /></label>
+            <label class="select-label">Sort
+              <select id="catalog-sort">
+                <option value="category">Category</option>
+                <option value="name">Name A–Z</option>
+                <option value="newest">Recently updated</option>
+                <option value="variants">Most variants</option>
+              </select>
+            </label>
+            <button class="btn" type="button" id="sync-catalog">Sync catalog</button>
+            <span class="muted small" id="sync-meta"></span>
+          </div>
+          <div class="catalog-layout">
+            <aside class="filters" aria-label="Filters">
+              <div class="filter-block">
+                <h3>Categories</h3>
+                <div id="filter-categories"></div>
+              </div>
+              <div class="filter-block">
+                <h3>Print areas</h3>
+                <div id="filter-placements" class="checks"></div>
+              </div>
+              <div class="filter-block">
+                <h3>Show</h3>
+                <label class="check"><input type="checkbox" id="filter-aop" /> All-over print only</label>
+                <label class="check"><input type="checkbox" id="filter-sellable" checked /> Sellable only</label>
+                <label class="check"><input type="checkbox" id="filter-selected" /> My selections only</label>
+              </div>
+              <button class="link-btn" type="button" id="clear-filters">Clear filters</button>
+            </aside>
+            <div class="results">
+              <p class="result-count" id="result-count" aria-live="polite"></p>
+              <div class="grid" id="product-grid"></div>
+              <button class="btn" type="button" id="load-more" hidden>Show more</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Selections -->
+        <section class="view" id="view-selections" hidden>
+          <p class="muted">Products you've picked to customize. Saved in this browser for now; they'll move to the Studio database in the next phase.</p>
+          <div class="grid" id="selection-grid"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="overlay" id="overlay" hidden></div>
+    <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+      <div class="drawer-head">
+        <div>
+          <p class="eyebrow" id="drawer-eyebrow"></p>
+          <h2 id="drawer-title">Product</h2>
+        </div>
+        <button class="close" type="button" id="drawer-close" aria-label="Close product details">×</button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

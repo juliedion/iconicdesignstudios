@@ -4,12 +4,55 @@
   "outputDirectory": "public",
   "rewrites": [
     {
+      "source": "/api/studio/:path*",
+      "destination": "/api/studio?path=:path*"
+    },
+    {
+      "source": "/studio",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/studio/catalog",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/studio/selections",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/products/:handle",
       "destination": "/index.html"
     },
     {
       "source": "/collections/:slug",
       "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/studio(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        }
+      ]
     }
   ]
 }

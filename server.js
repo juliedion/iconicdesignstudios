@@ -4,8 +4,17 @@ const http = require("node:http");
 const path = require("node:path");
 const { readFile } = require("node:fs/promises");
 
+const { handleStudioRequest } = require("./studio/routes");
+
 const PUBLIC_ROOT = path.join(__dirname, "public");
 const MAX_BODY_BYTES = 64 * 1024;
+// Keep in sync with the /studio headers in vercel.json.
+const STUDIO_PAGE_HEADERS = {
+  "X-Robots-Tag": "noindex, nofollow",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+};
 const PUBLIC_FILES = new Map([
   ["/", "index.html"],
   ["/index.html", "index.html"],
@@ -15,6 +24,13 @@ const PUBLIC_FILES = new Map([
   ["/iconic-favicon.png", "iconic-favicon.png"],
   ["/iconic-favicon.svg", "iconic-favicon.svg"],
   ["/iconic-studios-logo.png", "iconic-studios-logo.png"],
+  ["/studio", "studio/index.html"],
+  ["/studio/", "studio/index.html"],
+  ["/studio/catalog", "studio/index.html"],
+  ["/studio/selections", "studio/index.html"],
+  ["/studio/index.html", "studio/index.html"],
+  ["/studio/studio.css", "studio/studio.css"],
+  ["/studio/studio.js", "studio/studio.js"],
   ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "personalized", "rhinestone-earrings"]
     .map((name) => [`/images/${name}.jpg`, `images/${name}.jpg`])
 ]);
@@ -264,6 +280,10 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
     response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     const url = new URL(request.url, "http://localhost");
     try {
+      if (url.pathname === "/api/studio" || url.pathname.startsWith("/api/studio/")) {
+        await handleStudioRequest(request, response, url, env, fetchImpl);
+        return;
+      }
       if (url.pathname.startsWith("/api/")) {
         await handleApi(request, response, url, env, fetchImpl);
         return;
@@ -273,9 +293,11 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
         || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null);
       if (!file) throw new HttpError(404, "Not found.");
       const content = await readFile(path.join(PUBLIC_ROOT, file));
+      const isStudio = file.startsWith("studio/");
       response.writeHead(200, {
         "Content-Type": contentType(file),
-        "Cache-Control": file === "index.html" ? "no-cache" : "public, max-age=300"
+        "Cache-Control": isStudio ? "no-store" : file === "index.html" ? "no-cache" : "public, max-age=300",
+        ...(isStudio ? STUDIO_PAGE_HEADERS : {})
       });
       response.end(request.method === "HEAD" ? undefined : content);
     } catch (error) {

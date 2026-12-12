@@ -7,7 +7,9 @@
     "start": "node server.js",
     "start:local": "node --env-file=.env server.js",
     "test": "node --test",
-    "verify": "node --env-file=.env scripts/verify-shopify.js"
+    "verify": "node --env-file=.env scripts/verify-shopify.js",
+    "studio:setup": "node scripts/studio-setup.js",
+    "yoycol:check": "node --env-file=.env scripts/yoycol-check.js"
   },
   "engines": {
     "node": "24.x"

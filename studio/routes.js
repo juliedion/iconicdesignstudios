@@ -1,0 +1,228 @@
+"use strict";
+
+const auth = require("./auth");
+const { createYoycolClient, readCredentials, YoycolError } = require("./yoycol");
+const { getCatalog, summarizeVariants, normalizeProduct } = require("./catalog");
+
+const MAX_BODY_BYTES = 8 * 1024;
+const loginLimiter = auth.createLoginLimiter();
+
+class StudioError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function send(response, status, payload, extraHeaders = {}) {
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow",
+    "X-Content-Type-Options": "nosniff",
+    ...extraHeaders
+  });
+  response.end(JSON.stringify(payload));
+}
+
+async function readJson(request) {
+  if (request.body && typeof request.body === "object") return request.body;
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new StudioError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new StudioError(400, "Request body must be valid JSON.");
+  }
+}
+
+// Reject cross-site POSTs (in addition to SameSite=Strict cookies).
+function assertSameOrigin(request) {
+  const origin = request.headers.origin;
+  const host = request.headers["x-forwarded-host"] || request.headers.host;
+  if (!origin) return;
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    throw new StudioError(403, "Request origin is not allowed.");
+  }
+  if (originHost !== host) throw new StudioError(403, "Request origin is not allowed.");
+}
+
+function yoycolClient(env, fetchImpl) {
+  const credentials = readCredentials(env);
+  if (!credentials) throw new StudioError(503, "Yoycol API keys are not configured. Add YOYCOL_ACCESS_KEY and YOYCOL_SECRET_KEY.");
+  return createYoycolClient({ ...credentials, fetchImpl });
+}
+
+function studioPath(url) {
+  if (url.pathname.startsWith("/api/studio/")) return url.pathname.slice("/api/studio".length);
+  const rewritten = url.searchParams.get("path");
+  return rewritten ? `/${rewritten.replace(/^\/+/, "")}` : "/";
+}
+
+async function handleStudioApi(request, response, url, env = process.env, fetchImpl = fetch) {
+  const route = studioPath(url);
+  const method = request.method;
+  const authConfig = auth.readAuthConfig(env);
+
+  if (method === "GET" && route === "/session") {
+    return send(response, 200, {
+      authenticated: auth.isAuthenticated(request, env),
+      configured: { login: authConfig.configured, yoycol: Boolean(readCredentials(env)) }
+    });
+  }
+
+  if (method === "POST" && route === "/login") {
+    assertSameOrigin(request);
+    if (!authConfig.configured) throw new StudioError(503, "Studio login is not set up yet. Run npm run studio:setup.");
+    const key = auth.clientKey(request);
+    if (loginLimiter.isBlocked(key)) throw new StudioError(429, "Too many sign-in attempts. Try again in 15 minutes.");
+    const body = await readJson(request);
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!password || password.length > 256 || !auth.verifyPassword(password, authConfig.passwordHash)) {
+      loginLimiter.recordFailure(key);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      throw new StudioError(401, "That password isn't right.");
+    }
+    loginLimiter.reset(key);
+    return send(response, 200, { authenticated: true }, {
+      "Set-Cookie": auth.sessionCookie(auth.createSessionToken(authConfig.sessionSecret), request)
+    });
+  }
+
+  if (method === "POST" && route === "/logout") {
+    assertSameOrigin(request);
+    return send(response, 200, { authenticated: false }, { "Set-Cookie": auth.clearedSessionCookie(request) });
+  }
+
+  // Everything below requires a signed-in session.
+  if (!auth.isAuthenticated(request, env)) throw new StudioError(401, "Please sign in.");
+  if (method !== "GET") throw new StudioError(405, "This dashboard is read-only for now.");
+
+  if (route === "/yoycol/status") {
+    const client = yoycolClient(env, fetchImpl);
+    const started = Date.now();
+    const [levels, firstPage] = await Promise.all([client.listShippingLevels(), client.listProducts({ page: 1, size: 1 })]);
+    return send(response, 200, {
+      ok: true,
+      latencyMs: Date.now() - started,
+      checkedAt: new Date().toISOString(),
+      sampleProduct: firstPage?.records?.[0] ? normalizeProduct(firstPage.records[0]).name : null,
+      shippingLevels: (levels || []).map((level) => ({ code: level.code, name: level.enName, description: level.enDescription }))
+    });
+  }
+
+  if (route === "/yoycol/catalog") {
+    const catalog = await getCatalog(yoycolClient(env, fetchImpl), { refresh: url.searchParams.get("refresh") === "1" });
+    return send(response, 200, {
+      products: catalog.products,
+      facets: catalog.facets,
+      total: catalog.products.length,
+      syncedAt: new Date(catalog.syncedAt).toISOString(),
+      durationMs: catalog.durationMs,
+      cached: catalog.cached
+    });
+  }
+
+  const productMatch = route.match(/^\/yoycol\/products\/(\d{1,20})$/);
+  if (productMatch) {
+    const client = yoycolClient(env, fetchImpl);
+    const detail = await client.getProduct(productMatch[1], { includeVariants: true });
+    if (!detail?.product) throw new StudioError(404, "Product not found.");
+    const product = normalizeProduct(detail.product);
+    const [sizeGuide, templates] = await Promise.all([
+      client.getSizeGuide(productMatch[1]).catch(() => null),
+      client.listTemplates({ page: 1, size: 20, spuCode: product.spuCode }).catch(() => null)
+    ]);
+    const variants = (detail.variants || []).map((variant) => ({
+      id: variant.id,
+      skuCode: variant.skuCode,
+      color: variant.color || "",
+      colorRgb: variant.colorRgb || "",
+      size: variant.size || "",
+      price: variant.salesPrice ?? null,
+      currency: variant.currency || "USD",
+      weightKg: variant.weight ?? null,
+      sellable: variant.onlineStatus !== false
+    }));
+    return send(response, 200, {
+      product,
+      variants,
+      summary: summarizeVariants(detail.variants || []),
+      sizeGuide: sizeGuide && (sizeGuide.sizeGuide || sizeGuide.sizeExplainImage)
+        ? { type: sizeGuide.sizeGuideType, content: sizeGuide.sizeGuide || "", image: sizeGuide.sizeExplainImage || "" }
+        : null,
+      templates: (templates?.records || []).map((template) => ({
+        id: template.id,
+        designCode: template.designCode,
+        name: template.designName,
+        previewImage: template.previewImage,
+        updatedAt: template.updatedAt
+      }))
+    });
+  }
+
+  if (route === "/yoycol/shipping") {
+    const sku = String(url.searchParams.get("sku") || "").trim();
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(sku)) throw new StudioError(400, "Choose a valid variant SKU.");
+    const quotes = await yoycolClient(env, fetchImpl).getShippingQuotes(sku);
+    const regions = (quotes || []).map((region) => ({
+      code: region.regionCode,
+      name: region.regionName,
+      primary: Boolean(region.primaryRegion),
+      levels: (region.levels || [])
+        .map((level) => ({
+          code: level.levelCode,
+          name: level.levelName,
+          description: level.description,
+          firstItem: level.firstPrice,
+          additionalItem: level.additionalPrice,
+          speedRank: level.timeEffectPriority,
+          receivedWithin10Days: level.tenDaysReceiveRate,
+          receivedWithin30Days: level.thirtyDaysReceiveRate
+        }))
+        .sort((a, b) => (a.speedRank ?? 99) - (b.speedRank ?? 99))
+    })).map((region) => ({
+      ...region,
+      // Yoycol returns null prices for services that can't ship this item to the region.
+      unavailable: region.levels.filter((level) => level.firstItem === null || level.firstItem === undefined).map((level) => level.name || level.code),
+      levels: region.levels.filter((level) => level.firstItem !== null && level.firstItem !== undefined)
+    }));
+    regions.sort((a, b) => Number(b.primary) - Number(a.primary) || String(a.name).localeCompare(String(b.name)));
+    return send(response, 200, { sku, regions });
+  }
+
+  const templateMatch = route.match(/^\/yoycol\/templates\/(\d{1,20})$/);
+  if (templateMatch) {
+    return send(response, 200, { template: await yoycolClient(env, fetchImpl).getTemplate(templateMatch[1]) });
+  }
+
+  throw new StudioError(404, "Studio route not found.");
+}
+
+async function handleStudioRequest(request, response, url, env, fetchImpl) {
+  try {
+    await handleStudioApi(request, response, url, env, fetchImpl);
+  } catch (error) {
+    const status = error instanceof StudioError || error instanceof YoycolError ? error.status : 500;
+    if (status >= 500) console.error("Studio request failed:", error.message);
+    if (!response.headersSent) {
+      send(response, status, {
+        error: status === 500 ? "Unexpected server error." : error.message,
+        ...(error instanceof YoycolError && error.code ? { yoycolCode: error.code } : {})
+      });
+    } else {
+      response.end();
+    }
+  }
+}
+
+module.exports = { handleStudioApi, handleStudioRequest, StudioError };
