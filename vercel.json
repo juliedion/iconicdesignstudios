@@ -6,6 +6,10 @@
     {
       "source": "/products/:handle",
       "destination": "/index.html"
+    },
+    {
+      "source": "/collections/:slug",
+      "destination": "/index.html"
     }
   ]
 }

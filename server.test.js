@@ -23,9 +23,11 @@ test("demo mode serves the storefront and does not expose server files", async (
   const { server, origin } = await startTestServer({ env: {} });
   context.after(() => closeServer(server));
 
-  const [homepage, productPage, status, catalog, serverSource, envFile] = await Promise.all([
+  const [homepage, productPage, collectionPage, nestedPath, status, catalog, serverSource, envFile] = await Promise.all([
     fetch(`${origin}/`),
     fetch(`${origin}/products/the-everyday-tee`),
+    fetch(`${origin}/collections/shirts`),
+    fetch(`${origin}/collections/shirts/extra`),
     fetch(`${origin}/api/status`),
     fetch(`${origin}/api/catalog`),
     fetch(`${origin}/server.js`),
@@ -36,6 +38,9 @@ test("demo mode serves the storefront and does not expose server files", async (
   assert.equal((await homepage.text()).includes("Iconic Design Studios"), true);
   assert.equal(productPage.status, 200);
   assert.equal((await productPage.text()).includes("id=\"product-dialog\""), true);
+  assert.equal(collectionPage.status, 200);
+  assert.equal((await collectionPage.text()).includes("id=\"collection-title\""), true);
+  assert.equal(nestedPath.status, 404);
   assert.deepEqual(await status.json(), { configured: false });
   assert.equal(catalog.status, 503);
   assert.equal(serverSource.status, 404);

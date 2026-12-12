@@ -270,7 +270,7 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
       }
       if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
       const file = PUBLIC_FILES.get(url.pathname)
-        || (/^\/products\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null);
+        || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null);
       if (!file) throw new HttpError(404, "Not found.");
       const content = await readFile(path.join(PUBLIC_ROOT, file));
       response.writeHead(200, {

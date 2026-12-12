@@ -10,8 +10,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Raleway:wght@400;500;600&family=Poppins:wght@300;400;500&family=Yellowtail&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=32" />
-    <script src="/app.js?v=5" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=33" />
+    <script src="/app.js?v=6" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#shop">Skip to products</a>
@@ -20,11 +20,11 @@
     <header class="site-header">
       <div class="header-row">
         <nav class="main-nav" aria-label="Shop">
-          <a href="#shop" data-nav-category="All">Shop all</a>
-          <a href="#shop" data-nav-category="All">New</a>
-          <a href="#custom">Custom</a>
+          <a href="/collections/all">Shop all</a>
+          <a href="/collections/shirts">Tees &amp; hoodies</a>
+          <a href="/#custom">Custom</a>
         </nav>
-        <a class="wordmark" href="#top" aria-label="Iconic Design Studios home">
+        <a class="wordmark" href="/" aria-label="Iconic Design Studios home">
           <span class="wordmark-main">ICONIC</span>
           <span class="wordmark-sub"><span class="wordmark-rule"></span><span>DESIGN STUDIOS</span><span class="wordmark-rule"></span></span>
         </a>
@@ -40,7 +40,19 @@
     </header>
 
     <main id="top">
-      <section class="hero" aria-labelledby="page-title">
+      <section class="collection-hero" aria-labelledby="collection-title">
+        <div class="collection-inner">
+          <div class="collection-copy">
+            <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/collections/all">Shop</a><span aria-hidden="true">/</span><span id="collection-crumb" aria-current="page"></span></nav>
+            <p class="script" id="collection-note"></p>
+            <h1 id="collection-title"></h1>
+            <p class="collection-intro" id="collection-intro"></p>
+            <a class="button button-pink" href="#shop">Shop the collection</a>
+          </div>
+          <div class="collection-art"><img id="collection-image" src="" alt="" /></div>
+        </div>
+      </section>
+      <section class="hero" data-home aria-labelledby="page-title">
         <div class="sparkles" aria-hidden="true">
           <svg class="spark pink" style="--x:3%;--y:10%;--s:18px;--d:0s" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg>
           <svg class="spark" style="--x:12%;--y:93%;--s:10px;--d:1.1s" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg>
@@ -83,25 +95,25 @@
         </div>
       </section>
 
-      <section class="categories" aria-labelledby="categories-title">
+      <section class="categories" data-home aria-labelledby="categories-title">
         <div class="section-heading centered">
           <p class="script">find your favorite</p>
           <h2 id="categories-title">Shop by category</h2>
         </div>
         <div class="category-cards">
-          <a class="category-card look-navy" href="#shop" data-nav-category="shirts"><img src="/images/shirts.jpg" alt="Pink crewneck sweatshirt" loading="lazy" /><span class="card-body"><span class="card-note">Tees &amp; hoodies</span><span class="card-foot"><span class="card-name">Shirts</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-powder" href="#shop" data-nav-category="signs"><img src="/images/signs.jpg" alt="White welcome sign on a wooden wall" loading="lazy" /><span class="card-body"><span class="card-note">Home &amp; events</span><span class="card-foot"><span class="card-name">Signs</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-pink" href="#shop" data-nav-category="tumblers"><img src="/images/tumblers.jpg" alt="Pink tumbler with sliced oranges" loading="lazy" /><span class="card-body"><span class="card-note">Sip in style</span><span class="card-foot"><span class="card-name">Tumblers</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-powder" href="#shop" data-nav-category="jewelry"><img src="/images/jewelry.jpg" alt="Colorful handmade earrings on display" loading="lazy" /><span class="card-body"><span class="card-note">Clay &amp; rhinestones</span><span class="card-foot"><span class="card-name">Jewelry</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-navy" href="#shop" data-nav-category="handbags"><img src="/images/handbags.jpg" alt="Blush pink top-handle purse" loading="lazy" /><span class="card-body"><span class="card-note">Totes &amp; purses</span><span class="card-foot"><span class="card-name">Handbags</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-sand" href="#shop" data-nav-category="glassware"><img src="/images/glassware.jpg" alt="Glass of rosé wine" loading="lazy" /><span class="card-body"><span class="card-note">Cups &amp; glasses</span><span class="card-foot"><span class="card-name">Glassware</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-blush" href="#shop" data-nav-category="leather"><img src="/images/leather.jpg" alt="Leather card wallet and keychain" loading="lazy" /><span class="card-body"><span class="card-note">Handcrafted</span><span class="card-foot"><span class="card-name">Leather</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-sand" href="#shop" data-nav-category="cutting-boards"><img src="/images/cutting-boards.jpg" alt="Wooden cutting boards with lemons" loading="lazy" /><span class="card-body"><span class="card-note">For the kitchen</span><span class="card-foot"><span class="card-name">Cutting boards</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-navy" href="#shop" data-nav-category="planners"><img src="/images/planners.jpg" alt="Open pink planner on a desk" loading="lazy" /><span class="card-body"><span class="card-note">Paper goods</span><span class="card-foot"><span class="card-name">Planners &amp; notepads</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-navy" href="/collections/shirts"><img src="/images/shirts.jpg" alt="Pink crewneck sweatshirt" loading="lazy" /><span class="card-body"><span class="card-note">Tees &amp; hoodies</span><span class="card-foot"><span class="card-name">Shirts</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-powder" href="/collections/signs"><img src="/images/signs.jpg" alt="White welcome sign on a wooden wall" loading="lazy" /><span class="card-body"><span class="card-note">Home &amp; events</span><span class="card-foot"><span class="card-name">Signs</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-pink" href="/collections/tumblers"><img src="/images/tumblers.jpg" alt="Pink tumbler with sliced oranges" loading="lazy" /><span class="card-body"><span class="card-note">Sip in style</span><span class="card-foot"><span class="card-name">Tumblers</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-powder" href="/collections/jewelry"><img src="/images/jewelry.jpg" alt="Colorful handmade earrings on display" loading="lazy" /><span class="card-body"><span class="card-note">Clay &amp; rhinestones</span><span class="card-foot"><span class="card-name">Jewelry</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-navy" href="/collections/handbags"><img src="/images/handbags.jpg" alt="Blush pink top-handle purse" loading="lazy" /><span class="card-body"><span class="card-note">Totes &amp; purses</span><span class="card-foot"><span class="card-name">Handbags</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-sand" href="/collections/glassware"><img src="/images/glassware.jpg" alt="Glass of rosé wine" loading="lazy" /><span class="card-body"><span class="card-note">Cups &amp; glasses</span><span class="card-foot"><span class="card-name">Glassware</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-blush" href="/collections/leather"><img src="/images/leather.jpg" alt="Leather card wallet and keychain" loading="lazy" /><span class="card-body"><span class="card-note">Handcrafted</span><span class="card-foot"><span class="card-name">Leather</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-sand" href="/collections/cutting-boards"><img src="/images/cutting-boards.jpg" alt="Wooden cutting boards with lemons" loading="lazy" /><span class="card-body"><span class="card-note">For the kitchen</span><span class="card-foot"><span class="card-name">Cutting boards</span><span aria-hidden="true">→</span></span></span></a>
+          <a class="category-card look-navy" href="/collections/planners"><img src="/images/planners.jpg" alt="Open pink planner on a desk" loading="lazy" /><span class="card-body"><span class="card-note">Paper goods</span><span class="card-foot"><span class="card-name">Planners &amp; notepads</span><span aria-hidden="true">→</span></span></span></a>
         </div>
       </section>
 
-      <section class="personalize" id="custom" aria-labelledby="custom-title">
+      <section class="personalize" data-home id="custom" aria-labelledby="custom-title">
         <div class="personalize-inner">
           <img src="/images/personalized.jpg" alt="Pink notebook with an inspiring quote" loading="lazy" />
           <div class="personalize-copy">
@@ -117,7 +129,7 @@
       <section class="shop-section" id="shop" aria-labelledby="shop-title">
         <div class="shop-heading">
           <div>
-            <p class="script">just in</p>
+            <p class="script" id="shop-script">just in</p>
             <h2 id="shop-title">New arrivals</h2>
           </div>
           <p class="result-count" id="result-count" aria-live="polite"></p>
@@ -156,13 +168,13 @@
 
     <footer class="site-footer" id="contact">
       <div class="footer-inner">
-        <a class="wordmark footer-wordmark" href="#top" aria-label="Iconic Design Studios home">
+        <a class="wordmark footer-wordmark" href="/" aria-label="Iconic Design Studios home">
           <span class="wordmark-main">ICONIC</span>
           <span class="wordmark-sub"><span class="wordmark-rule"></span><span>DESIGN STUDIOS</span><span class="wordmark-rule"></span></span>
         </a>
         <nav class="footer-nav" aria-label="Footer">
-          <a href="#shop">Shop all</a>
-          <a href="#custom">Custom orders</a>
+          <a href="/collections/all">Shop all</a>
+          <a href="/#custom">Custom orders</a>
         </nav>
         <p class="footer-year">© <span id="year"></span> Iconic Design Studios</p>
       </div>

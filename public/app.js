@@ -9,6 +9,7 @@ const state = {
   cart: [],
   shopifyCartId: sessionStorage.getItem(remoteCartKey) || "",
   activeProduct: null,
+  listPath: "/",
   toastTimer: null
 };
 
@@ -43,16 +44,31 @@ function formatPrice(amount, currency = "USD") {
 // Shop categories, in display order. A product is placed in the first category whose
 // pattern matches its Shopify collections, then its product type, then its title.
 const CATEGORIES = [
-  { slug: "shirts", name: "Shirts", pattern: /\b(t-?shirts?|shirts?|tees?|tanks?|hoodies?|sweatshirts?|crewnecks?|apparel)\b/ },
-  { slug: "signs", name: "Signs", pattern: /\b(signs?|signage|plaques?|wall (art|decor))\b/ },
-  { slug: "tumblers", name: "Tumblers", pattern: /\btumblers?\b/ },
-  { slug: "jewelry", name: "Jewelry", pattern: /\b(jewelry|jewellery|earrings?|necklaces?|bracelets?|pendants?|clay|rhinestones?)\b/ },
-  { slug: "handbags", name: "Handbags", pattern: /\b(handbags?|purses?|bags?|totes?|clutch(es)?|crossbody|wristlets?)\b/ },
-  { slug: "glassware", name: "Glassware", pattern: /\b(glassware|glass(es)?|wine glass|can glass|libbey)\b/ },
-  { slug: "leather", name: "Leather", pattern: /\bleather\b/ },
-  { slug: "cutting-boards", name: "Cutting boards", pattern: /\b(cutting[- ]boards?|charcuterie( boards?)?|serving boards?)\b/ },
-  { slug: "planners", name: "Planners & notepads", pattern: /\b(planners?|notepads?|note ?pads?|notebooks?|journals?|stationery)\b/ }
+  { slug: "shirts", name: "Shirts", note: "Tees & hoodies", image: "/images/shirts.jpg", alt: "Pink crewneck sweatshirt", intro: "Soft tees, cozy hoodies and crewnecks, printed with designs from our studio and made to order in your size.", pattern: /\b(t-?shirts?|shirts?|tees?|tanks?|hoodies?|sweatshirts?|crewnecks?|apparel)\b/ },
+  { slug: "signs", name: "Signs", note: "Home & events", image: "/images/signs.jpg", alt: "White welcome sign on a wooden wall", intro: "Welcome signs, home decor and event signs, personalized with your names, dates and words.", pattern: /\b(signs?|signage|plaques?|wall (art|decor))\b/ },
+  { slug: "tumblers", name: "Tumblers", note: "Sip in style", image: "/images/tumblers.jpg", alt: "Pink tumbler with sliced oranges", intro: "Tumblers made to carry everywhere, finished with your name, monogram or a favorite design.", pattern: /\btumblers?\b/ },
+  { slug: "jewelry", name: "Jewelry", note: "Clay & rhinestones", image: "/images/jewelry.jpg", alt: "Colorful handmade earrings on display", intro: "Handmade clay pieces and rhinestone sparkle, made in small batches.", pattern: /\b(jewelry|jewellery|earrings?|necklaces?|bracelets?|pendants?|clay|rhinestones?)\b/ },
+  { slug: "handbags", name: "Handbags", note: "Totes & purses", image: "/images/handbags.jpg", alt: "Blush pink top-handle purse", intro: "Totes and purses for every day, ready to personalize.", pattern: /\b(handbags?|purses?|bags?|totes?|clutch(es)?|crossbody|wristlets?)\b/ },
+  { slug: "glassware", name: "Glassware", note: "Cups & glasses", image: "/images/glassware.jpg", alt: "Glass of rosé wine", intro: "Glasses and cups for celebrations, gifts and everyday sipping, customized just for you.", pattern: /\b(glassware|glass(es)?|wine glass|can glass|libbey)\b/ },
+  { slug: "leather", name: "Leather", note: "Handcrafted", image: "/images/leather.jpg", alt: "Leather card wallet and keychain", intro: "Handcrafted leather goods, made to be used and personalized to keep.", pattern: /\bleather\b/ },
+  { slug: "cutting-boards", name: "Cutting boards", note: "For the kitchen", image: "/images/cutting-boards.jpg", alt: "Wooden cutting boards with lemons", intro: "Cutting and serving boards for the kitchen, engraved to make a gift they'll keep.", pattern: /\b(cutting[- ]boards?|charcuterie( boards?)?|serving boards?)\b/ },
+  { slug: "planners", name: "Planners & notepads", note: "Paper goods", image: "/images/planners.jpg", alt: "Open pink planner on a desk", intro: "Planners and notepads that make getting organized a little prettier.", pattern: /\b(planners?|notepads?|note ?pads?|notebooks?|journals?|stationery)\b/ }
 ];
+
+const ALL_COLLECTION = { slug: "all", name: "Shop all", note: "Everything we make", image: "/images/personalized.jpg", alt: "Pink notebook with an inspiring quote", intro: "Every shirt, tumbler, sign and gift in the studio, all made to order and ready to personalize." };
+
+function collectionPath(slug) {
+  return `/collections/${slug}`;
+}
+
+// Returns the collection for a /collections/:slug URL, or null on the homepage.
+function getRouteCollection() {
+  const match = location.pathname.match(/^\/collections\/([^/]+)\/?$/);
+  if (!match) return null;
+  const slug = match[1].toLowerCase();
+  if (slug === "all") return ALL_COLLECTION;
+  return CATEGORIES.find((category) => category.slug === slug) || ALL_COLLECTION;
+}
 
 function matchCategory(text = "") {
   const normalized = text.toLowerCase();
@@ -184,6 +200,7 @@ function getVisibleProducts() {
   const term = state.search.toLowerCase().trim();
   const products = state.products.filter((product) => {
     const matchesCategory = state.category === "All"
+      || state.category === "all"
       || product.categorySlug === state.category;
     const matchesSearch = !term || `${product.title} ${product.description} ${getCategory(product)}`.toLowerCase().includes(term);
     return matchesCategory && matchesSearch;
@@ -195,11 +212,33 @@ function getVisibleProducts() {
 }
 
 function renderCategoryButtons() {
-  if (!isShopifyConfigured) return;
-  const stocked = new Set(state.products.map((product) => product.categorySlug));
-  const categories = [{ name: "All goods", slug: "All" }, ...CATEGORIES.filter((category) => stocked.has(category.slug))];
+  const active = state.category === "All" ? "all" : state.category;
+  const categories = [{ name: "All goods", slug: "all" }, ...CATEGORIES];
   elements.categoryList.innerHTML = categories.map((category) => `
-    <button class="category-button${category.slug === state.category ? " is-active" : ""}" data-category="${escapeHTML(category.slug)}" type="button">${escapeHTML(category.name)}</button>`).join("");
+    <a class="category-button${category.slug === active ? " is-active" : ""}" href="${collectionPath(category.slug)}"${category.slug === active ? ' aria-current="page"' : ""}>${escapeHTML(category.name)}</a>`).join("");
+}
+
+function renderCollectionPage() {
+  const collection = getRouteCollection();
+  document.body.classList.toggle("is-collection", Boolean(collection));
+  if (!collection) {
+    state.category = "All";
+    state.listPath = "/";
+    return;
+  }
+  if (location.pathname !== collectionPath(collection.slug)) history.replaceState({}, "", collectionPath(collection.slug));
+  state.category = collection.slug;
+  state.listPath = collectionPath(collection.slug);
+  document.title = `${collection.name} — Iconic Design Studios`;
+  document.querySelector("#collection-crumb").textContent = collection.name;
+  document.querySelector("#collection-note").textContent = collection.note;
+  document.querySelector("#collection-title").textContent = collection.name;
+  document.querySelector("#collection-intro").textContent = collection.intro;
+  const image = document.querySelector("#collection-image");
+  image.src = collection.image;
+  image.alt = collection.alt;
+  document.querySelector("#shop-script").textContent = "the collection";
+  document.querySelector("#shop-title").textContent = collection.slug === "all" ? "Everything" : `All ${collection.name.toLowerCase()}`;
 }
 
 function renderProducts() {
@@ -282,12 +321,12 @@ function syncProductRoute() {
   try {
     handle = decodeURIComponent(match[1]);
   } catch {
-    history.replaceState({}, "", "/");
+    history.replaceState({}, "", state.listPath);
     return;
   }
   const product = state.products.find((item) => getProductHandle(item) === handle);
   if (!product) {
-    history.replaceState({}, "", "/");
+    history.replaceState({}, "", state.listPath);
     return;
   }
   if (!elements.dialog.open || state.activeProduct?.id !== product.id) openProduct(product.id, false);
@@ -400,24 +439,9 @@ function checkout() {
     .catch((error) => { elements.checkoutNote.textContent = error.message || "Checkout is temporarily unavailable."; });
 }
 
-function chooseCategory(category) {
-  state.category = category;
-  document.querySelectorAll(".category-button").forEach((button) => button.classList.toggle("is-active", button.dataset.category === category));
-  renderProducts();
-}
-
 function bindEvents() {
   elements.search.addEventListener("input", (event) => { state.search = event.target.value; renderProducts(); });
   elements.sort.addEventListener("change", (event) => { state.sort = event.target.value; renderProducts(); });
-  elements.categoryList.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-category]");
-    if (button) chooseCategory(button.dataset.category);
-  });
-  document.querySelectorAll("[data-nav-category]").forEach((link) => link.addEventListener("click", () => {
-    if (!isShopifyConfigured) return;
-    const requested = CATEGORIES.find((category) => category.slug === link.dataset.navCategory);
-    chooseCategory(requested?.slug || "All");
-  }));
   elements.grid.addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-product]");
     if (button) openProduct(button.dataset.openProduct);
@@ -425,13 +449,14 @@ function bindEvents() {
   document.querySelector("#reset-filters").addEventListener("click", () => {
     state.search = "";
     elements.search.value = "";
-    chooseCategory("All");
+    if (state.category === "All" || state.category === "all") renderProducts();
+    else location.assign(collectionPath("all"));
   });
   document.querySelector("#dialog-add").addEventListener("click", addToCart);
   document.querySelector("#variant-select").addEventListener("change", showSelectedVariant);
   document.querySelector("#close-product").addEventListener("click", () => elements.dialog.close());
   elements.dialog.addEventListener("close", () => {
-    if (location.pathname.startsWith("/products/")) history.replaceState({}, "", "/");
+    if (location.pathname.startsWith("/products/")) history.replaceState({}, "", state.listPath);
   });
   elements.dialog.addEventListener("click", (event) => { if (event.target === elements.dialog) elements.dialog.close(); });
   document.querySelector("#open-cart").addEventListener("click", () => setCartOpen(true));
@@ -458,6 +483,8 @@ function showCatalogMessage(message) {
 
 async function initialize() {
   document.querySelector("#year").textContent = new Date().getFullYear();
+  renderCollectionPage();
+  renderCategoryButtons();
   bindEvents();
   try {
     const status = await apiRequest("/api/status");
@@ -476,7 +503,6 @@ async function initialize() {
     const catalog = await loadShopifyCatalog();
     state.collections = catalog.collections;
     state.products = catalog.products.map(normalizeShopifyProduct).filter((product) => product.image);
-    renderCategoryButtons();
     await loadShopifyCart();
   } catch (error) {
     console.error("Shopify catalog failed to load:", error);
