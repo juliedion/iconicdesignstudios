@@ -13,7 +13,10 @@ const PUBLIC_FILES = new Map([
   ["/app.js", "app.js"],
   ["/iconic-logo.png", "iconic-logo.png"],
   ["/iconic-favicon.png", "iconic-favicon.png"],
-  ["/iconic-favicon.svg", "iconic-favicon.svg"]
+  ["/iconic-favicon.svg", "iconic-favicon.svg"],
+  ["/iconic-studios-logo.png", "iconic-studios-logo.png"],
+  ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "personalized", "rhinestone-earrings"]
+    .map((name) => [`/images/${name}.jpg`, `images/${name}.jpg`])
 ]);
 
 const CART_FIELDS = `id checkoutUrl totalQuantity cost { subtotalAmount { amount currencyCode } }
@@ -251,6 +254,7 @@ function contentType(file) {
   if (file.endsWith(".js")) return "text/javascript; charset=utf-8";
   if (file.endsWith(".svg")) return "image/svg+xml";
   if (file.endsWith(".png")) return "image/png";
+  if (file.endsWith(".jpg")) return "image/jpeg";
   return "application/octet-stream";
 }
 
