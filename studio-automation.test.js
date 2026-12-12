@@ -308,3 +308,16 @@ test("tagging drafts writes only the route metafield", async () => {
   assert.doesNotMatch(sent[0].query, /productSet|productUpdate|status/);
   assert.deepEqual(sent[0].variables.metafields[0], { ownerId: "gid://shopify/Product/1", namespace: "iconic_studio", key: "fulfillment_route", type: "single_line_text_field", value: "yoycol" });
 });
+
+test("market pricing rounds to the nearest ending and ignores digital downloads", () => {
+  assert.equal(market.nearestEnding(39.99, 0.95, 14.95), 39.95);
+  assert.equal(market.nearestEnding(22.4, 0.95, 14.95), 21.95);
+  assert.equal(market.nearestEnding(22.6, 0.95, 14.95), 22.95);
+  assert.equal(market.nearestEnding(15.1, 0.95, 15.5), 15.95); // never below the floor
+  const { summary, comps } = market.summarize([
+    { title: "Custom Makeup Bag PNG", price: 4.9, url: "https://e.example/1", notes: "digital download" },
+    { title: "Bag A", price: 29, url: "https://e.example/2" }, { title: "Bag B", price: 31, url: "https://e.example/3" }, { title: "Bag C", price: 33, url: "https://e.example/4" }
+  ]);
+  assert.equal(comps.length, 3);
+  assert.equal(summary.median, 31);
+});

@@ -10,6 +10,15 @@ const { evaluate, suggestPrice, roundUpToEnding } = require("./pricing");
 const BASE_URL = "https://api.perplexity.ai";
 const MAX_AGE_DAYS = 30;
 const STRATEGIES = ["balanced", "market", "margin"];
+const DIGITAL = /\b(digital|download(able)?|printable|png|svg|jpe?g file|sublimation design|template|instant)\b/i;
+
+// Nearest price with the chosen ending (e.g. 39.99 → 39.95, 22.40 → 21.95), never below the floor.
+function nearestEnding(price, ending, floor) {
+  const up = roundUpToEnding(price, ending);
+  const down = Math.round((up - 1) * 100) / 100;
+  const best = down >= floor - 1e-9 && price - down < up - price ? down : up;
+  return Math.max(best, roundUpToEnding(floor, ending));
+}
 
 class MarketError extends Error {
   constructor(status, message) {
@@ -26,7 +35,8 @@ function describeProduct(product) {
 function marketPrompt(product) {
   return [
     `Find current US retail prices for products comparable to: "${describeProduct(product)}".`,
-    "Look at independent boutiques, Etsy shops and gift retailers selling custom or designer-printed versions (not blank wholesale, not bulk/promotional pricing).",
+    "Look at independent boutiques, Etsy shops and gift retailers selling custom or designer-printed versions (not blank wholesale, not bulk/promotional pricing, not digital downloads or printable files).",
+    "Only include the same kind of item (for example a pillow cover without an insert is not comparable to a pillow with an insert); say in notes what is included.",
     "Return 6 to 12 real listings you can cite. Never invent listings or prices; if you find fewer, return fewer.",
     "Return ONLY a JSON object inside a ```json code block:",
     `{"comps":[{"title":"","retailer":"","price":0.00,"url":"https://...","notes":"size/material if stated"}],"notes":"one sentence on the price range and what drives it"}`,
@@ -61,6 +71,8 @@ function summarize(rawComps) {
     const price = Number(c?.price);
     const url = String(c?.url || "");
     if (!Number.isFinite(price) || price < 3 || price > 1000 || !/^https:\/\//.test(url) || seen.has(url)) continue;
+    // Digital downloads (PNG/SVG designs, printables, templates) aren't physical competitors.
+    if (DIGITAL.test(`${c.title || ""} ${c.notes || ""}`)) continue;
     seen.add(url);
     comps.push({ title: String(c.title || "").slice(0, 140), retailer: String(c.retailer || "").slice(0, 60), price: Math.round(price * 100) / 100, url: url.slice(0, 500), notes: String(c.notes || "").slice(0, 140) });
   }
@@ -117,7 +129,7 @@ function recommend({ cost, shippingFirst, shippingAdditional }, settings, summar
   } else {
     const anchor = strategy === "market" ? market.median : (market.median + target.price) / 2;
     const ceiling = Math.max(market.high, floor.price);
-    price = roundUpToEnding(Math.min(Math.max(anchor, floor.price), ceiling), settings.priceEnding);
+    price = nearestEnding(Math.min(Math.max(anchor, floor.price), ceiling), settings.priceEnding, floor.price);
     basis = strategy === "market" ? `Market median $${market.median}.` : `Midpoint of the market median ($${market.median}) and your target-margin price ($${target.price}).`;
   }
   if (market) {
@@ -140,4 +152,4 @@ function createMarketRepo(db) {
   };
 }
 
-module.exports = { researchComps, recommend, summarize, parseMarketJson, marketPrompt, createMarketRepo, STRATEGIES, MAX_AGE_DAYS, MarketError };
+module.exports = { nearestEnding, researchComps, recommend, summarize, parseMarketJson, marketPrompt, createMarketRepo, STRATEGIES, MAX_AGE_DAYS, MarketError };

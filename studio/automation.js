@@ -28,7 +28,9 @@ async function studioShopifyProducts(db) {
 
 async function marketRecommendation(env, fetchImpl, repo, db, customized, strategy) {
   const context = await pricingContext(env, fetchImpl, repo, customized);
-  const comps = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+  const stored = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+  // Re-apply the current filters to stored research (free; no new Perplexity call).
+  const comps = stored ? { ...stored, ...market.summarize(stored.comps || []) } : null;
   const rows = context.rows.map((row) => {
     if (!row.cost || !row.shipping) return { sku: row.sku, size: row.size, color: row.color, ok: false, reason: row.suggestionError || "Missing cost or shipping quote." };
     const rec = market.recommend({ cost: row.cost, shippingFirst: row.shipping.first, shippingAdditional: row.shipping.additional }, context.settings, comps?.summary, strategy);

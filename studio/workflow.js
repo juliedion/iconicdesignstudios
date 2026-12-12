@@ -345,7 +345,8 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const context = await pricingContext(env, fetchImpl, repo, customized);
     // Market-based when comparable prices have been researched for this product; margin-based otherwise.
     const strategy = await repo.getSetting("pricing_strategy", "balanced");
-    const comps = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+    const stored = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+    const comps = stored ? { ...stored, ...market.summarize(stored.comps || []) } : null;
     const prices = {};
     const marketNotes = [];
     for (const row of context.rows) {
