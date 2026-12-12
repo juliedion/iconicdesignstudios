@@ -92,11 +92,17 @@ async function describeBlobUpload(env, url) {
   } catch {
     throw new StorageError(400, "Invalid upload URL.");
   }
-  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".public.blob.vercel-storage.com")) {
-    throw new StorageError(400, "Upload URL is not in this project's file storage.");
+  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".blob.vercel-storage.com")) {
+    throw new StorageError(400, `Upload URL is not in Vercel Blob (${parsed.hostname}).`);
   }
+  // head() runs with this project's store credentials, so it only succeeds for files in our own store.
   const { head } = require("@vercel/blob");
-  const info = await head(url, blobOptions(env));
+  let info;
+  try {
+    info = await head(url, blobOptions(env));
+  } catch (error) {
+    throw new StorageError(400, `Upload isn't in this project's file storage (${error.message}).`);
+  }
   if (!ALLOWED_TYPES[info.contentType]) throw new StorageError(415, "Unsupported file type.");
   return { storage: "blob", key: info.pathname, url: info.url, bytes: info.size, contentType: info.contentType };
 }
