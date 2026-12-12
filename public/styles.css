@@ -251,7 +251,7 @@ button { cursor: pointer; }
   .hero-collage { gap: 10px; }
   .collage-side { gap: 10px; }
   .hero-collage img { border-width: 5px; }
-  .hero-badge { left: -18px; bottom: -40px; width: 108px; height: 108px; }
+  .hero-badge { left: -4px; bottom: -40px; width: 108px; height: 108px; }
   .categories, .shop-section { padding: 88px 16px; }
   .section-heading.centered { margin-bottom: 40px; }
   .category-cards { grid-template-columns: 1fr; gap: 16px; }
