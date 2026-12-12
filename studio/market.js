@@ -10,6 +10,9 @@ const { evaluate, suggestPrice, roundUpToEnding } = require("./pricing");
 const BASE_URL = "https://api.perplexity.ai";
 const MAX_AGE_DAYS = 30;
 const STRATEGIES = ["balanced", "market", "margin"];
+// Suppliers and print-on-demand production platforms sell at production cost, not retail.
+const PRODUCTION = /yoycol|interestprint|inpo ?print|printify|printful|gelato|customcat|printkk|alibaba|aliexpress|temu|dhgate|wholesale/i;
+const MIN_COMPS = 5;
 const DIGITAL = /\b(digital|download(able)?|printable|png|svg|jpe?g file|sublimation design|template|instant)\b/i;
 
 // Nearest price with the chosen ending (e.g. 39.99 → 39.95, 22.40 → 21.95), never below the floor.
@@ -75,6 +78,7 @@ function summarize(rawComps) {
     if (!Number.isFinite(price) || price < 3 || price > 1000 || !/^https:\/\//.test(url) || seen.has(url)) continue;
     // Digital downloads (PNG/SVG designs, printables, templates) aren't physical competitors.
     if (DIGITAL.test(`${c.title || ""} ${c.notes || ""}`)) continue;
+    if (PRODUCTION.test(`${c.retailer || ""} ${url}`)) continue;
     seen.add(url);
     const shipping = c.shipping === null || c.shipping === undefined || c.shipping === "" || !Number.isFinite(Number(c.shipping)) ? null : Math.max(0, Math.min(100, Number(c.shipping)));
     const round = (v) => Math.round(v * 100) / 100;
@@ -143,10 +147,15 @@ function recommend({ cost, shippingFirst, shippingAdditional }, settings, summar
   const flags = [];
   let price;
   let basis;
-  const market = summary?.count >= 3 ? summary : null;
+  let market = summary?.count >= MIN_COMPS ? summary : null;
+  // Sanity guard: a market far above or below this product's economics means the comparables aren't like-for-like.
+  if (market && (market.median > target.price * 3 || market.median < floor.price * 0.4)) {
+    flags.push(`Comparable listings ($${market.low}–$${market.high}) don't look like-for-like with this product, so they were ignored.`);
+    market = null;
+  }
   if (!market || strategy === "margin") {
     price = target.price;
-    basis = market ? "Target margin (strategy: margin)." : "Target margin (not enough market data).";
+    basis = market ? "Target margin (strategy: margin)." : `Target margin (needs at least ${MIN_COMPS} reliable comparable listings).`;
   } else {
     const anchor = strategy === "market" ? market.median : (market.median + target.price) / 2;
     const ceiling = Math.max(market.high, floor.price);
@@ -165,12 +174,19 @@ function recommend({ cost, shippingFirst, shippingAdditional }, settings, summar
 
 function createMarketRepo(db) {
   return {
-    latest: async (productId) => (await db.query(
-      `SELECT * FROM market_comps WHERE supplier_product_id = $1 AND created_at > now() - ($2 || ' days')::interval ORDER BY created_at DESC LIMIT 1`, [productId, String(MAX_AGE_DAYS)]))[0] || null,
+    // All research rounds from the last 30 days, merged (newest first; duplicates by URL removed).
+    latest: async (productId) => {
+      const rows = await db.query(
+        `SELECT * FROM market_comps WHERE supplier_product_id = $1 AND created_at > now() - ($2 || ' days')::interval ORDER BY created_at DESC LIMIT 10`, [productId, String(MAX_AGE_DAYS)]);
+      if (!rows.length) return null;
+      const seen = new Set();
+      const comps = rows.flatMap((r) => r.comps || []).filter((c) => !seen.has(c.url) && seen.add(c.url));
+      return { ...rows[0], comps, rounds: rows.length, notes: rows.map((r) => r.notes).filter(Boolean).join(" ") };
+    },
     save: async (productId, { query, comps, summary, notes, cost }) => (await db.query(
       `INSERT INTO market_comps (supplier_product_id, query, comps, summary, notes, cost) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6) RETURNING *`,
       [productId, query, JSON.stringify(comps), JSON.stringify(summary), notes || null, cost]))[0]
   };
 }
 
-module.exports = { nearestEnding, researchComps, recommend, summarize, parseMarketJson, marketPrompt, createMarketRepo, STRATEGIES, MAX_AGE_DAYS, MarketError };
+module.exports = { MIN_COMPS, nearestEnding, researchComps, recommend, summarize, parseMarketJson, marketPrompt, createMarketRepo, STRATEGIES, MAX_AGE_DAYS, MarketError };

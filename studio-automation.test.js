@@ -35,12 +35,12 @@ test("quality helpers: contrast, spelling and image hashes", () => {
 test("market pricing: outliers dropped, never below the minimum margin, flags when uncompetitive", () => {
   const { comps, summary } = market.summarize([
     { title: "A", price: 24, url: "https://a.example/1" }, { title: "B", price: 28, url: "https://b.example/1" }, { title: "C", price: 30, url: "https://c.example/1" },
-    { title: "D", price: 32, url: "https://d.example/1" }, { title: "E", price: 300, url: "https://e.example/1" }, { title: "bad", price: 20, url: "http://insecure.example" },
+    { title: "D", price: 32, url: "https://d.example/1" }, { title: "D2", price: 29, url: "https://d2.example/1" }, { title: "E", price: 300, url: "https://e.example/1" }, { title: "bad", price: 20, url: "http://insecure.example" },
     { title: "dup", price: 24, url: "https://a.example/1" }
   ]);
-  assert.equal(comps.length, 5);
+  assert.equal(comps.length, 6);
   assert.equal(comps.find((c) => c.price === 300).outlier, true);
-  assert.equal(summary.count, 4);
+  assert.equal(summary.count, 5);
   assert.equal(summary.median, 29);
 
   const settings = resolveSettings({ targetMargin: 0.35, minMargin: 0.2 });
@@ -335,4 +335,21 @@ test("market comparison uses the delivered price (item + shipping) and reports c
   assert.equal(summary.withShipping, 3);
   assert.equal(summary.median, 28);
   assert.deepEqual(Object.keys(summary.channels).sort(), ["amazon", "boutique", "etsy"]);
+});
+
+test("market guard: production platforms excluded; unlike-for-like markets ignored", () => {
+  const { comps } = market.summarize([
+    { title: "PU Cosmetic Bag", retailer: "Yoycol", price: 8.89, url: "https://www.yoycol.com/x" },
+    { title: "Custom bag", retailer: "InterestPrint", price: 11.99, url: "https://www.interestprint.com/x" },
+    { title: "Etsy bag", retailer: "Shop", price: 29, url: "https://www.etsy.com/listing/1" }
+  ]);
+  assert.deepEqual(comps.map((c) => c.price), [29]);
+  const settings = resolveSettings({ targetMargin: 0.35, minMargin: 0.2 });
+  const tote = { cost: 12.68, shippingFirst: 17.2, shippingAdditional: 13.94 };
+  const designer = market.recommend(tote, settings, { count: 5, low: 189, median: 196, high: 197.5, min: 182, max: 199 }, "balanced");
+  assert.equal(designer.price, designer.targetPrice);
+  assert.match(designer.flags.join(" "), /like-for-like/);
+  const thin = market.recommend(tote, settings, { count: 4, low: 20, median: 22, high: 26 }, "market");
+  assert.equal(thin.price, thin.targetPrice);
+  assert.match(thin.basis, /at least 5/);
 });

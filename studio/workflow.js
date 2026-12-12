@@ -351,14 +351,14 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const marketNotes = [];
     for (const row of context.rows) {
       if (!row.suggested) continue;
-      if (comps?.summary?.count >= 3 && strategy !== "margin" && row.cost && row.shipping) {
+      if (comps?.summary?.count >= market.MIN_COMPS && strategy !== "margin" && row.cost && row.shipping) {
         const rec = market.recommend({ cost: row.cost, shippingFirst: row.shipping.first, shippingAdditional: row.shipping.additional }, context.settings, comps.summary, strategy);
         if (rec.ok) { prices[row.sku] = rec.price; marketNotes.push(...rec.flags); continue; }
       }
       prices[row.sku] = row.suggested;
     }
     if (!Object.keys(prices).length) throw new WorkflowError(400, context.rows[0]?.suggestionError || "No price could be suggested.");
-    await repo.savePricing(item.customized_id, { overrides: customized.pricing?.overrides || {}, prices, strategy: comps?.summary?.count >= 3 ? strategy : "margin", marketNotes: [...new Set(marketNotes)] });
+    await repo.savePricing(item.customized_id, { overrides: customized.pricing?.overrides || {}, prices, strategy: comps?.summary?.count >= market.MIN_COMPS ? strategy : "margin", marketNotes: [...new Set(marketNotes)] });
     const fresh = await pricingContext(env, fetchImpl, repo, await repo.getCustomized(item.customized_id));
     await repo.saveRetailPrices(item.customized_id, fresh.rows.filter((r) => r.price !== null).map((r) => ({ supplierVariantId: r.supplierVariantId, price: r.price, targetMargin: fresh.settings.targetMargin })));
     // Automatic quality review once the product is complete.
