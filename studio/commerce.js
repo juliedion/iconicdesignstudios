@@ -190,12 +190,22 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const present = {
       SHOPIFY_STORE_DOMAIN: Boolean(config.domain), SHOPIFY_ADMIN_CLIENT_ID: Boolean(config.clientId), SHOPIFY_ADMIN_CLIENT_SECRET: Boolean(config.clientSecret)
     };
-    if (!config.configured) { await send(response, 200, { configured: false, domain: config.domain || null, present }); return true; }
+    // Format hints only — never the values — to spot copy/paste mistakes.
+    const rawSecret = String(env.SHOPIFY_ADMIN_CLIENT_SECRET || "");
+    const rawId = String(env.SHOPIFY_ADMIN_CLIENT_ID || "");
+    const format = {
+      clientIdLength: config.clientId.length,
+      clientSecretLength: config.clientSecret.length,
+      clientSecretHasShopifyPrefix: config.clientSecret.startsWith("shpss_"),
+      secretEqualsClientId: Boolean(config.clientSecret) && config.clientSecret === config.clientId,
+      extraSpacesOrQuotes: rawSecret !== rawSecret.trim() || rawId !== rawId.trim() || /["'\s]/.test(config.clientSecret) || /["'\s]/.test(config.clientId)
+    };
+    if (!config.configured) { await send(response, 200, { configured: false, domain: config.domain || null, present, format }); return true; }
     try {
       const check = await shopify.connectionCheck(env, fetchImpl);
       await send(response, 200, { configured: true, connected: true, present, requiredScopes: shopify.REQUIRED_SCOPES, ...check });
     } catch (error) {
-      await send(response, 200, { configured: true, connected: false, present, error: error.message });
+      await send(response, 200, { configured: true, connected: false, present, format, error: error.message });
     }
     return true;
   }
