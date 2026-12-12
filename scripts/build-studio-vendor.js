@@ -7,7 +7,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 esbuild.buildSync({
-  stdin: { contents: 'export { upload } from "@vercel/blob/client";', resolveDir: path.join(__dirname, ".."), loader: "js" },
+  stdin: { contents: 'export { upload, uploadPresigned } from "@vercel/blob/client";', resolveDir: path.join(__dirname, ".."), loader: "js" },
   bundle: true,
   minify: true,
   format: "iife",

@@ -110,7 +110,7 @@ async function syncYoycolProduct(env, fetchImpl, repo, externalId) {
 async function serviceStatus(env, repo) {
   return {
     database: { connected: true, kind: databaseUrl(env) ? "neon" : "local" },
-    storage: { mode: storage.storageMode(env) },
+    storage: { mode: storage.storageMode(env), auth: storage.blobAuth(env) },
     ideogram: { configured: Boolean(ideogram.readKey(env)) },
     perplexity: { configured: Boolean(String(env.PERPLEXITY_API_KEY || "").trim()) },
     yoycol: { configured: Boolean(readCredentials(env)), templatesAllowed: (await repo.getSetting("yoycol_templates_allowed", false)) === true },
@@ -132,19 +132,25 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     return true;
   }
 
-  // Vercel Blob client-upload token exchange (browser uploads straight to Blob).
+  // Vercel Blob direct browser uploads: the server issues a short-lived, path-scoped
+  // presigned upload (works with both token and OIDC store credentials).
   if (method === "POST" && route === "/uploads/blob") {
     if (storage.storageMode(env) !== "blob") throw new ApiError(503, "Vercel Blob isn't connected.");
-    const { handleUpload } = require("@vercel/blob/client");
     const body = await readJson(request);
-    if (body?.type !== "blob.generate-client-token") throw new ApiError(400, "Unsupported upload request.");
-    const result = await handleUpload({
-      token: env.BLOB_READ_WRITE_TOKEN,
-      request,
+    if (body?.type !== "blob.generate-presigned-url") throw new ApiError(400, "Unsupported upload request.");
+    const { handleUploadPresigned } = require("@vercel/blob/client");
+    const { issueSignedToken } = require("@vercel/blob");
+    const allowedContentTypes = Object.keys(storage.ALLOWED_TYPES);
+    const result = await handleUploadPresigned({
       body,
-      onBeforeGenerateToken: async (pathname) => {
+      request,
+      getSignedToken: async (pathname) => {
         if (!/^studio\/[a-z_]+\/[\w.-]+$/.test(pathname)) throw new ApiError(400, "Invalid upload path.");
-        return { allowedContentTypes: Object.keys(storage.ALLOWED_TYPES), maximumSizeInBytes: storage.MAX_FILE_BYTES, addRandomSuffix: true };
+        const token = await issueSignedToken({
+          pathname, operations: ["put"], allowedContentTypes, maximumSizeInBytes: storage.MAX_FILE_BYTES,
+          validUntil: Date.now() + 15 * 60 * 1000, ...storage.blobOptions(env)
+        });
+        return { token, urlOptions: { addRandomSuffix: true, allowedContentTypes, maximumSizeInBytes: storage.MAX_FILE_BYTES } };
       }
     });
     send(response, 200, result);

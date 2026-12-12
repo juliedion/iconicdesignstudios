@@ -758,7 +758,7 @@ window.Studio = {
     if (mode === "blob") {
       const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" }[blob.type] || "png";
       const safeName = String(filename).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "file";
-      const uploaded = await window.VercelBlob.upload(`studio/${kind}/${safeName.replace(/\.[a-z0-9]+$/, "")}.${ext}`, blob, {
+      const uploaded = await window.VercelBlob.uploadPresigned(`studio/${kind}/${safeName.replace(/\.[a-z0-9]+$/, "")}.${ext}`, blob, {
         access: "public", handleUploadUrl: "/api/studio/uploads/blob", multipart: blob.size > 8 * 1024 * 1024, contentType: blob.type
       });
       reference = { url: uploaded.url };

@@ -21,8 +21,20 @@ class StorageError extends Error {
   }
 }
 
+// Vercel Blob can authenticate with a read-write token (older stores) or with
+// BLOB_STORE_ID + Vercel's automatic OIDC token (newer stores). Both are supported.
+function blobAuth(env) {
+  if (String(env.BLOB_READ_WRITE_TOKEN || "").trim()) return "token";
+  if (String(env.BLOB_STORE_ID || "").trim()) return "oidc";
+  return null;
+}
+
+function blobOptions(env) {
+  return blobAuth(env) === "token" ? { token: env.BLOB_READ_WRITE_TOKEN } : {};
+}
+
 function storageMode(env) {
-  if (String(env.BLOB_READ_WRITE_TOKEN || "").trim()) return "blob";
+  if (blobAuth(env)) return "blob";
   if (env.VERCEL) return "none";
   return "local";
 }
@@ -53,7 +65,7 @@ async function putFile(env, { kind, body, contentType }) {
   const key = newKey(kind, contentType);
   if (mode === "blob") {
     const { put } = require("@vercel/blob");
-    const result = await put(key, buffer, { access: "public", contentType, token: env.BLOB_READ_WRITE_TOKEN, addRandomSuffix: false });
+    const result = await put(key, buffer, { access: "public", contentType, addRandomSuffix: false, ...blobOptions(env) });
     return { storage: "blob", key: result.pathname, url: result.url, bytes: buffer.length, contentType };
   }
   const filePath = path.join(localRoot(env), key);
@@ -84,7 +96,7 @@ async function describeBlobUpload(env, url) {
     throw new StorageError(400, "Upload URL is not in this project's file storage.");
   }
   const { head } = require("@vercel/blob");
-  const info = await head(url, { token: env.BLOB_READ_WRITE_TOKEN });
+  const info = await head(url, blobOptions(env));
   if (!ALLOWED_TYPES[info.contentType]) throw new StorageError(415, "Unsupported file type.");
   return { storage: "blob", key: info.pathname, url: info.url, bytes: info.size, contentType: info.contentType };
 }
@@ -103,6 +115,8 @@ module.exports = {
   MAX_FILE_BYTES,
   StorageError,
   storageMode,
+  blobAuth,
+  blobOptions,
   newKey,
   putFile,
   readLocalFile,
