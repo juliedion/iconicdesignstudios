@@ -588,7 +588,7 @@
           h("p", { class: "hint", text: "Off by default. Even when on, every request shows a confirmation first." })),
         h("article", { class: "card" },
           h("h2", { text: "Product costs" }),
-          h("p", { text: "Prices from Yoycol's catalog are stored as unverified costs (field: salesPrice). Profit calculations will stay disabled until you confirm, by comparing with your Yoycol account, that salesPrice is your cost." })),
+          h("p", { text: "Prices from Yoycol's catalog are stored as unverified costs (field: salesPrice). Profit numbers are shown with an "unverified" warning, and your unit cost isn't sent to Shopify, until you confirm (per product or for all products above) that salesPrice matches what Yoycol charges you." })),
         h("article", { class: "card" },
           h("h2", { text: "Usage this month" }),
           usage.length ? h("ul", { class: "plain-list" }, usage.map((item) => h("li", {}, h("strong", { text: `${item.provider} · ${item.operation.replace(/_/g, " ")}` }), h("div", { class: "muted small", text: `${item.calls} call${item.calls === 1 ? "" : "s"} · ${S.money(item.cost)}` })))) : h("p", { class: "muted", text: "No paid API usage yet." })),
