@@ -8,8 +8,14 @@ const SELECTIONS_KEY = "iconic.studio.selections.v1";
 const VIEWS = {
   overview: { path: "/studio", title: "Overview" },
   catalog: { path: "/studio/catalog", title: "Yoycol catalog" },
-  selections: { path: "/studio/selections", title: "Selections" }
+  selections: { path: "/studio/selections", title: "Selections" },
+  designs: { path: "/studio/designs", title: "Design Studio" },
+  customize: { path: "/studio/customize", title: "Product Customizer" },
+  collections: { path: "/studio/collections", title: "Collections" },
+  settings: { path: "/studio/settings", title: "Settings" }
 };
+// Views implemented in other scripts register a show() handler here.
+const VIEW_HANDLERS = {};
 
 const state = {
   catalog: null,
@@ -18,7 +24,8 @@ const state = {
   filters: { q: "", group: "", sub: "", placements: new Set(), aop: false, sellable: true, selectedOnly: false },
   sort: "category",
   visible: PAGE_SIZE,
-  selections: loadSelections(),
+  selections: [],
+  services: null,
   toastTimer: null,
   drawerProductId: null
 };
@@ -49,6 +56,8 @@ function svg(tag, attrs = {}) {
 }
 
 function safeImageUrl(url) {
+  // Studio files stored locally are served from this site; everything else must be https.
+  if (typeof url === "string" && /^\/api\/studio\/files\/studio\/[\w/.-]+$/.test(url)) return url;
   try {
     const parsed = new URL(url);
     return parsed.protocol === "https:" ? parsed.href : "";
@@ -107,37 +116,55 @@ async function api(path, options = {}) {
   return payload;
 }
 
-// ---------- Selections (browser storage for now) ----------
-function loadSelections() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SELECTIONS_KEY) || "[]");
-    return Array.isArray(saved) ? saved.filter((item) => item && item.id) : [];
-  } catch {
-    return [];
-  }
+// ---------- Selections (saved in the Studio database) ----------
+function selectionFromRow(row) {
+  return {
+    id: row.external_id, supplierProductId: row.id, name: row.name, spuCode: row.product_code, image: row.image_url,
+    group: row.category_group, subcategory: row.subcategory, allOverPrint: row.all_over_print, printAreas: row.print_areas || []
+  };
 }
 
-function saveSelections() {
-  localStorage.setItem(SELECTIONS_KEY, JSON.stringify(state.selections));
+function updateSelectionBadge() {
   $("#selection-count").textContent = String(state.selections.length);
+}
+
+async function loadSelections() {
+  const { selections } = await api("/selections");
+  state.selections = selections.map(selectionFromRow);
+  updateSelectionBadge();
+  // One-time import of selections saved in this browser before the database existed.
+  let legacy = [];
+  try { legacy = JSON.parse(localStorage.getItem(SELECTIONS_KEY) || "[]"); } catch { legacy = []; }
+  const missing = (Array.isArray(legacy) ? legacy : []).map((item) => String(item?.id || "")).filter((id) => /^\d+$/.test(id) && !isSelected(id));
+  if (missing.length) {
+    const result = await api("/selections", { method: "POST", body: JSON.stringify({ productIds: missing }) });
+    state.selections = result.selections.map(selectionFromRow);
+    updateSelectionBadge();
+    toast(`Moved ${missing.length} saved selection${missing.length === 1 ? "" : "s"} into the Studio database`);
+  }
+  localStorage.removeItem(SELECTIONS_KEY);
 }
 
 function isSelected(id) {
   return state.selections.some((item) => String(item.id) === String(id));
 }
 
-function toggleSelection(product) {
-  if (isSelected(product.id)) {
-    state.selections = state.selections.filter((item) => String(item.id) !== String(product.id));
-    toast(`Removed ${product.name}`);
-  } else {
-    state.selections.unshift({
-      id: product.id, name: product.name, spuCode: product.spuCode, image: product.image,
-      group: product.group, subcategory: product.subcategory, addedAt: new Date().toISOString()
-    });
-    toast(`Selected ${product.name} for customization`);
+async function toggleSelection(product) {
+  try {
+    if (isSelected(product.id)) {
+      const current = state.selections.find((item) => String(item.id) === String(product.id));
+      const result = await api(`/selections/${current.supplierProductId}`, { method: "DELETE" });
+      state.selections = result.selections.map(selectionFromRow);
+      toast(`Removed ${product.name}`);
+    } else {
+      const result = await api("/selections", { method: "POST", body: JSON.stringify({ productId: String(product.id) }) });
+      state.selections = result.selections.map(selectionFromRow);
+      toast(`Selected ${product.name} for customization`);
+    }
+  } catch (error) {
+    toast(error.message, true);
   }
-  saveSelections();
+  updateSelectionBadge();
   if (state.view === "catalog") renderGrid();
   if (state.view === "selections") renderSelections();
 }
@@ -156,7 +183,7 @@ function showApp() {
   $("#boot").hidden = true;
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
-  saveSelections();
+  updateSelectionBadge();
   routeFromLocation();
 }
 
@@ -173,6 +200,8 @@ async function handleLogin(event) {
   try {
     await api("/login", { method: "POST", body: JSON.stringify({ password }) });
     $("#login-password").value = "";
+    try { await loadSelections(); } catch (error) { toast(error.message, true); }
+    refreshServices();
     showApp();
   } catch (error) {
     $("#login-error").textContent = error.message;
@@ -209,7 +238,36 @@ function showView(view, push = true) {
   });
   if (view === "catalog") ensureCatalog();
   if (view === "selections") renderSelections();
-  if (view === "overview") renderCatalogFacts();
+  if (view === "overview") { renderCatalogFacts(); renderServices(); }
+  VIEW_HANDLERS[view]?.();
+}
+
+async function refreshServices() {
+  try {
+    state.services = await api("/status");
+  } catch (error) {
+    state.services = { error: error.message };
+  }
+  renderServices();
+  return state.services;
+}
+
+function renderServices() {
+  const list = $("#service-list");
+  if (!list) return;
+  const s = state.services;
+  if (!s) { list.replaceChildren(h("li", { class: "muted", text: "Checking…" })); return; }
+  if (s.error) { list.replaceChildren(h("li", { class: "bad", text: s.error })); return; }
+  const row = (label, ok, detail) => h("li", {}, h("span", { class: `dot ${ok ? "ok" : "off"}` }), h("strong", { text: label }), h("span", { class: "muted small", text: detail }));
+  const usage = (s.usage || []).reduce((sum, item) => sum + Number(item.cost || 0), 0);
+  list.replaceChildren(
+    row("Database", true, s.database.kind === "neon" ? "Neon (production)" : "Local database on this computer"),
+    row("File storage", s.storage.mode !== "none", s.storage.mode === "blob" ? "Vercel Blob" : s.storage.mode === "local" ? "Local files on this computer" : "Not connected"),
+    row("Ideogram (AI artwork)", s.ideogram.configured, s.ideogram.configured ? "Connected — every generation asks first" : "Add IDEOGRAM_API_KEY"),
+    row("Perplexity (research)", s.perplexity.configured, s.perplexity.configured ? "Connected" : "Add PERPLEXITY_API_KEY"),
+    row("Yoycol designs & mockups", s.yoycol.templatesAllowed, s.yoycol.templatesAllowed ? "Allowed — each one still asks first" : "Off until you approve (Settings)"),
+    h("li", { class: "muted small", text: `Spent this month on AI and research: ${money(usage)}` })
+  );
 }
 
 // ---------- Overview ----------
@@ -414,6 +472,7 @@ function renderSelections() {
         h("p", { class: "product-name", text: item.name }),
         h("span", { class: "muted small", text: `SPU ${item.spuCode || "—"}` }),
         h("div", { class: "row" },
+          h("button", { class: "btn btn-primary", type: "button", onclick: () => { state.customizeProductId = item.supplierProductId; showView("customize"); }, text: "Customize" }),
           h("button", { class: "btn", type: "button", onclick: () => openProduct(item.id), text: "Details" }),
           h("button", { class: "link-btn", type: "button", onclick: () => toggleSelection(item), text: "Remove" }))))));
 }
@@ -458,7 +517,12 @@ function renderProductDetail(detail) {
 
   const selectButton = h("button", { type: "button", class: `btn ${isSelected(product.id) ? "btn-navy" : "btn-primary"}` });
   const syncSelectButton = () => { selectButton.textContent = isSelected(product.id) ? "✓ Selected — click to remove" : "Select for customization"; selectButton.className = `btn ${isSelected(product.id) ? "btn-navy" : "btn-primary"}`; };
-  selectButton.addEventListener("click", () => { toggleSelection(product); syncSelectButton(); });
+  selectButton.addEventListener("click", async () => {
+    selectButton.disabled = true;
+    await toggleSelection(product);
+    selectButton.disabled = false;
+    syncSelectButton();
+  });
   syncSelectButton();
 
   const priceText = summary.minPrice === null ? "Price unavailable"
@@ -667,6 +731,8 @@ async function initialize() {
       return;
     }
     if (session.authenticated) {
+      try { await loadSelections(); } catch (error) { toast(error.message, true); }
+      refreshServices();
       showApp();
       if (!session.configured.yoycol) {
         setPill("error", "Yoycol: keys missing");
@@ -679,5 +745,34 @@ async function initialize() {
     showLogin(error.message);
   }
 }
+
+// Shared helpers for the Design Studio and Customizer scripts.
+window.Studio = {
+  api, h, svg, img, money, when, toast, state, showView, openProduct, refreshServices,
+  registerView: (name, handler) => { VIEW_HANDLERS[name] = handler; },
+  selections: () => state.selections,
+  async uploadFile(blob, { kind, filename = "file", width, height, hasAlpha, meta } = {}) {
+    const services = state.services?.storage ? state.services : await refreshServices();
+    const mode = services?.storage?.mode;
+    let reference;
+    if (mode === "blob") {
+      const ext = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" }[blob.type] || "png";
+      const safeName = String(filename).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "file";
+      const uploaded = await window.VercelBlob.upload(`studio/${kind}/${safeName.replace(/\.[a-z0-9]+$/, "")}.${ext}`, blob, {
+        access: "public", handleUploadUrl: "/api/studio/uploads/blob", multipart: blob.size > 8 * 1024 * 1024, contentType: blob.type
+      });
+      reference = { url: uploaded.url };
+    } else if (mode === "local") {
+      const response = await fetch(`/api/studio/uploads/local?kind=${encodeURIComponent(kind)}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": blob.type }, body: blob });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Upload failed.");
+      reference = { key: payload.key };
+    } else {
+      throw new Error("File storage isn't connected yet. Add Vercel Blob in Vercel → Storage.");
+    }
+    const { asset } = await api("/assets", { method: "POST", body: JSON.stringify({ kind, ...reference, width, height, hasAlpha, meta }) });
+    return asset;
+  }
+};
 
 initialize();

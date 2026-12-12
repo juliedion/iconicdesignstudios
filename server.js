@@ -13,7 +13,7 @@ const STUDIO_PAGE_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://vercel.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 const PUBLIC_FILES = new Map([
   ["/", "index.html"],
@@ -31,6 +31,14 @@ const PUBLIC_FILES = new Map([
   ["/studio/index.html", "studio/index.html"],
   ["/studio/studio.css", "studio/studio.css"],
   ["/studio/studio.js", "studio/studio.js"],
+  ["/studio/designs", "studio/index.html"],
+  ["/studio/customize", "studio/index.html"],
+  ["/studio/collections", "studio/index.html"],
+  ["/studio/settings", "studio/index.html"],
+  ["/studio/design-tools.js", "studio/design-tools.js"],
+  ["/studio/designs.js", "studio/designs.js"],
+  ["/studio/customize.js", "studio/customize.js"],
+  ["/studio/vendor/blob-upload.js", "studio/vendor/blob-upload.js"],
   ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "personalized", "rhinestone-earrings"]
     .map((name) => [`/images/${name}.jpg`, `images/${name}.jpg`])
 ]);

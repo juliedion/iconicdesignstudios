@@ -1,0 +1,328 @@
+"use strict";
+
+// Data access for the Studio. All SQL lives here; routes stay thin.
+
+const DESIGN_KINDS = ["artwork", "typography", "pattern", "ai"];
+const DESIGN_STATUSES = ["draft", "needs_review", "approved", "rejected", "archived"];
+const FULFILLMENT = ["print_on_demand", "in_house", "local_delivery", "wholesale"];
+
+const json = (value) => JSON.stringify(value ?? null);
+const one = async (promise) => (await promise)[0] || null;
+
+function createRepo(db) {
+  const q = (text, params) => db.query(text, params);
+
+  // ---------- settings ----------
+  async function getSetting(key, fallback = null) {
+    const row = await one(q("SELECT value FROM settings WHERE key = $1", [key]));
+    return row ? row.value : fallback;
+  }
+  async function setSetting(key, value) {
+    await q(`INSERT INTO settings (key, value) VALUES ($1, $2::jsonb)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, json(value)]);
+    return value;
+  }
+
+  // ---------- supplier catalog ----------
+  async function upsertSupplierProduct(supplierId, product) {
+    return one(q(
+      `INSERT INTO supplier_products (supplier_id, external_id, product_code, name, category_group, subcategory, image_url,
+         all_over_print, sellable, print_areas, data, synced_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, now())
+       ON CONFLICT (supplier_id, external_id) DO UPDATE SET
+         product_code = EXCLUDED.product_code, name = EXCLUDED.name, category_group = EXCLUDED.category_group,
+         subcategory = EXCLUDED.subcategory, image_url = EXCLUDED.image_url, all_over_print = EXCLUDED.all_over_print,
+         sellable = EXCLUDED.sellable,
+         print_areas = CASE WHEN jsonb_array_length(EXCLUDED.print_areas) > 0 THEN EXCLUDED.print_areas ELSE supplier_products.print_areas END,
+         data = supplier_products.data || EXCLUDED.data, synced_at = now()
+       RETURNING *`,
+      [supplierId, String(product.id), product.spuCode || null, product.name, product.group || null, product.subcategory || null,
+        product.image || null, Boolean(product.allOverPrint), product.sellable !== false, json(product.placements || []),
+        json({ variantCount: product.variantCount ?? null, productOptions: product.productOptions || {} })]
+    ));
+  }
+
+  // Records supplier variants and their API price as an UNVERIFIED base cost
+  // (Yoycol's `salesPrice` has not yet been confirmed to equal the merchant's cost).
+  async function upsertVariants(supplierProductId, variants, { costField = "salesPrice" } = {}) {
+    const saved = [];
+    for (const variant of variants) {
+      const row = await one(q(
+        `INSERT INTO supplier_variants (supplier_product_id, external_id, sku, color, color_hex, size, available, data, synced_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now())
+         ON CONFLICT (supplier_product_id, sku) DO UPDATE SET external_id = EXCLUDED.external_id, color = EXCLUDED.color,
+           color_hex = EXCLUDED.color_hex, size = EXCLUDED.size, available = EXCLUDED.available, data = EXCLUDED.data, synced_at = now()
+         RETURNING id, sku`,
+        [supplierProductId, variant.id ? String(variant.id) : null, variant.skuCode, variant.color || null, variant.colorRgb || null,
+          variant.size || null, variant.sellable !== false, json({ weightKg: variant.weightKg ?? null })]
+      ));
+      if (variant.price !== null && variant.price !== undefined && Number.isFinite(Number(variant.price))) {
+        const latest = await one(q(
+          `SELECT amount FROM product_costs WHERE supplier_variant_id = $1 AND cost_type = 'base' AND source = 'supplier_api'
+           ORDER BY recorded_at DESC LIMIT 1`, [row.id]));
+        if (!latest || Number(latest.amount) !== Number(variant.price)) {
+          await q(`INSERT INTO product_costs (supplier_variant_id, cost_type, amount, currency, source, source_field, verified)
+                   VALUES ($1, 'base', $2, $3, 'supplier_api', $4, false)`,
+          [row.id, Number(variant.price), variant.currency || "USD", costField]);
+        }
+      }
+      saved.push(row);
+    }
+    return saved;
+  }
+
+  async function getSupplierProduct(id) {
+    return one(q("SELECT * FROM supplier_products WHERE id = $1", [id]));
+  }
+  async function findSupplierProduct(supplierId, externalId) {
+    return one(q("SELECT * FROM supplier_products WHERE supplier_id = $1 AND external_id = $2", [supplierId, String(externalId)]));
+  }
+  async function listVariantsWithCosts(supplierProductId) {
+    return q(
+      `SELECT v.*, c.amount AS base_cost, c.currency AS cost_currency, c.verified AS cost_verified, c.source_field AS cost_source_field
+       FROM supplier_variants v
+       LEFT JOIN LATERAL (SELECT * FROM product_costs pc WHERE pc.supplier_variant_id = v.id AND pc.cost_type = 'base'
+                          ORDER BY pc.verified DESC, pc.recorded_at DESC LIMIT 1) c ON true
+       WHERE v.supplier_product_id = $1 ORDER BY v.color NULLS LAST, v.id`, [supplierProductId]);
+  }
+
+  // ---------- selections ----------
+  async function listSelections() {
+    return q(
+      `SELECT s.id AS selection_id, s.note, s.created_at AS selected_at, p.*
+       FROM selected_products s JOIN supplier_products p ON p.id = s.supplier_product_id
+       ORDER BY s.created_at DESC`, []);
+  }
+  async function addSelection(supplierProductId, note = null) {
+    return one(q(
+      `INSERT INTO selected_products (supplier_product_id, note) VALUES ($1, $2)
+       ON CONFLICT (supplier_product_id) DO UPDATE SET note = COALESCE(EXCLUDED.note, selected_products.note)
+       RETURNING *`, [supplierProductId, note]));
+  }
+  async function removeSelection(supplierProductId) {
+    await q("DELETE FROM selected_products WHERE supplier_product_id = $1", [supplierProductId]);
+  }
+
+  // ---------- assets ----------
+  async function createAsset(asset) {
+    return one(q(
+      `INSERT INTO assets (kind, storage, storage_key, url, content_type, width, height, bytes, has_alpha, meta)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb) RETURNING *`,
+      [asset.kind, asset.storage, asset.key || null, asset.url, asset.contentType || null,
+        Number.isFinite(asset.width) ? Math.round(asset.width) : null, Number.isFinite(asset.height) ? Math.round(asset.height) : null,
+        asset.bytes ?? null, typeof asset.hasAlpha === "boolean" ? asset.hasAlpha : null, json(asset.meta || {})]
+    ));
+  }
+  async function getAsset(id) {
+    return one(q("SELECT * FROM assets WHERE id = $1", [id]));
+  }
+
+  // ---------- designs ----------
+  const DESIGN_SELECT = `
+    SELECT d.*, a.url AS image_url, a.width AS image_width, a.height AS image_height, a.has_alpha AS image_has_alpha,
+           a.content_type AS image_type, sa.url AS svg_url,
+           COALESCE((SELECT json_agg(json_build_object('id', c.id, 'name', c.name)) FROM collection_designs cd
+                     JOIN design_collections c ON c.id = cd.collection_id WHERE cd.design_id = d.id), '[]'::json) AS collections
+    FROM designs d
+    LEFT JOIN assets a ON a.id = d.asset_id
+    LEFT JOIN assets sa ON sa.id = d.svg_asset_id`;
+
+  async function listDesigns({ status, kind, search, collectionId, limit = 200 } = {}) {
+    const where = [];
+    const params = [];
+    if (status && DESIGN_STATUSES.includes(status)) { params.push(status); where.push(`d.status = $${params.length}`); }
+    else where.push("d.status <> 'archived'");
+    if (kind && DESIGN_KINDS.includes(kind)) { params.push(kind); where.push(`d.kind = $${params.length}`); }
+    if (search) { params.push(`%${search}%`); where.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR array_to_string(d.tags, ' ') ILIKE $${params.length})`); }
+    if (collectionId) { params.push(collectionId); where.push(`EXISTS (SELECT 1 FROM collection_designs cd WHERE cd.design_id = d.id AND cd.collection_id = $${params.length})`); }
+    params.push(Math.min(500, Math.max(1, limit)));
+    return q(`${DESIGN_SELECT} WHERE ${where.join(" AND ")} ORDER BY d.updated_at DESC LIMIT $${params.length}`, params);
+  }
+  async function getDesign(id) {
+    return one(q(`${DESIGN_SELECT} WHERE d.id = $1`, [id]));
+  }
+  async function createDesign({ name, kind, assetId = null, svgAssetId = null, spec = {}, tags = [], status = "draft", parentId = null }) {
+    if (!DESIGN_KINDS.includes(kind)) throw Object.assign(new Error("Invalid design type."), { status: 400 });
+    const row = await one(q(
+      `INSERT INTO designs (code, name, kind, status, asset_id, svg_asset_id, spec, tags, parent_id)
+       VALUES ('IDS-' || lpad(nextval('design_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+       RETURNING id`,
+      [String(name).slice(0, 120), kind, status, assetId, svgAssetId, json(spec), tags.slice(0, 20).map((tag) => String(tag).slice(0, 40)), parentId]));
+    return getDesign(row.id);
+  }
+  async function updateDesign(id, { name, tags, spec, assetId, svgAssetId }) {
+    await q(
+      `UPDATE designs SET name = COALESCE($2, name), tags = COALESCE($3, tags), spec = COALESCE($4::jsonb, spec),
+         asset_id = COALESCE($5, asset_id), svg_asset_id = COALESCE($6, svg_asset_id), updated_at = now() WHERE id = $1`,
+      [id, name ? String(name).slice(0, 120) : null, Array.isArray(tags) ? tags.slice(0, 20).map((tag) => String(tag).slice(0, 40)) : null,
+        spec ? json(spec) : null, assetId || null, svgAssetId || null]);
+    return getDesign(id);
+  }
+  async function duplicateDesign(id, { name } = {}) {
+    const source = await getDesign(id);
+    if (!source) return null;
+    return createDesign({
+      name: name || `${source.name} (copy)`, kind: source.kind, assetId: source.asset_id, svgAssetId: source.svg_asset_id,
+      spec: source.spec, tags: source.tags, status: "draft", parentId: source.id
+    });
+  }
+  async function setDesignStatus(id, status, note = null) {
+    if (!DESIGN_STATUSES.includes(status)) throw Object.assign(new Error("Invalid status."), { status: 400 });
+    const reviewed = status === "approved" || status === "rejected";
+    await q(`UPDATE designs SET status = $2, review_note = CASE WHEN $4 THEN $3 ELSE review_note END,
+               reviewed_at = CASE WHEN $4 THEN now() ELSE reviewed_at END, updated_at = now() WHERE id = $1`,
+    [id, status, note ? String(note).slice(0, 500) : null, reviewed]);
+    if (reviewed) await logApproval("design", id, "review", status, note);
+    return getDesign(id);
+  }
+
+  // ---------- collections ----------
+  async function listCollections() {
+    return q(
+      `SELECT c.*,
+         (SELECT count(*)::int FROM collection_designs cd WHERE cd.collection_id = c.id) AS design_count,
+         (SELECT count(*)::int FROM customized_products cp WHERE cp.collection_id = c.id AND cp.status <> 'archived') AS product_count,
+         (SELECT a.url FROM collection_designs cd JOIN designs d ON d.id = cd.design_id LEFT JOIN assets a ON a.id = d.asset_id
+          WHERE cd.collection_id = c.id ORDER BY cd.position, d.created_at LIMIT 1) AS cover_url
+       FROM design_collections c ORDER BY c.updated_at DESC`, []);
+  }
+  async function getCollection(id) {
+    return one(q("SELECT * FROM design_collections WHERE id = $1", [id]));
+  }
+  async function createCollection({ name, description = null }) {
+    return one(q("INSERT INTO design_collections (name, description) VALUES ($1, $2) RETURNING *",
+      [String(name).slice(0, 120), description ? String(description).slice(0, 1000) : null]));
+  }
+  async function updateCollection(id, { name, description }) {
+    return one(q(`UPDATE design_collections SET name = COALESCE($2, name), description = COALESCE($3, description), updated_at = now()
+                  WHERE id = $1 RETURNING *`, [id, name ? String(name).slice(0, 120) : null, description ?? null]));
+  }
+  async function deleteCollection(id) {
+    await q("DELETE FROM design_collections WHERE id = $1", [id]);
+  }
+  async function addDesignToCollection(collectionId, designId) {
+    await q(`INSERT INTO collection_designs (collection_id, design_id, position)
+             VALUES ($1, $2, (SELECT COALESCE(max(position), 0) + 1 FROM collection_designs WHERE collection_id = $1))
+             ON CONFLICT DO NOTHING`, [collectionId, designId]);
+    await q("UPDATE design_collections SET updated_at = now() WHERE id = $1", [collectionId]);
+  }
+  async function removeDesignFromCollection(collectionId, designId) {
+    await q("DELETE FROM collection_designs WHERE collection_id = $1 AND design_id = $2", [collectionId, designId]);
+  }
+
+  // ---------- customized products ----------
+  const CUSTOM_SELECT = `
+    SELECT cp.*, p.name AS product_name, p.image_url AS product_image, p.external_id AS product_external_id,
+           p.product_code, p.supplier_id, p.all_over_print, d.name AS design_name, d.code AS design_code, d.kind AS design_kind,
+           da.url AS design_image_url,
+           COALESCE((SELECT json_agg(m ORDER BY m.id) FROM mockups m WHERE m.customized_product_id = cp.id), '[]'::json) AS mockups,
+           (SELECT row_to_json(t) FROM supplier_templates t WHERE t.customized_product_id = cp.id ORDER BY t.id DESC LIMIT 1) AS supplier_template
+    FROM customized_products cp
+    JOIN supplier_products p ON p.id = cp.supplier_product_id
+    LEFT JOIN designs d ON d.id = cp.design_id
+    LEFT JOIN assets da ON da.id = d.asset_id`;
+
+  async function listCustomized({ collectionId, status, limit = 200 } = {}) {
+    const where = ["cp.status <> 'archived'"];
+    const params = [];
+    if (collectionId) { params.push(collectionId); where.push(`cp.collection_id = $${params.length}`); }
+    if (status) { params.push(status); where.push(`cp.status = $${params.length}`); }
+    params.push(Math.min(500, Math.max(1, limit)));
+    return q(`${CUSTOM_SELECT} WHERE ${where.join(" AND ")} ORDER BY cp.updated_at DESC LIMIT $${params.length}`, params);
+  }
+  async function getCustomized(id) {
+    return one(q(`${CUSTOM_SELECT} WHERE cp.id = $1`, [id]));
+  }
+  async function createCustomized({ name, supplierProductId, designId = null, collectionId = null, placements = [], quality = {}, fulfillment = "print_on_demand", notes = null }) {
+    const row = await one(q(
+      `INSERT INTO customized_products (code, name, supplier_product_id, design_id, collection_id, placements, quality, fulfillment, notes)
+       VALUES ('ICP-' || lpad(nextval('customized_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)
+       RETURNING id`,
+      [String(name).slice(0, 160), supplierProductId, designId, collectionId, json(placements), json(quality),
+        FULFILLMENT.includes(fulfillment) ? fulfillment : "print_on_demand", notes]));
+    return getCustomized(row.id);
+  }
+  async function updateCustomized(id, { name, designId, collectionId, placements, quality, status, fulfillment, notes }) {
+    await q(
+      `UPDATE customized_products SET name = COALESCE($2, name), design_id = COALESCE($3, design_id),
+         collection_id = COALESCE($4, collection_id), placements = COALESCE($5::jsonb, placements),
+         quality = COALESCE($6::jsonb, quality), status = COALESCE($7, status), fulfillment = COALESCE($8, fulfillment),
+         notes = COALESCE($9, notes), updated_at = now() WHERE id = $1`,
+      [id, name ? String(name).slice(0, 160) : null, designId || null, collectionId || null,
+        placements ? json(placements) : null, quality ? json(quality) : null, status || null,
+        fulfillment && FULFILLMENT.includes(fulfillment) ? fulfillment : null, notes ?? null]);
+    return getCustomized(id);
+  }
+  async function setCustomizedApproval(id, approvalStatus, note = null) {
+    await q("UPDATE customized_products SET approval_status = $2, updated_at = now() WHERE id = $1", [id, approvalStatus]);
+    await logApproval("customized_product", id, "review", approvalStatus, note);
+    return getCustomized(id);
+  }
+
+  // ---------- supplier templates & mockups ----------
+  async function recordTemplateTask({ customizedId, supplierId, taskId }) {
+    return one(q(`INSERT INTO supplier_templates (customized_product_id, supplier_id, task_id) VALUES ($1, $2, $3) RETURNING *`,
+      [customizedId, supplierId, String(taskId)]));
+  }
+  async function updateTemplate(id, { status, designCode, templateId, dpi, failure }) {
+    return one(q(
+      `UPDATE supplier_templates SET status = COALESCE($2, status), design_code = COALESCE($3, design_code),
+         template_id = COALESCE($4, template_id), dpi = COALESCE($5::jsonb, dpi), failure = COALESCE($6::jsonb, failure), updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [id, status || null, designCode || null, templateId ? String(templateId) : null, dpi ? json(dpi) : null, failure ? json(failure) : null]));
+  }
+  async function replaceSupplierMockups(customizedId, mockups) {
+    await q("DELETE FROM mockups WHERE customized_product_id = $1 AND source = 'supplier'", [customizedId]);
+    for (const mockup of mockups) {
+      await q(`INSERT INTO mockups (customized_product_id, source, variant_sku, view_name, url) VALUES ($1, 'supplier', $2, $3, $4)`,
+        [customizedId, mockup.sku || null, mockup.view || null, mockup.url]);
+    }
+  }
+
+  // ---------- approvals, usage, research ----------
+  async function logApproval(entityType, entityId, action, status, note = null, meta = {}) {
+    await q(`INSERT INTO approvals (entity_type, entity_id, action, status, note, meta) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [entityType, String(entityId), action, status, note ? String(note).slice(0, 500) : null, json(meta)]);
+  }
+  async function logUsage(provider, operation, { units = 1, cost = null, meta = {} } = {}) {
+    await q(`INSERT INTO api_usage (provider, operation, units, estimated_cost, meta) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+      [provider, operation, units, cost, json(meta)]);
+  }
+  async function usageSummary() {
+    return q(
+      `SELECT provider, operation, count(*)::int AS calls, COALESCE(sum(units), 0)::float AS units,
+              COALESCE(sum(estimated_cost), 0)::float AS cost
+       FROM api_usage WHERE created_at >= date_trunc('month', now())
+       GROUP BY provider, operation ORDER BY provider, operation`, []);
+  }
+  async function saveResearch({ topic, preset, answer, sources }) {
+    return one(q(`INSERT INTO research_reports (topic, preset, answer, sources) VALUES ($1, $2, $3, $4::jsonb) RETURNING *`,
+      [topic, preset, answer, json(sources)]));
+  }
+  async function listResearch(limit = 20) {
+    return q("SELECT * FROM research_reports ORDER BY created_at DESC LIMIT $1", [limit]);
+  }
+
+  async function stats() {
+    return one(q(
+      `SELECT (SELECT count(*)::int FROM designs WHERE status <> 'archived') AS designs,
+              (SELECT count(*)::int FROM designs WHERE status = 'approved') AS approved_designs,
+              (SELECT count(*)::int FROM design_collections) AS collections,
+              (SELECT count(*)::int FROM customized_products WHERE status <> 'archived') AS customized,
+              (SELECT count(*)::int FROM selected_products) AS selections`, []));
+  }
+
+  return {
+    getSetting, setSetting,
+    upsertSupplierProduct, upsertVariants, getSupplierProduct, findSupplierProduct, listVariantsWithCosts,
+    listSelections, addSelection, removeSelection,
+    createAsset, getAsset,
+    listDesigns, getDesign, createDesign, updateDesign, duplicateDesign, setDesignStatus,
+    listCollections, getCollection, createCollection, updateCollection, deleteCollection, addDesignToCollection, removeDesignFromCollection,
+    listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
+    recordTemplateTask, updateTemplate, replaceSupplierMockups,
+    logApproval, logUsage, usageSummary, saveResearch, listResearch, stats
+  };
+}
+
+module.exports = { createRepo, DESIGN_KINDS, DESIGN_STATUSES, FULFILLMENT };

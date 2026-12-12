@@ -1,0 +1,236 @@
+"use strict";
+
+// Studio database schema (PostgreSQL: Neon in production, PGlite locally/tests).
+// Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
+// are all rows in `suppliers`. Statements are idempotent and run in order.
+
+const SCHEMA_VERSION = 1;
+
+const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS settings (
+    key text PRIMARY KEY,
+    value jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS suppliers (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('print_on_demand', 'wholesale', 'in_house')),
+    integration text NOT NULL DEFAULT 'manual' CHECK (integration IN ('api', 'manual', 'local')),
+    settings jsonb NOT NULL DEFAULT '{}'::jsonb,
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `INSERT INTO suppliers (id, name, kind, integration) VALUES
+    ('yoycol', 'Yoycol', 'print_on_demand', 'api'),
+    ('in-house', 'In-house production', 'in_house', 'local'),
+    ('glass-america', 'Glass America', 'wholesale', 'manual')
+   ON CONFLICT (id) DO NOTHING`,
+
+  // Product catalogs (cached copies of supplier catalogs).
+  `CREATE TABLE IF NOT EXISTS supplier_products (
+    id bigserial PRIMARY KEY,
+    supplier_id text NOT NULL REFERENCES suppliers(id),
+    external_id text NOT NULL,
+    product_code text,
+    name text NOT NULL,
+    category_group text,
+    subcategory text,
+    image_url text,
+    all_over_print boolean NOT NULL DEFAULT false,
+    sellable boolean NOT NULL DEFAULT true,
+    print_areas jsonb NOT NULL DEFAULT '[]'::jsonb,
+    data jsonb NOT NULL DEFAULT '{}'::jsonb,
+    synced_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (supplier_id, external_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS supplier_variants (
+    id bigserial PRIMARY KEY,
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id) ON DELETE CASCADE,
+    external_id text,
+    sku text NOT NULL,
+    color text,
+    color_hex text,
+    size text,
+    available boolean NOT NULL DEFAULT true,
+    data jsonb NOT NULL DEFAULT '{}'::jsonb,
+    synced_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (supplier_product_id, sku)
+  )`,
+
+  // Product costs: every number records where it came from and whether it is verified.
+  `CREATE TABLE IF NOT EXISTS product_costs (
+    id bigserial PRIMARY KEY,
+    supplier_variant_id bigint NOT NULL REFERENCES supplier_variants(id) ON DELETE CASCADE,
+    cost_type text NOT NULL CHECK (cost_type IN ('base', 'shipping_first', 'shipping_additional', 'personalization', 'other')),
+    amount numeric(12, 2) NOT NULL,
+    currency text NOT NULL DEFAULT 'USD',
+    region text,
+    source text NOT NULL CHECK (source IN ('supplier_api', 'manual', 'invoice')),
+    source_field text,
+    verified boolean NOT NULL DEFAULT false,
+    verified_note text,
+    recorded_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS selected_products (
+    id bigserial PRIMARY KEY,
+    supplier_product_id bigint NOT NULL UNIQUE REFERENCES supplier_products(id) ON DELETE CASCADE,
+    note text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  // Files: original artwork, AI images, pattern tiles, print files, mockups.
+  `CREATE TABLE IF NOT EXISTS assets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind text NOT NULL CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research')),
+    storage text NOT NULL CHECK (storage IN ('blob', 'local', 'external')),
+    storage_key text,
+    url text NOT NULL,
+    content_type text,
+    width integer,
+    height integer,
+    bytes bigint,
+    has_alpha boolean,
+    meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE SEQUENCE IF NOT EXISTS design_code_seq`,
+  `CREATE TABLE IF NOT EXISTS designs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    code text NOT NULL UNIQUE,
+    name text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('artwork', 'typography', 'pattern', 'ai')),
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'needs_review', 'approved', 'rejected', 'archived')),
+    asset_id uuid REFERENCES assets(id),
+    svg_asset_id uuid REFERENCES assets(id),
+    spec jsonb NOT NULL DEFAULT '{}'::jsonb,
+    parent_id uuid REFERENCES designs(id) ON DELETE SET NULL,
+    tags text[] NOT NULL DEFAULT '{}',
+    review_note text,
+    reviewed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS designs_status_idx ON designs (status, updated_at DESC)`,
+
+  `CREATE TABLE IF NOT EXISTS design_collections (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS collection_designs (
+    collection_id uuid NOT NULL REFERENCES design_collections(id) ON DELETE CASCADE,
+    design_id uuid NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+    position integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (collection_id, design_id)
+  )`,
+
+  // Customized products: a supplier product + design placements per print area.
+  `CREATE SEQUENCE IF NOT EXISTS customized_code_seq`,
+  `CREATE TABLE IF NOT EXISTS customized_products (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    code text NOT NULL UNIQUE,
+    name text NOT NULL,
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id),
+    design_id uuid REFERENCES designs(id) ON DELETE SET NULL,
+    collection_id uuid REFERENCES design_collections(id) ON DELETE SET NULL,
+    placements jsonb NOT NULL DEFAULT '[]'::jsonb,
+    quality jsonb NOT NULL DEFAULT '{}'::jsonb,
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'print_files_ready', 'mockup_requested', 'mockup_ready', 'mockup_failed', 'archived')),
+    approval_status text NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+    fulfillment text NOT NULL DEFAULT 'print_on_demand' CHECK (fulfillment IN ('print_on_demand', 'in_house', 'local_delivery', 'wholesale')),
+    notes text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS customized_collection_idx ON customized_products (collection_id)`,
+
+  // Product templates created in a supplier account (Yoycol designs).
+  `CREATE TABLE IF NOT EXISTS supplier_templates (
+    id bigserial PRIMARY KEY,
+    customized_product_id uuid NOT NULL REFERENCES customized_products(id) ON DELETE CASCADE,
+    supplier_id text NOT NULL REFERENCES suppliers(id),
+    task_id text,
+    design_code text,
+    template_id text,
+    status text NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'success', 'failed')),
+    dpi jsonb NOT NULL DEFAULT '[]'::jsonb,
+    failure jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS mockups (
+    id bigserial PRIMARY KEY,
+    customized_product_id uuid NOT NULL REFERENCES customized_products(id) ON DELETE CASCADE,
+    source text NOT NULL CHECK (source IN ('supplier', 'local')),
+    variant_sku text,
+    view_name text,
+    url text NOT NULL,
+    asset_id uuid REFERENCES assets(id),
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS retail_prices (
+    id bigserial PRIMARY KEY,
+    customized_product_id uuid NOT NULL REFERENCES customized_products(id) ON DELETE CASCADE,
+    supplier_variant_id bigint REFERENCES supplier_variants(id),
+    retail_amount numeric(12, 2) NOT NULL,
+    compare_at_amount numeric(12, 2),
+    currency text NOT NULL DEFAULT 'USD',
+    target_margin numeric(5, 4),
+    notes text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS shopify_mappings (
+    id bigserial PRIMARY KEY,
+    customized_product_id uuid NOT NULL REFERENCES customized_products(id) ON DELETE CASCADE,
+    shopify_product_gid text,
+    shopify_variant_gid text,
+    supplier_variant_id bigint REFERENCES supplier_variants(id),
+    fulfillment text NOT NULL DEFAULT 'print_on_demand' CHECK (fulfillment IN ('print_on_demand', 'in_house', 'local_delivery', 'wholesale')),
+    sync_status text NOT NULL DEFAULT 'not_synced' CHECK (sync_status IN ('not_synced', 'draft_created', 'published', 'error')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  // Audit trail of approval decisions (designs, products, templates, spending).
+  `CREATE TABLE IF NOT EXISTS approvals (
+    id bigserial PRIMARY KEY,
+    entity_type text NOT NULL,
+    entity_id text NOT NULL,
+    action text NOT NULL,
+    status text NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')),
+    note text,
+    meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS research_reports (
+    id bigserial PRIMARY KEY,
+    topic text NOT NULL,
+    preset text NOT NULL,
+    answer text NOT NULL,
+    sources jsonb NOT NULL DEFAULT '[]'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS api_usage (
+    id bigserial PRIMARY KEY,
+    provider text NOT NULL,
+    operation text NOT NULL,
+    units numeric NOT NULL DEFAULT 1,
+    estimated_cost numeric(10, 4),
+    meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`
+];
+
+module.exports = { SCHEMA_VERSION, STATEMENTS };

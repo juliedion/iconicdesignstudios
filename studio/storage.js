@@ -1,0 +1,111 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DEFAULT_LOCAL_ROOT = path.join(__dirname, "..", ".studio-data", "files");
+const localRoot = (env) => (env && env.STUDIO_FILES_DIR) || DEFAULT_LOCAL_ROOT;
+const MAX_FILE_BYTES = 80 * 1024 * 1024;
+const ALLOWED_TYPES = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/svg+xml": "svg"
+};
+
+class StorageError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function storageMode(env) {
+  if (String(env.BLOB_READ_WRITE_TOKEN || "").trim()) return "blob";
+  if (env.VERCEL) return "none";
+  return "local";
+}
+
+function extensionFor(contentType) {
+  const ext = ALLOWED_TYPES[contentType];
+  if (!ext) throw new StorageError(415, "Only PNG, JPEG, WebP and SVG files are supported.");
+  return ext;
+}
+
+function newKey(kind, contentType) {
+  const safeKind = String(kind).replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "file";
+  const month = new Date().toISOString().slice(0, 7);
+  return `studio/${safeKind}/${month}/${crypto.randomUUID()}.${extensionFor(contentType)}`;
+}
+
+function assertLocalKey(key) {
+  if (!/^studio\/[a-z0-9_-]+\/\d{4}-\d{2}\/[0-9a-f-]{36}\.(png|jpg|webp|svg)$/.test(String(key))) {
+    throw new StorageError(400, "Invalid file reference.");
+  }
+}
+
+async function putFile(env, { kind, body, contentType }) {
+  const mode = storageMode(env);
+  if (mode === "none") throw new StorageError(503, "File storage isn't connected yet. Add Vercel Blob to this project (Storage → Blob), then redeploy.");
+  const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  if (buffer.length > MAX_FILE_BYTES) throw new StorageError(413, "That file is larger than 80 MB.");
+  const key = newKey(kind, contentType);
+  if (mode === "blob") {
+    const { put } = require("@vercel/blob");
+    const result = await put(key, buffer, { access: "public", contentType, token: env.BLOB_READ_WRITE_TOKEN, addRandomSuffix: false });
+    return { storage: "blob", key: result.pathname, url: result.url, bytes: buffer.length, contentType };
+  }
+  const filePath = path.join(localRoot(env), key);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, buffer);
+  return { storage: "local", key, url: `/api/studio/files/${key}`, bytes: buffer.length, contentType };
+}
+
+function readLocalFile(key, env = process.env) {
+  assertLocalKey(key);
+  const root = localRoot(env);
+  const filePath = path.join(root, key);
+  if (!filePath.startsWith(root + path.sep) || !fs.existsSync(filePath)) throw new StorageError(404, "File not found.");
+  const ext = path.extname(filePath).slice(1);
+  const contentType = Object.keys(ALLOWED_TYPES).find((type) => ALLOWED_TYPES[type] === ext);
+  return { body: fs.readFileSync(filePath), contentType };
+}
+
+// Confirms an uploaded file really lives in this project's Blob store before it is recorded.
+async function describeBlobUpload(env, url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new StorageError(400, "Invalid upload URL.");
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".public.blob.vercel-storage.com")) {
+    throw new StorageError(400, "Upload URL is not in this project's file storage.");
+  }
+  const { head } = require("@vercel/blob");
+  const info = await head(url, { token: env.BLOB_READ_WRITE_TOKEN });
+  if (!ALLOWED_TYPES[info.contentType]) throw new StorageError(415, "Unsupported file type.");
+  return { storage: "blob", key: info.pathname, url: info.url, bytes: info.size, contentType: info.contentType };
+}
+
+async function fetchToStorage(env, { kind, url, maxBytes = MAX_FILE_BYTES, fetchImpl = fetch }) {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw new StorageError(502, `Could not download the generated image (HTTP ${response.status}).`);
+  const contentType = String(response.headers.get("content-type") || "").split(";")[0].trim() || "image/png";
+  const body = Buffer.from(await response.arrayBuffer());
+  if (body.length > maxBytes) throw new StorageError(413, "The generated image is too large.");
+  return putFile(env, { kind, body, contentType });
+}
+
+module.exports = {
+  ALLOWED_TYPES,
+  MAX_FILE_BYTES,
+  StorageError,
+  storageMode,
+  newKey,
+  putFile,
+  readLocalFile,
+  describeBlobUpload,
+  fetchToStorage
+};

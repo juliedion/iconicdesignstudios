@@ -57,7 +57,8 @@ function readCredentials(env) {
   return accessKey && secretKey ? { accessKey, secretKey } : null;
 }
 
-function createYoycolClient({
+// Shared signed-request engine used by the read-only client and the approval-gated template writer.
+function createRequester({
   accessKey,
   secretKey,
   fetchImpl = fetch,
@@ -82,7 +83,7 @@ function createYoycolClient({
     return turn;
   }
 
-  async function attempt(method, endpoint, query) {
+  async function attempt(method, endpoint, query, body) {
     await throttle();
     const path = `${API_PREFIX}${endpoint}`;
     const timestamp = String(now());
@@ -98,8 +99,10 @@ function createYoycolClient({
     try {
       response = await fetchImpl(url, {
         method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         headers: {
           Accept: "application/json",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           "X-API-Access-Key": accessKey,
           "X-API-Timestamp": timestamp,
           "X-API-Nonce": nonce,
@@ -107,10 +110,11 @@ function createYoycolClient({
           "X-API-Version": API_VERSION,
           "X-API-Signature": signature
         },
-        signal: AbortSignal.timeout(20000)
+        signal: AbortSignal.timeout(body === undefined ? 20000 : 45000)
       });
     } catch (error) {
-      throw new YoycolError("Yoycol could not be reached. Please try again.", { status: 502, retryable: true });
+      // Never blindly retry a write that may have reached Yoycol.
+      throw new YoycolError("Yoycol could not be reached. Please try again.", { status: 502, retryable: body === undefined });
     }
 
     let payload;
@@ -136,25 +140,33 @@ function createYoycolClient({
     return payload.data;
   }
 
-  async function request(method, endpoint, query = {}) {
+  return async function request(method, endpoint, query = {}, body = undefined) {
     let lastError;
     for (let index = 0; index < maxAttempts; index += 1) {
       try {
-        return await attempt(method, endpoint, query);
+        return await attempt(method, endpoint, query, body);
       } catch (error) {
         lastError = error;
-        if (!(error instanceof YoycolError) || !error.retryable || index === maxAttempts - 1) throw error;
+        // Writes only retry on Yoycol's explicit "busy" codes (nothing was created).
+        const retry = error instanceof YoycolError && error.retryable && (body === undefined || BUSY_CODES.has(error.code));
+        if (!retry || index === maxAttempts - 1) throw error;
         await sleep(1000 * 2 ** index);
       }
     }
     throw lastError;
-  }
-
-  const id = (value, label) => {
-    const text = String(value ?? "").trim();
-    if (!/^\d{1,20}$/.test(text)) throw new YoycolError(`${label} must be numeric.`, { status: 400 });
-    return text;
   };
+}
+
+function numericId(value, label) {
+  const text = String(value ?? "").trim();
+  if (!/^\d{1,20}$/.test(text)) throw new YoycolError(`${label} must be numeric.`, { status: 400 });
+  return text;
+}
+
+function createYoycolClient(options) {
+  if (!options?.accessKey || !options?.secretKey) throw new YoycolError("Yoycol API credentials are not configured.", { status: 503 });
+  const request = createRequester(options);
+  const id = numericId;
 
   return {
     listProducts: async ({ page = 1, size = 50, query, ownerOnly } = {}) =>
@@ -172,7 +184,49 @@ function createYoycolClient({
   };
 }
 
+// Creates designs ("product templates") in the live Yoycol account. Requires the
+// owner's explicit approval (Studio Settings) and is passed `approved` by the caller.
+// Heavy-write limit: 30 requests/minute.
+function createYoycolTemplateWriter(options, { approved = false } = {}) {
+  if (!approved) throw new YoycolError("Creating designs in your Yoycol account needs your approval first (Studio → Settings).", { status: 403 });
+  if (!options?.accessKey || !options?.secretKey) throw new YoycolError("Yoycol API credentials are not configured.", { status: 503 });
+  const request = createRequester({ minIntervalMs: 2100, ...options });
+  return {
+    async createTemplate({ spuCode, placements, productOptions }) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(spuCode || ""))) throw new YoycolError("Invalid product code.", { status: 400 });
+      if (!Array.isArray(placements) || !placements.length) throw new YoycolError("Add artwork to at least one print area.", { status: 400 });
+      const body = {
+        spuCode,
+        ...(productOptions ? { productOptions } : {}),
+        placements: placements.map((item) => ({
+          placement: String(item.placement),
+          layers: item.layers.slice(0, 5).map((layer) => ({
+            url: String(layer.url),
+            position: {
+              scale: Math.min(4, Math.max(0.1, Number(Number(layer.scale).toFixed(6)))),
+              left: Math.max(0, Math.round(layer.left)),
+              top: Math.max(0, Math.round(layer.top))
+            }
+          }))
+        }))
+      };
+      for (const placement of body.placements) {
+        for (const layer of placement.layers) {
+          if (!/^https:\/\//.test(layer.url)) throw new YoycolError("Artwork must be at a public https:// address (connect Vercel Blob first).", { status: 400 });
+        }
+      }
+      const data = await request("POST", "/product_templates", {}, body);
+      return { taskId: data?.taskId ?? data?.id ?? data, request: body };
+    },
+    queryTasks: async (taskIds) => request("POST", "/product_templates/tasks/query", {}, { taskIds: taskIds.map(Number) }),
+    listTemplates: async ({ keyword, spuCode, page = 1, size = 20 } = {}) =>
+      request("GET", "/product_templates", { page, size, keyword, spu_code: spuCode }),
+    getTemplate: async (templateId) => request("GET", `/product_templates/${numericId(templateId, "Template ID")}`)
+  };
+}
+
 module.exports = {
+  createYoycolTemplateWriter,
   API_PREFIX,
   YoycolError,
   buildParamString,

@@ -9,9 +9,15 @@
     <link rel="icon" type="image/svg+xml" href="/iconic-favicon.svg?v=7" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Raleway:wght@500;600&family=Poppins:wght@300;400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/studio/studio.css?v=1" />
-    <script src="/studio/studio.js?v=2" defer></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Raleway:wght@500;600;700&family=Poppins:wght@300;400;500&display=swap" rel="stylesheet" />
+    <!-- Typefaces available to the typography designer (professional, no brush scripts). -->
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=Bodoni+Moda:wght@500;700&family=DM+Serif+Display&family=Cinzel:wght@500;700&family=Libre+Baskerville:wght@400;700&family=Montserrat:wght@500;700;800&family=Josefin+Sans:wght@500;700&family=Oswald:wght@500;700&family=Bebas+Neue&family=Archivo+Black&family=Graduate&family=Alfa+Slab+One&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/studio/studio.css?v=3" />
+    <script src="/studio/vendor/blob-upload.js?v=1" defer></script>
+    <script src="/studio/design-tools.js?v=1" defer></script>
+    <script src="/studio/studio.js?v=3" defer></script>
+    <script src="/studio/designs.js?v=1" defer></script>
+    <script src="/studio/customize.js?v=1" defer></script>
   </head>
   <body>
     <div class="boot" id="boot" aria-live="polite">Loading Studio…</div>
@@ -37,11 +43,14 @@
           <a href="/studio" data-view="overview">Overview</a>
           <a href="/studio/catalog" data-view="catalog">Yoycol catalog</a>
           <a href="/studio/selections" data-view="selections">Selections <span class="badge" id="selection-count">0</span></a>
+          <a href="/studio/designs" data-view="designs">Design Studio</a>
+          <a href="/studio/customize" data-view="customize">Customizer</a>
+          <a href="/studio/collections" data-view="collections">Collections</a>
+          <a href="/studio/settings" data-view="settings">Settings</a>
         </nav>
         <p class="nav-heading">Coming next</p>
         <ul class="nav-soon">
-          <li>Trend Research</li><li>Categories</li><li>Design Generator</li><li>Design Library</li><li>Product Builder</li>
-          <li>Personalization</li><li>Pricing</li><li>Shopify</li><li>Automation</li><li>Settings</li>
+          <li>Pricing &amp; profit</li><li>Shopify drafts</li><li>Bulk automation</li><li>Personalization</li>
         </ul>
         <div class="sidebar-foot">
           <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
@@ -73,9 +82,13 @@
               <h2>Shipping levels</h2>
               <ul class="plain-list" id="shipping-levels"><li class="muted">Appears after a connection test.</li></ul>
             </article>
+            <article class="card">
+              <h2>Studio services</h2>
+              <ul class="service-list" id="service-list"><li class="muted">Checking…</li></ul>
+            </article>
             <article class="card card-note">
-              <h2>Read-only mode</h2>
-              <p>This dashboard can browse Yoycol but <strong>cannot</strong> create designs, publish products, submit orders or make payments. Those arrive in later phases, each behind your approval.</p>
+              <h2>Safeguards</h2>
+              <p>The Studio <strong>never</strong> publishes to Shopify, submits orders or makes payments. Creating designs in your Yoycol account stays off until you allow it in Settings, and each paid AI image asks for your OK with its exact price.</p>
             </article>
           </div>
         </section>
@@ -119,6 +132,34 @@
               <button class="btn" type="button" id="load-more" hidden>Show more</button>
             </div>
           </div>
+        </section>
+
+        <!-- Design Studio -->
+        <section class="view" id="view-designs" hidden>
+          <div class="tabs" role="tablist" id="design-tabs">
+            <button class="tab" type="button" data-tab="library" aria-selected="true">Library</button>
+            <button class="tab" type="button" data-tab="upload">Upload</button>
+            <button class="tab" type="button" data-tab="pattern">Pattern maker</button>
+            <button class="tab" type="button" data-tab="typography">Typography</button>
+            <button class="tab" type="button" data-tab="ai">AI artwork</button>
+            <button class="tab" type="button" data-tab="research">Trend research</button>
+          </div>
+          <div id="design-panel"></div>
+        </section>
+
+        <!-- Customizer -->
+        <section class="view" id="view-customize" hidden>
+          <div id="customize-root"></div>
+        </section>
+
+        <!-- Collections -->
+        <section class="view" id="view-collections" hidden>
+          <div id="collections-root"></div>
+        </section>
+
+        <!-- Settings -->
+        <section class="view" id="view-settings" hidden>
+          <div id="settings-root"></div>
         </section>
 
         <!-- Selections -->

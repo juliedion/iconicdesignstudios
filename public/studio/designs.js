@@ -1,0 +1,610 @@
+"use strict";
+
+// Design Studio (library, upload, pattern maker, typography, AI artwork, research) and Settings.
+
+(function () {
+  const S = window.Studio;
+  const T = window.StudioTools;
+  const { h, api, toast } = S;
+  const $ = (selector) => document.querySelector(selector);
+
+  const local = { tab: "library", designs: [], collections: [], filters: { q: "", kind: "", status: "" } };
+  const STATUS_LABEL = { draft: "Draft", needs_review: "Needs review", approved: "Approved", rejected: "Rejected", archived: "Archived" };
+  const KIND_LABEL = { artwork: "Uploaded artwork", typography: "Typography", pattern: "Pattern", ai: "AI artwork" };
+  const AI_STYLES = {
+    "Luxury editorial": "luxury editorial style, refined serif lettering, generous negative space",
+    "Country club & preppy": "country club preppy style, crisp classic motifs, navy and cream palette",
+    "Collegiate & varsity": "collegiate varsity style, bold athletic block lettering, arched layout",
+    "Heritage crest": "heritage crest emblem, symmetrical shield or laurel, engraved line detail",
+    "Retro & nostalgic": "retro 1970s inspired graphic, warm muted palette, clean vector shapes",
+    "Minimalist line art": "minimalist single-weight line art illustration, elegant and sparse",
+    "Bold statement type": "bold statement typography, modern grotesque sans serif, high contrast",
+    "Vintage badge": "vintage badge emblem, circular composition, clean modern lettering",
+    "Social club": "members social club emblem, monogram and fine rules, understated luxury",
+    "Souvenir graphic": "souvenir travel graphic, landmark illustration, modern clean lettering",
+    "Modern geometric": "modern geometric composition, precise shapes, limited palette",
+    "Botanical": "botanical illustration, delicate florals and leaves, fine detail",
+    "Western": "modern western motif, clean desert illustration, refined slab lettering",
+    "Celestial": "celestial motif, stars and moon phases, fine gold-line style",
+    "Original illustration": "original hand-drawn style illustration with clean confident linework"
+  };
+
+  // ---------- helpers ----------
+  function statusChip(status) {
+    return h("span", { class: `status ${status}`, text: STATUS_LABEL[status] || status });
+  }
+
+  function field(label, control) {
+    return h("label", { class: "field" }, h("span", { text: label }), control);
+  }
+
+  function bgToggle(target) {
+    const options = [["checker", "Transparent"], ["bg-light", "Light garment"], ["bg-dark", "Navy garment"], ["bg-black", "Black garment"]];
+    const wrap = h("div", { class: "bg-toggle", role: "group", "aria-label": "Preview background" });
+    const set = (cls) => {
+      target.classList.remove(...options.map(([c]) => c));
+      target.classList.add(cls);
+      wrap.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.bg === cls)));
+    };
+    for (const [cls, label] of options) {
+      wrap.append(h("button", { type: "button", class: cls, "data-bg": cls, title: label, "aria-label": label, onclick: () => set(cls) }));
+    }
+    set("checker");
+    return wrap;
+  }
+
+  async function loadCollections() {
+    local.collections = (await api("/collections")).collections;
+    return local.collections;
+  }
+
+  function collectionSelect(includeNone = true) {
+    return h("select", {}, includeNone ? h("option", { value: "", text: "No collection" }) : null,
+      local.collections.map((collection) => h("option", { value: collection.id, text: collection.name })));
+  }
+
+  async function saveDesign({ name, kind, blob, filename, width, height, hasAlpha, spec, tags, collectionId, svgBlob, status }) {
+    const assetKind = { artwork: "upload", typography: "typography", pattern: "pattern_tile", ai: "ai" }[kind];
+    const asset = await S.uploadFile(blob, { kind: assetKind, filename, width, height, hasAlpha, meta: { source: kind } });
+    let svgAsset = null;
+    if (svgBlob) svgAsset = await S.uploadFile(svgBlob, { kind: "pattern_svg", filename: `${filename}-tile`, meta: { source: kind } });
+    const { design } = await api("/designs", {
+      method: "POST",
+      body: JSON.stringify({ name, kind, assetId: asset.id, svgAssetId: svgAsset?.id, spec: spec || {}, tags: tags || [], collectionId: collectionId || null, status: status || "draft" })
+    });
+    return design;
+  }
+
+  // ---------- Tabs ----------
+  function showTab(tab) {
+    local.tab = tab;
+    document.querySelectorAll("#design-tabs .tab").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.tab === tab)));
+    const panel = $("#design-panel");
+    panel.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
+    const render = { library: renderLibrary, upload: renderUpload, pattern: renderPatternMaker, typography: renderTypography, ai: renderAi, research: renderResearch }[tab];
+    Promise.resolve(render(panel)).catch((error) => panel.replaceChildren(h("div", { class: "empty", text: error.message })));
+  }
+
+  // ---------- Library ----------
+  async function renderLibrary(panel) {
+    await loadCollections();
+    const search = h("input", { type: "search", placeholder: "Search designs…", value: local.filters.q });
+    const kind = h("select", {}, h("option", { value: "", text: "All types" }), Object.entries(KIND_LABEL).map(([value, label]) => h("option", { value, text: label })));
+    const status = h("select", {}, h("option", { value: "", text: "All statuses" }), Object.entries(STATUS_LABEL).map(([value, label]) => h("option", { value, text: label })));
+    const collection = h("select", {}, h("option", { value: "", text: "All collections" }), local.collections.map((c) => h("option", { value: c.id, text: c.name })));
+    kind.value = local.filters.kind;
+    status.value = local.filters.status;
+    const grid = h("div", { class: "design-grid" });
+    const count = h("p", { class: "result-count" });
+    async function refresh() {
+      local.filters = { q: search.value.trim(), kind: kind.value, status: status.value };
+      const params = new URLSearchParams();
+      if (local.filters.q) params.set("q", local.filters.q);
+      if (local.filters.kind) params.set("kind", local.filters.kind);
+      if (local.filters.status) params.set("status", local.filters.status);
+      if (collection.value) params.set("collection", collection.value);
+      local.designs = (await api(`/designs?${params}`)).designs;
+      count.textContent = `${local.designs.length} ${local.designs.length === 1 ? "design" : "designs"}`;
+      if (!local.designs.length) {
+        grid.replaceChildren(h("div", { class: "empty" }, h("p", { text: "No designs yet. Upload artwork or create a pattern, typography or AI design to start your library." })));
+        return;
+      }
+      grid.replaceChildren(...local.designs.map(designCard));
+    }
+    let timer;
+    search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
+    for (const select of [kind, status, collection]) select.addEventListener("change", refresh);
+    panel.replaceChildren(h("div", { class: "lib-toolbar" }, h("label", { class: "search" }, search), kind, status, collection), count, grid);
+    await refresh();
+  }
+
+  function designCard(design) {
+    const isPattern = design.kind === "pattern";
+    return h("button", { type: "button", class: "design-card", onclick: () => openDesign(design.id) },
+      h("div", { class: `thumb ${isPattern ? "cover" : "checker"}` }, S.img(design.image_url, design.name)),
+      h("div", { class: "meta" },
+        h("span", { class: "product-cat", text: `${design.code} · ${KIND_LABEL[design.kind] || design.kind}` }),
+        h("span", { class: "name", text: design.name }),
+        statusChip(design.status)));
+  }
+
+  async function openDesign(id) {
+    const drawer = $("#drawer");
+    $("#drawer-eyebrow").textContent = "Design";
+    $("#drawer-title").textContent = "Loading…";
+    $("#drawer-body").replaceChildren(h("div", { class: "loading", text: "Loading design…" }));
+    $("#overlay").hidden = false;
+    drawer.hidden = false;
+    const { design } = await api(`/designs/${id}`);
+    await loadCollections();
+    renderDesignDetail(design);
+  }
+
+  function renderDesignDetail(design) {
+    $("#drawer-eyebrow").textContent = `${design.code} · ${KIND_LABEL[design.kind] || design.kind}`;
+    $("#drawer-title").textContent = design.name;
+    const preview = h("div", { class: "preview-box" });
+    if (design.kind === "pattern") {
+      const canvas = T.makeCanvas(720, 720);
+      preview.append(canvas);
+      T.fillPattern(canvas.getContext("2d"), design, { width: 720, height: 720, pxPerUnit: 2 }).catch(() => preview.replaceChildren(S.img(design.image_url, design.name)));
+    } else {
+      preview.append(S.img(design.image_url, design.name));
+    }
+    const name = h("input", { type: "text", value: design.name, maxlength: "120" });
+    const tags = h("input", { type: "text", value: (design.tags || []).join(", "), placeholder: "preppy, coastal, gift" });
+    const note = h("input", { type: "text", placeholder: "Optional review note" });
+    const addTo = collectionSelect(false);
+    const reload = async (promise, message) => {
+      try {
+        const result = await promise;
+        if (message) toast(message);
+        renderDesignDetail(result.design || design);
+        if (local.tab === "library") renderLibrary($("#design-panel"));
+      } catch (error) {
+        toast(error.message, true);
+      }
+    };
+    const facts = h("dl", { class: "facts" },
+      h("dt", { text: "Status" }), h("dd", {}, statusChip(design.status)),
+      h("dt", { text: "Size" }), h("dd", { text: design.image_width ? `${design.image_width} × ${design.image_height} px` : "—" }),
+      h("dt", { text: "Background" }), h("dd", { text: design.image_has_alpha === true ? "Transparent" : design.image_has_alpha === false ? "Solid" : "—" }),
+      h("dt", { text: "Collections" }), h("dd", { text: (design.collections || []).map((c) => c.name).join(", ") || "None" }),
+      h("dt", { text: "Created" }), h("dd", { text: S.when(design.created_at) }),
+      design.review_note ? h("dt", { text: "Review note" }) : null, design.review_note ? h("dd", { text: design.review_note }) : null);
+    const downloads = h("div", { class: "actions" },
+      design.image_url ? h("a", { class: "btn", href: design.image_url, download: `${design.code}.png`, target: "_blank", rel: "noopener", text: "Download PNG" }) : null,
+      design.svg_url ? h("a", { class: "btn", href: design.svg_url, download: `${design.code}-tile.svg`, target: "_blank", rel: "noopener", text: "Download SVG tile" }) : null);
+    $("#drawer-body").replaceChildren(
+      h("div", { class: "split" },
+        h("div", { class: "stack" }, preview, bgToggle(preview)),
+        h("div", { class: "stack" },
+          facts,
+          h("div", { class: "actions" },
+            h("button", { class: "btn btn-primary", type: "button", onclick: () => reload(api(`/designs/${design.id}/status`, { method: "POST", body: JSON.stringify({ status: "approved", note: note.value }) }), "Design approved"), text: "Approve" }),
+            h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}/status`, { method: "POST", body: JSON.stringify({ status: "rejected", note: note.value }) }), "Design rejected"), text: "Reject" }),
+            h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}/status`, { method: "POST", body: JSON.stringify({ status: "archived" }) }), "Design archived"), text: "Archive" })),
+          field("Review note", note),
+          field("Name", name),
+          field("Tags", tags),
+          h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}`, { method: "PUT", body: JSON.stringify({ name: name.value.trim(), tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) }) }), "Saved"), text: "Save details" }),
+          local.collections.length ? h("div", { class: "actions" }, addTo, h("button", { class: "btn", type: "button", onclick: () => reload(api(`/collections/${addTo.value}/designs`, { method: "POST", body: JSON.stringify({ designId: design.id }) }).then(() => api(`/designs/${design.id}`)), "Added to collection"), text: "Add to collection" })) : h("p", { class: "hint", text: "Create a collection in Collections to group designs." }),
+          h("div", { class: "actions" },
+            h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}/duplicate`, { method: "POST", body: "{}" }), "Duplicated as a new draft"), text: "Duplicate" }),
+            (design.kind === "pattern" && design.spec?.patternType) || design.kind === "typography" ? h("button", { class: "btn", type: "button", onclick: () => editAsNew(design), text: "Edit as new" }) : null,
+            h("button", { class: "btn btn-navy", type: "button", onclick: () => { S.state.customizeDesignId = design.id; closeDrawer(); S.showView("customize"); }, text: "Use on products" })),
+          downloads)));
+  }
+
+  function closeDrawer() {
+    $("#overlay").hidden = true;
+    $("#drawer").hidden = true;
+  }
+
+  function editAsNew(design) {
+    closeDrawer();
+    local.editSpec = design.spec;
+    showTab(design.kind === "typography" ? "typography" : "pattern");
+  }
+
+  // ---------- Upload ----------
+  function renderUpload(panel) {
+    const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", multiple: true, hidden: true });
+    const zone = h("div", { class: "dropzone", tabindex: "0", role: "button", "aria-label": "Choose artwork files" },
+      h("strong", { text: "Drop artwork here or click to choose" }),
+      h("span", { text: "PNG (transparent preferred), JPEG, WebP or SVG — up to 80 MB each" }));
+    const tags = h("input", { type: "text", placeholder: "e.g. coastal, monogram" });
+    const coll = collectionSelect();
+    const log = h("div", { class: "stack" });
+    zone.addEventListener("click", () => input.click());
+    zone.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); input.click(); } });
+    zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("is-over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+    zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classList.remove("is-over"); handle([...event.dataTransfer.files]); });
+    input.addEventListener("change", () => handle([...input.files]));
+    async function handle(files) {
+      for (const file of files) {
+        const row = h("p", { class: "progress", text: `Uploading ${file.name}…` });
+        log.prepend(row);
+        try {
+          if (!["image/png", "image/jpeg", "image/webp", "image/svg+xml"].includes(file.type)) throw new Error("Unsupported file type.");
+          const url = URL.createObjectURL(file);
+          const image = await T.loadImage(url);
+          const width = image.naturalWidth;
+          const height = image.naturalHeight;
+          const hasAlpha = file.type === "image/jpeg" ? false : T.hasTransparency(image);
+          URL.revokeObjectURL(url);
+          const design = await saveDesign({
+            name: file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").slice(0, 80), kind: "artwork", blob: file, filename: file.name,
+            width, height, hasAlpha, tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean), collectionId: coll.value
+          });
+          const dpiWidth = (width / 300).toFixed(1);
+          row.className = "ok-note";
+          row.textContent = `${design.code} saved: ${width} × ${height} px (prints up to about ${dpiWidth}" wide at 300 DPI)${hasAlpha ? ", transparent" : ""}.`;
+        } catch (error) {
+          row.className = "warn";
+          row.textContent = `${file.name}: ${error.message}`;
+        }
+      }
+    }
+    panel.replaceChildren(h("div", { class: "stack" },
+      h("p", { class: "hint", text: "Only upload artwork you created or have the rights to sell. Large transparent PNGs (4500 px+) give the best print quality." }),
+      zone, input,
+      h("div", { class: "form-grid" }, field("Tags (optional)", tags), field("Add to collection", coll)),
+      log));
+  }
+
+  // ---------- Pattern maker ----------
+  function renderPatternMaker(panel) {
+    const seed = local.editSpec?.patternType ? local.editSpec : null;
+    local.editSpec = null;
+    let type = seed?.patternType || "pinstripe";
+    let params = { ...T.PATTERNS[type].defaults, ...(seed?.params || {}) };
+    const typeSelect = h("select", {}, Object.entries(T.PATTERNS).map(([value, def]) => h("option", { value, text: def.label })));
+    typeSelect.value = type;
+    const fields = h("div", { class: "form-grid" });
+    const preview = T.makeCanvas(720, 720);
+    const tileInfo = h("p", { class: "hint" });
+    const name = h("input", { type: "text", placeholder: "e.g. Navy & cream pinstripe" });
+    const scaleInput = h("input", { type: "range", min: "0.25", max: "4", step: "0.05", value: "1" });
+    const coll = collectionSelect();
+    let renderToken = 0;
+
+    async function draw() {
+      const token = ++renderToken;
+      const ctx = preview.getContext("2d");
+      ctx.clearRect(0, 0, preview.width, preview.height);
+      const design = { spec: { patternType: type, params } };
+      await T.fillPattern(ctx, design, { width: preview.width, height: preview.height, scale: Number(scaleInput.value), pxPerUnit: 1.5 });
+      if (token !== renderToken) return;
+      const { width } = T.patternSvg(type, params);
+      tileInfo.textContent = `Repeat size at 100%: ${(width * T.PATTERN_UNIT_PX / T.BASE_DPI).toFixed(2)} in. Preview shows about ${(720 / 1.5 / 60 / Number(scaleInput.value)).toFixed(1)} in across.`;
+    }
+
+    function buildFields() {
+      const def = T.PATTERNS[type];
+      fields.replaceChildren(...def.fields.map(([key, kind, label, a, b, c]) => {
+        let control;
+        if (kind === "color") control = h("input", { type: "color", value: params[key] || "#ffffff" });
+        else if (kind === "range") control = h("input", { type: "range", min: String(a), max: String(b), step: String(c), value: String(params[key]) });
+        else if (kind === "select") { control = h("select", {}, a.map((option) => h("option", { value: option, text: option }))); control.value = params[key]; }
+        else control = h("input", { type: "checkbox", checked: Boolean(params[key]) });
+        const valueLabel = kind === "range" ? h("span", { class: "value", text: String(params[key]) }) : null;
+        control.addEventListener("input", () => {
+          params[key] = kind === "checkbox" ? control.checked : kind === "range" ? Number(control.value) : control.value;
+          if (valueLabel) valueLabel.textContent = String(params[key]);
+          draw();
+        });
+        if (kind === "checkbox") return h("label", { class: "field check-field" }, control, h("span", { text: label }));
+        return h("label", { class: "field" }, h("span", {}, label, valueLabel ? " · " : "", valueLabel), control);
+      }));
+    }
+
+    const palettes = h("div", { class: "palette-row" }, Object.entries(T.PALETTES).map(([label, colors]) =>
+      h("button", { type: "button", class: "palette-btn", onclick: () => applyPalette(colors) }, colors.map((c) => h("i", { style: `background:${c}` })), label)));
+    function applyPalette(colors) {
+      const colorKeys = T.PATTERNS[type].fields.filter(([, kind]) => kind === "color").map(([key]) => key);
+      colorKeys.forEach((key, index) => { if (colors[index % colors.length]) params[key] = colors[index % colors.length]; });
+      buildFields();
+      draw();
+    }
+
+    typeSelect.addEventListener("change", () => { type = typeSelect.value; params = { ...T.PATTERNS[type].defaults }; buildFields(); draw(); });
+    scaleInput.addEventListener("input", draw);
+
+    const save = h("button", { class: "btn btn-primary", type: "button", text: "Save pattern" });
+    save.addEventListener("click", async () => {
+      if (!name.value.trim()) { toast("Name the pattern first.", true); name.focus(); return; }
+      save.disabled = true;
+      save.textContent = "Saving…";
+      try {
+        const { svg, width, height } = T.patternSvg(type, params);
+        // Library tile: the SVG rendered at 300 DPI print scale (crisp swatch); the SVG is the master file.
+        const tilePx = Math.max(64, Math.round(width * T.PATTERN_UNIT_PX));
+        const swatch = T.makeCanvas(Math.max(600, tilePx * 2), Math.max(600, tilePx * 2));
+        await T.fillPattern(swatch.getContext("2d"), { spec: { patternType: type, params } }, { width: swatch.width, height: swatch.height, pxPerUnit: T.PATTERN_UNIT_PX });
+        const blob = await T.canvasToBlob(swatch, "image/png");
+        const design = await saveDesign({
+          name: name.value.trim(), kind: "pattern", blob, filename: name.value, width: swatch.width, height: swatch.height, hasAlpha: false,
+          svgBlob: new Blob([svg], { type: "image/svg+xml" }),
+          spec: { patternType: type, params, tileUnits: { width, height }, unitPx: T.PATTERN_UNIT_PX }, tags: ["pattern", type], collectionId: coll.value
+        });
+        toast(`${design.code} saved to your library`);
+        name.value = "";
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        save.disabled = false;
+        save.textContent = "Save pattern";
+      }
+    });
+
+    buildFields();
+    panel.replaceChildren(h("div", { class: "split" },
+      h("div", { class: "stack" },
+        h("div", { class: "preview-box bg-light" }, preview), tileInfo,
+        field("Preview scale", scaleInput)),
+      h("div", { class: "stack panel-card" },
+        h("h3", { text: "Seamless pattern" }),
+        field("Pattern type", typeSelect),
+        h("div", { class: "stack" }, h("span", { class: "hint", text: "Quick palettes" }), palettes),
+        fields,
+        field("Name", name),
+        field("Add to collection", coll),
+        h("p", { class: "hint", text: "Patterns are vector tiles, so they stay sharp and seamless at any print size and can be applied across every print panel." }),
+        save)));
+    draw();
+  }
+
+  // ---------- Typography ----------
+  function renderTypography(panel) {
+    const seed = local.editSpec?.layout ? local.editSpec : null;
+    local.editSpec = null;
+    let spec = { ...T.TYPE_LAYOUTS[seed?.layout || "editorial"].defaults, ...(seed || {}), layout: seed?.layout || "editorial" };
+    const layoutSelect = h("select", {}, Object.entries(T.TYPE_LAYOUTS).map(([value, def]) => h("option", { value, text: def.label })));
+    layoutSelect.value = spec.layout;
+    const fields = h("div", { class: "form-grid" });
+    const preview = h("div", { class: "preview-box checker" });
+    const name = h("input", { type: "text", placeholder: "e.g. Coastal Social Club" });
+    const coll = collectionSelect();
+    let token = 0;
+    const fontOptions = () => Object.entries(T.FONTS).map(([family, info]) => h("option", { value: family, text: `${family} — ${info.category}` }));
+    const TEXT_FIELDS = { top: "Small top line", title: "Main word", subtitle: "Subtitle", arc: "Arched text", bottom: "Bottom line", initials: "Initials (1–3)", ringTop: "Ring text (top)", ringBottom: "Ring text (bottom)" };
+
+    async function draw() {
+      const current = ++token;
+      try {
+        const canvas = await T.renderTypography(spec, { size: 1400 });
+        if (current !== token) return;
+        canvas.style.maxHeight = "460px";
+        preview.replaceChildren(canvas);
+      } catch (error) {
+        preview.replaceChildren(h("p", { class: "warn", text: error.message }));
+      }
+    }
+
+    function buildFields() {
+      const defaults = T.TYPE_LAYOUTS[spec.layout].defaults;
+      const controls = [];
+      for (const key of Object.keys(defaults)) {
+        if (TEXT_FIELDS[key]) {
+          const input = h("input", { type: "text", value: spec[key] ?? "", maxlength: key === "initials" ? "3" : "40" });
+          input.addEventListener("input", () => { spec[key] = input.value; draw(); });
+          controls.push(field(TEXT_FIELDS[key], input));
+        } else if (key === "titleFont" || key === "subFont") {
+          const select = h("select", {}, fontOptions());
+          select.value = spec[key];
+          select.addEventListener("change", () => { spec[key] = select.value; draw(); });
+          controls.push(field(key === "titleFont" ? "Main typeface" : "Secondary typeface", select));
+        } else if (key === "color" || key === "accent") {
+          const input = h("input", { type: "color", value: spec[key] });
+          input.addEventListener("input", () => { spec[key] = input.value; draw(); });
+          controls.push(field(key === "color" ? "Text color" : "Accent color", input));
+        } else if (key === "frame") {
+          const select = h("select", {}, ["circle", "diamond", "none"].map((value) => h("option", { value, text: value })));
+          select.value = spec.frame;
+          select.addEventListener("change", () => { spec.frame = select.value; draw(); });
+          controls.push(field("Frame", select));
+        } else if (typeof defaults[key] === "boolean") {
+          const input = h("input", { type: "checkbox", checked: Boolean(spec[key]) });
+          input.addEventListener("change", () => { spec[key] = input.checked; draw(); });
+          controls.push(h("label", { class: "field check-field" }, input, h("span", { text: key === "rules" ? "Accent rules" : "Underline" })));
+        }
+      }
+      fields.replaceChildren(...controls);
+    }
+
+    layoutSelect.addEventListener("change", () => { spec = { ...T.TYPE_LAYOUTS[layoutSelect.value].defaults, layout: layoutSelect.value }; buildFields(); draw(); });
+
+    const save = h("button", { class: "btn btn-primary", type: "button", text: "Save typography design" });
+    save.addEventListener("click", async () => {
+      if (!name.value.trim()) { toast("Name the design first.", true); name.focus(); return; }
+      save.disabled = true;
+      save.textContent = "Rendering at print size…";
+      try {
+        const canvas = await T.renderTypography(spec, { size: 4800 });
+        const blob = await T.canvasToBlob(canvas, "image/png");
+        const design = await saveDesign({ name: name.value.trim(), kind: "typography", blob, filename: name.value, width: canvas.width, height: canvas.height, hasAlpha: true, spec, tags: ["typography", spec.layout], collectionId: coll.value });
+        toast(`${design.code} saved: ${canvas.width} × ${canvas.height} px transparent PNG`);
+        name.value = "";
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        save.disabled = false;
+        save.textContent = "Save typography design";
+      }
+    });
+
+    buildFields();
+    panel.replaceChildren(h("div", { class: "split" },
+      h("div", { class: "stack" }, preview, bgToggle(preview), h("p", { class: "hint", text: "Rendered as a high-resolution transparent PNG (about 4,000+ px). Check spelling before saving; the Studio never alters your wording." })),
+      h("div", { class: "stack panel-card" },
+        h("h3", { text: "Typography design" }),
+        field("Layout", layoutSelect),
+        fields,
+        field("Name", name),
+        field("Add to collection", coll),
+        save)));
+    draw();
+  }
+
+  // ---------- AI artwork (Ideogram) ----------
+  function renderAi(panel) {
+    const status = S.state.services?.ideogram?.configured;
+    const prompt = h("textarea", { maxlength: "1200", placeholder: "Describe an original design, e.g. \"A sailboat and pennant emblem with the words COASTAL CLUB\"" });
+    const style = h("select", {}, h("option", { value: "", text: "No preset" }), Object.keys(AI_STYLES).map((label) => h("option", { value: label, text: label })));
+    const transparent = h("input", { type: "checkbox", checked: true });
+    const aspect = h("select", {}, ["1x1", "4x5", "3x4", "2x3", "5x4", "4x3", "3x2", "9x16", "16x9"].map((value) => h("option", { value, text: value.replace("x", ":") })));
+    const speed = h("select", {}, [["turbo", "Turbo (fastest, lowest cost)"], ["default", "Default"], ["quality", "Quality (best, highest cost)"]].map(([value, label]) => h("option", { value, text: label })));
+    speed.value = "default";
+    const count = h("select", {}, [1, 2, 3, 4].map((n) => h("option", { value: String(n), text: `${n} image${n > 1 ? "s" : ""}` })));
+    const quoteBox = h("div", { class: "stack" });
+    const results = h("div", { class: "design-grid" });
+    const body = () => ({
+      prompt: [style.value ? AI_STYLES[style.value] : "", prompt.value.trim()].filter(Boolean).join(". "),
+      transparent: transparent.checked, aspectRatio: aspect.value, speed: speed.value, count: Number(count.value), name: prompt.value.trim().slice(0, 60)
+    });
+    const quoteButton = h("button", { class: "btn btn-primary", type: "button", text: "Get price (free)", disabled: !status });
+    quoteButton.addEventListener("click", async () => {
+      if (prompt.value.trim().length < 3) { toast("Describe the design first.", true); return; }
+      quoteButton.disabled = true;
+      quoteBox.replaceChildren(h("p", { class: "progress", text: "Asking Ideogram for a price (nothing is generated or charged)…" }));
+      try {
+        const request = body();
+        const { quote } = await api("/ai/quote", { method: "POST", body: JSON.stringify(request) });
+        const go = h("button", { class: "btn btn-navy", type: "button", text: `Generate for $${quote.usd.toFixed(2)}` });
+        go.addEventListener("click", async () => {
+          go.disabled = true;
+          go.textContent = "Generating…";
+          try {
+            const result = await api("/ai/generate", { method: "POST", body: JSON.stringify({ ...request, confirmedUsd: quote.usd }) });
+            quoteBox.replaceChildren(h("p", { class: "ok-note", text: `Generated ${result.designs.length} design${result.designs.length === 1 ? "" : "s"} for $${result.costUsd.toFixed(2)}. They're in your library marked "Needs review".${result.skipped ? ` ${result.skipped} image(s) were withheld by Ideogram's safety check.` : ""}` }));
+            results.replaceChildren(...result.designs.map(designCard));
+            S.refreshServices();
+          } catch (error) {
+            quoteBox.replaceChildren(h("p", { class: "warn", text: error.message }));
+          }
+        });
+        quoteBox.replaceChildren(
+          h("p", { class: "ok-note", text: `Ideogram quote: $${quote.usd.toFixed(2)} for ${quote.count} ${quote.mode === "transparent" ? "transparent " : ""}image${quote.count > 1 ? "s" : ""} (${quote.qualifier}).` }),
+          h("div", { class: "actions" }, go, h("button", { class: "btn", type: "button", onclick: () => quoteBox.replaceChildren(), text: "Cancel" })));
+      } catch (error) {
+        quoteBox.replaceChildren(h("p", { class: "warn", text: error.message }));
+      } finally {
+        quoteButton.disabled = !status;
+      }
+    });
+    panel.replaceChildren(h("div", { class: "split" },
+      h("div", { class: "stack" },
+        !status ? h("p", { class: "warn", text: "Ideogram isn't connected yet. Add your IDEOGRAM_API_KEY in Vercel (and in .env on this computer). Until then you can still use uploads, patterns and typography." }) : null,
+        h("div", { class: "panel-card stack" },
+          h("h3", { text: "Describe your design" }),
+          field("Prompt", prompt),
+          h("div", { class: "form-grid" }, field("Style", style), field("Shape", aspect), field("Speed", speed), field("Images", count)),
+          h("label", { class: "field check-field" }, transparent, h("span", { text: "Transparent background (recommended for apparel)" })),
+          h("p", { class: "hint", text: "Every prompt automatically asks for original artwork and excludes brush-script lettering, paint swashes, clip art, logos, trademarks and watermarks." }),
+          quoteButton, quoteBox)),
+      h("div", { class: "stack" }, h("h3", { class: "eyebrow", text: "New designs" }), results)));
+  }
+
+  // ---------- Trend research (Perplexity) ----------
+  async function renderResearch(panel) {
+    const status = S.state.services?.perplexity?.configured;
+    const topic = h("input", { type: "text", maxlength: "200", placeholder: "e.g. preppy pinstripe accessories, teacher gifts, coastal grandmother" });
+    const focus = h("input", { type: "text", maxlength: "300", placeholder: "Optional focus, e.g. colors and patterns for handbags" });
+    const depth = h("select", {}, h("option", { value: "quick", text: "Quick (about $0.01)" }), h("option", { value: "deep", text: "Deeper (a few cents, slower)" }));
+    const output = h("div", { class: "stack" });
+    const history = h("div", { class: "stack" });
+    const run = h("button", { class: "btn btn-primary", type: "button", text: "Research", disabled: !status });
+    run.addEventListener("click", async () => {
+      if (topic.value.trim().length < 3) { toast("Enter a topic.", true); return; }
+      run.disabled = true;
+      output.replaceChildren(h("p", { class: "progress", text: "Researching with Perplexity… this can take up to a minute." }));
+      try {
+        const { report } = await api("/research", { method: "POST", body: JSON.stringify({ topic: topic.value, focus: focus.value, depth: depth.value }) });
+        output.replaceChildren(reportView(report));
+        S.refreshServices();
+        loadHistory();
+      } catch (error) {
+        output.replaceChildren(h("p", { class: "warn", text: error.message }));
+      } finally {
+        run.disabled = !status;
+      }
+    });
+    function reportView(report) {
+      return h("article", { class: "panel-card stack" },
+        h("h3", { text: report.topic }),
+        h("p", { class: "hint", text: `Researched ${S.when(report.created_at)} · Perplexity (${report.preset}). VERIFIED claims cite a source; ESTIMATES are inferences. No sales data is invented.` }),
+        h("div", { class: "research-answer", text: report.answer }),
+        report.sources?.length ? h("div", {}, h("h3", { text: "Sources" }), h("ol", { class: "sources" }, report.sources.map((source) => h("li", {}, h("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: source.title || source.url }))))) : null,
+        h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: () => { showTab("ai"); setTimeout(() => { const box = document.querySelector("#design-panel textarea"); if (box) box.value = `Original design inspired by: ${report.topic}`; }, 50); }, text: "Turn into an AI design" })));
+    }
+    async function loadHistory() {
+      const { reports } = await api("/research");
+      history.replaceChildren(...(reports.length ? reports.map((report) => h("details", { class: "region" }, h("summary", { text: `${report.topic} — ${S.when(report.created_at)}` }), h("div", { style: "padding:0 14px 14px" }, reportView(report)))) : [h("p", { class: "hint", text: "No research saved yet." })]));
+    }
+    panel.replaceChildren(h("div", { class: "stack" },
+      !status ? h("p", { class: "warn", text: "Perplexity isn't connected to the Studio yet. Add PERPLEXITY_API_KEY in Vercel (and in .env on this computer)." }) : null,
+      h("div", { class: "panel-card stack" },
+        h("h3", { text: "Research a niche" }),
+        h("div", { class: "form-grid" }, field("Topic", topic), field("Focus", focus), field("Depth", depth)),
+        run),
+      output,
+      h("h3", { class: "eyebrow", text: "Saved research" }),
+      history));
+    loadHistory();
+  }
+
+  // ---------- Settings ----------
+  async function renderSettings() {
+    const root = $("#settings-root");
+    root.replaceChildren(h("div", { class: "loading", text: "Loading settings…" }));
+    try {
+      const services = await S.refreshServices();
+      const { yoycolTemplatesAllowed } = await api("/settings");
+      const toggle = h("input", { type: "checkbox", checked: yoycolTemplatesAllowed });
+      toggle.addEventListener("change", async () => {
+        if (toggle.checked && !window.confirm("Allow the Studio to create designs (product templates) in your live Yoycol account? Each one still asks for confirmation. This never creates orders or charges.")) {
+          toggle.checked = false;
+          return;
+        }
+        try {
+          await api("/settings", { method: "PUT", body: JSON.stringify({ yoycolTemplatesAllowed: toggle.checked }) });
+          toast(toggle.checked ? "Yoycol design creation allowed" : "Yoycol design creation turned off");
+          S.refreshServices();
+        } catch (error) {
+          toggle.checked = !toggle.checked;
+          toast(error.message, true);
+        }
+      });
+      const usage = services.usage || [];
+      root.replaceChildren(h("div", { class: "cards" },
+        h("article", { class: "card" },
+          h("h2", { text: "Yoycol design creation" }),
+          h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
+          h("label", { class: "check" }, toggle, " Allow creating designs in my Yoycol account"),
+          h("p", { class: "hint", text: "Off by default. Even when on, every request shows a confirmation first." })),
+        h("article", { class: "card" },
+          h("h2", { text: "Product costs" }),
+          h("p", { text: "Prices from Yoycol's catalog are stored as unverified costs (field: salesPrice). Profit calculations will stay disabled until you confirm, by comparing with your Yoycol account, that salesPrice is your cost." })),
+        h("article", { class: "card" },
+          h("h2", { text: "Usage this month" }),
+          usage.length ? h("ul", { class: "plain-list" }, usage.map((item) => h("li", {}, h("strong", { text: `${item.provider} · ${item.operation.replace(/_/g, " ")}` }), h("div", { class: "muted small", text: `${item.calls} call${item.calls === 1 ? "" : "s"} · ${S.money(item.cost)}` })))) : h("p", { class: "muted", text: "No paid API usage yet." })),
+        h("article", { class: "card" },
+          h("h2", { text: "Connections" }),
+          h("ul", { class: "plain-list" },
+            h("li", { text: `Database: ${services.database?.kind === "neon" ? "Neon" : "local (this computer)"}` }),
+            h("li", { text: `File storage: ${services.storage?.mode === "blob" ? "Vercel Blob" : services.storage?.mode === "local" ? "local (this computer)" : "not connected"}` }),
+            h("li", { text: `Ideogram: ${services.ideogram?.configured ? "connected" : "not connected"}` }),
+            h("li", { text: `Perplexity: ${services.perplexity?.configured ? "connected" : "not connected"}` })))));
+    } catch (error) {
+      root.replaceChildren(h("div", { class: "empty", text: error.message }));
+    }
+  }
+
+  // ---------- Registration ----------
+  document.querySelectorAll("#design-tabs .tab").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
+  S.registerView("designs", () => showTab(local.tab));
+  S.registerView("settings", renderSettings);
+  window.StudioDesigns = { openDesign, designCard, loadCollections, statusChip, KIND_LABEL };
+})();

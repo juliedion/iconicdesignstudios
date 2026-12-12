@@ -3,6 +3,7 @@
 const auth = require("./auth");
 const { createYoycolClient, readCredentials, YoycolError } = require("./yoycol");
 const { getCatalog, summarizeVariants, normalizeProduct } = require("./catalog");
+const { handleDataApi } = require("./api");
 
 const MAX_BODY_BYTES = 8 * 1024;
 const loginLimiter = auth.createLoginLimiter();
@@ -105,7 +106,15 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
 
   // Everything below requires a signed-in session.
   if (!auth.isAuthenticated(request, env)) throw new StudioError(401, "Please sign in.");
-  if (method !== "GET") throw new StudioError(405, "This dashboard is read-only for now.");
+
+  // Studio data (designs, collections, customized products, uploads, AI, research).
+  if (!route.startsWith("/yoycol/")) {
+    const handled = await handleDataApi({ request, response, route, url, env, fetchImpl, send, assertSameOrigin });
+    if (handled) return;
+    throw new StudioError(404, "Studio route not found.");
+  }
+  // Yoycol catalog browsing is read-only.
+  if (method !== "GET") throw new StudioError(405, "The Yoycol catalog is read-only.");
 
   if (route === "/yoycol/status") {
     const client = yoycolClient(env, fetchImpl);
@@ -212,7 +221,7 @@ async function handleStudioRequest(request, response, url, env, fetchImpl) {
   try {
     await handleStudioApi(request, response, url, env, fetchImpl);
   } catch (error) {
-    const status = error instanceof StudioError || error instanceof YoycolError ? error.status : 500;
+    const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
     if (status >= 500) console.error("Studio request failed:", error.message);
     if (!response.headersSent) {
       send(response, status, {
