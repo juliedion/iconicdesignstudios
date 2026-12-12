@@ -63,7 +63,7 @@ function sanitizePlacements(placements) {
     const printFile = item?.printFile && item.printFile.assetId
       ? {
         assetId: String(item.printFile.assetId),
-        url: String(item.printFile.url || ""),
+        url: String(item.printFile.url || "").split("?")[0],
         width: Math.round(clampNumber(item.printFile.width, 1, 30000, 0)),
         height: Math.round(clampNumber(item.printFile.height, 1, 30000, 0)),
         left: Math.round(clampNumber(item.printFile.left, 0, 60000, 0)),
@@ -119,8 +119,10 @@ async function serviceStatus(env, repo) {
   };
 }
 
-async function handleDataApi({ request, response, route, url, env, fetchImpl, send, assertSameOrigin }) {
+async function handleDataApi({ request, response, route, url, env, fetchImpl, send: rawSend, assertSameOrigin }) {
   const method = request.method;
+  // Private Blob files are returned as short-lived signed links (stored URLs stay permanent).
+  const send = async (res, status, payload, headers) => rawSend(res, status, storage.storageMode(env) === "blob" ? await storage.signUrlsDeep(env, payload, 60 * 60 * 1000) : payload, headers);
   if (method !== "GET") assertSameOrigin(request);
 
   // Local file serving (only when Blob isn't connected).
@@ -153,7 +155,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         return { token, urlOptions: { addRandomSuffix: true, allowedContentTypes, maximumSizeInBytes: storage.MAX_FILE_BYTES } };
       }
     });
-    send(response, 200, result);
+    await send(response, 200, result);
     return true;
   }
 
@@ -163,7 +165,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     const contentType = String(request.headers["content-type"] || "").split(";")[0].trim();
     const body = await readBody(request, storage.MAX_FILE_BYTES);
     const kind = String(url.searchParams.get("kind") || "upload");
-    send(response, 200, await storage.putFile(env, { kind, body, contentType }));
+    await send(response, 200, await storage.putFile(env, { kind, body, contentType }));
     return true;
   }
 
@@ -171,7 +173,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   const repo = createRepo(db);
 
   if (method === "GET" && route === "/status") {
-    send(response, 200, await serviceStatus(env, repo));
+    await send(response, 200, await serviceStatus(env, repo));
     return true;
   }
 
@@ -183,7 +185,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         await repo.logApproval("setting", "yoycol_templates_allowed", "change", body.yoycolTemplatesAllowed ? "approved" : "rejected");
       }
     }
-    send(response, 200, { yoycolTemplatesAllowed: (await repo.getSetting("yoycol_templates_allowed", false)) === true });
+    await send(response, 200, { yoycolTemplatesAllowed: (await repo.getSetting("yoycol_templates_allowed", false)) === true });
     return true;
   }
 
@@ -205,7 +207,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       hasAlpha: typeof body.hasAlpha === "boolean" ? body.hasAlpha : null,
       meta: typeof body.meta === "object" && body.meta ? body.meta : {}
     });
-    send(response, 201, { asset });
+    await send(response, 201, { asset });
     return true;
   }
 
@@ -220,13 +222,13 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         await repo.addSelection(product.id);
       }
     } else if (method !== "GET") throw new ApiError(405, "Method not allowed.");
-    send(response, 200, { selections: await repo.listSelections() });
+    await send(response, 200, { selections: await repo.listSelections() });
     return true;
   }
   const selectionMatch = route.match(/^\/selections\/(\d+)$/);
   if (selectionMatch && method === "DELETE") {
     await repo.removeSelection(Number(selectionMatch[1]));
-    send(response, 200, { selections: await repo.listSelections() });
+    await send(response, 200, { selections: await repo.listSelections() });
     return true;
   }
 
@@ -238,14 +240,14 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (url.searchParams.get("refresh") === "1" || !product.print_areas?.length) {
       product = await syncYoycolProduct(env, fetchImpl, repo, product.external_id);
     }
-    send(response, 200, { product, variants: await repo.listVariantsWithCosts(product.id) });
+    await send(response, 200, { product, variants: await repo.listVariantsWithCosts(product.id) });
     return true;
   }
 
   // ---------- designs ----------
   if (route === "/designs") {
     if (method === "GET") {
-      send(response, 200, { designs: await repo.listDesigns({
+      await send(response, 200, { designs: await repo.listDesigns({
         status: url.searchParams.get("status") || undefined, kind: url.searchParams.get("kind") || undefined,
         search: (url.searchParams.get("q") || "").slice(0, 80) || undefined, collectionId: url.searchParams.get("collection") || undefined
       }) });
@@ -260,7 +262,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         status: body.status === "needs_review" ? "needs_review" : "draft"
       });
       if (body.collectionId) await repo.addDesignToCollection(body.collectionId, design.id);
-      send(response, 201, { design: await repo.getDesign(design.id) });
+      await send(response, 201, { design: await repo.getDesign(design.id) });
       return true;
     }
   }
@@ -268,20 +270,20 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   if (designMatch) {
     const [, id, action] = designMatch;
     if (!(await repo.getDesign(id))) throw new ApiError(404, "Design not found.");
-    if (!action && method === "GET") { send(response, 200, { design: await repo.getDesign(id) }); return true; }
+    if (!action && method === "GET") { await send(response, 200, { design: await repo.getDesign(id) }); return true; }
     if (!action && method === "PUT") {
       const body = await readJson(request);
-      send(response, 200, { design: await repo.updateDesign(id, body) });
+      await send(response, 200, { design: await repo.updateDesign(id, body) });
       return true;
     }
     if (action === "/duplicate" && method === "POST") {
       const body = await readJson(request);
-      send(response, 201, { design: await repo.duplicateDesign(id, { name: body.name }) });
+      await send(response, 201, { design: await repo.duplicateDesign(id, { name: body.name }) });
       return true;
     }
     if (action === "/status" && method === "POST") {
       const body = await readJson(request);
-      send(response, 200, { design: await repo.setDesignStatus(id, body.status, body.note) });
+      await send(response, 200, { design: await repo.setDesignStatus(id, body.status, body.note) });
       return true;
     }
   }
@@ -293,7 +295,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       if (!String(body.name || "").trim()) throw new ApiError(400, "Name the collection.");
       await repo.createCollection({ name: String(body.name).trim(), description: body.description });
     } else if (method !== "GET") throw new ApiError(405, "Method not allowed.");
-    send(response, method === "POST" ? 201 : 200, { collections: await repo.listCollections() });
+    await send(response, method === "POST" ? 201 : 200, { collections: await repo.listCollections() });
     return true;
   }
   const collectionMatch = route.match(new RegExp(`^/collections/(${UUID})(?:/designs(?:/(${UUID}))?)?$`));
@@ -303,21 +305,21 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (!collection) throw new ApiError(404, "Collection not found.");
     const isDesigns = route.includes("/designs");
     if (!isDesigns && method === "GET") {
-      send(response, 200, { collection, designs: await repo.listDesigns({ collectionId: id }), products: await repo.listCustomized({ collectionId: id }) });
+      await send(response, 200, { collection, designs: await repo.listDesigns({ collectionId: id }), products: await repo.listCustomized({ collectionId: id }) });
       return true;
     }
-    if (!isDesigns && method === "PUT") { send(response, 200, { collection: await repo.updateCollection(id, await readJson(request)) }); return true; }
-    if (!isDesigns && method === "DELETE") { await repo.deleteCollection(id); send(response, 200, { deleted: true }); return true; }
+    if (!isDesigns && method === "PUT") { await send(response, 200, { collection: await repo.updateCollection(id, await readJson(request)) }); return true; }
+    if (!isDesigns && method === "DELETE") { await repo.deleteCollection(id); await send(response, 200, { deleted: true }); return true; }
     if (isDesigns && !designId && method === "POST") {
       const body = await readJson(request);
       if (!(await repo.getDesign(body.designId))) throw new ApiError(404, "Design not found.");
       await repo.addDesignToCollection(id, body.designId);
-      send(response, 200, { designs: await repo.listDesigns({ collectionId: id }) });
+      await send(response, 200, { designs: await repo.listDesigns({ collectionId: id }) });
       return true;
     }
     if (isDesigns && designId && method === "DELETE") {
       await repo.removeDesignFromCollection(id, designId);
-      send(response, 200, { designs: await repo.listDesigns({ collectionId: id }) });
+      await send(response, 200, { designs: await repo.listDesigns({ collectionId: id }) });
       return true;
     }
   }
@@ -325,7 +327,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   // ---------- customized products ----------
   if (route === "/customized") {
     if (method === "GET") {
-      send(response, 200, { products: await repo.listCustomized({ collectionId: url.searchParams.get("collection") || undefined }) });
+      await send(response, 200, { products: await repo.listCustomized({ collectionId: url.searchParams.get("collection") || undefined }) });
       return true;
     }
     if (method === "POST") {
@@ -339,7 +341,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         notes: body.notes || null
       });
       const ready = placements.some((item) => item.mode !== "none") && placements.filter((item) => item.mode !== "none").every((item) => item.printFile);
-      send(response, 201, { product: ready ? await repo.updateCustomized(customized.id, { status: "print_files_ready" }) : customized });
+      await send(response, 201, { product: ready ? await repo.updateCustomized(customized.id, { status: "print_files_ready" }) : customized });
       return true;
     }
   }
@@ -348,7 +350,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     const [, id, action] = customMatch;
     const current = await repo.getCustomized(id);
     if (!current) throw new ApiError(404, "Customized product not found.");
-    if (!action && method === "GET") { send(response, 200, { product: current }); return true; }
+    if (!action && method === "GET") { await send(response, 200, { product: current }); return true; }
     if (!action && method === "PUT") {
       const body = await readJson(request);
       const placements = body.placements ? sanitizePlacements(body.placements) : null;
@@ -357,13 +359,13 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         const active = placements.filter((item) => item.mode !== "none");
         status = status || (active.length && active.every((item) => item.printFile) ? "print_files_ready" : "draft");
       }
-      send(response, 200, { product: await repo.updateCustomized(id, { ...body, placements, status }) });
+      await send(response, 200, { product: await repo.updateCustomized(id, { ...body, placements, status }) });
       return true;
     }
     if (action === "/approval" && method === "POST") {
       const body = await readJson(request);
       if (!["approved", "rejected", "pending"].includes(body.status)) throw new ApiError(400, "Invalid approval status.");
-      send(response, 200, { product: await repo.setCustomizedApproval(id, body.status, body.note) });
+      await send(response, 200, { product: await repo.setCustomizedApproval(id, body.status, body.note) });
       return true;
     }
     if (action === "/yoycol-template" && method === "POST") {
@@ -377,15 +379,17 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       const layers = [];
       for (const item of active) {
         const asset = await repo.getAsset(item.printFile.assetId);
-        if (!asset || !/^https:\/\//.test(asset.url)) throw new ApiError(400, "Print files must be stored in Vercel Blob (public https links) before Yoycol can use them.");
-        layers.push({ placement: item.placement, layers: [{ url: asset.url, scale: 1, left: item.printFile.left, top: item.printFile.top }] });
+        if (!asset || !/^https:\/\//.test(asset.url)) throw new ApiError(400, "Print files must be stored in Vercel Blob (https links) before Yoycol can use them.");
+        // Private store: Yoycol downloads the file asynchronously from a 24-hour signed link.
+        const fileUrl = await storage.signedReadUrl(env, asset.url, { ttlMs: 24 * 60 * 60 * 1000 });
+        layers.push({ placement: item.placement, layers: [{ url: fileUrl, scale: 1, left: item.printFile.left, top: item.printFile.top }] });
       }
       const { taskId, request: sent } = await writer.createTemplate({ spuCode: current.product_code, placements: layers });
       const template = await repo.recordTemplateTask({ customizedId: id, supplierId: "yoycol", taskId });
       await repo.updateCustomized(id, { status: "mockup_requested" });
       await repo.logApproval("customized_product", id, "create_supplier_template", "approved", null, { taskId, placements: sent.placements.length });
       await repo.logUsage("yoycol", "create_template", { meta: { customizedId: id, taskId } });
-      send(response, 202, { template, product: await repo.getCustomized(id) });
+      await send(response, 202, { template, product: await repo.getCustomized(id) });
       return true;
     }
     if (action === "/yoycol-template/refresh" && method === "POST") {
@@ -394,10 +398,10 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       const allowed = (await repo.getSetting("yoycol_templates_allowed", false)) === true;
       const writer = createYoycolTemplateWriter({ ...yoycolCredentials(env), fetchImpl }, { approved: allowed });
       const [task] = await writer.queryTasks([template.task_id]);
-      if (!task || task.status === "PROCESSING") { send(response, 200, { pending: true, product: current }); return true; }
+      if (!task || task.status === "PROCESSING") { await send(response, 200, { pending: true, product: current }); return true; }
       if (task.status !== "SUCCESS") {
         await repo.updateTemplate(template.id, { status: "failed", failure: task.failureReasons || [{ failureReason: task.status }] });
-        send(response, 200, { pending: false, product: await repo.updateCustomized(id, { status: "mockup_failed" }) });
+        await send(response, 200, { pending: false, product: await repo.updateCustomized(id, { status: "mockup_failed" }) });
         return true;
       }
       const found = await writer.listTemplates({ keyword: task.designCode, spuCode: current.product_code });
@@ -412,14 +416,14 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       await repo.updateTemplate(template.id, { status: "success", designCode: task.designCode, templateId: match?.id, dpi: task.dpiResults || [] });
       await repo.replaceSupplierMockups(id, mockups);
       const quality = { ...(current.quality || {}), yoycolDpi: task.dpiResults || [] };
-      send(response, 200, { pending: false, product: await repo.updateCustomized(id, { status: "mockup_ready", quality }) });
+      await send(response, 200, { pending: false, product: await repo.updateCustomized(id, { status: "mockup_ready", quality }) });
       return true;
     }
   }
 
   // ---------- AI generation (Ideogram) ----------
   if (method === "POST" && route === "/ai/quote") {
-    send(response, 200, { quote: await ideogram.quote(env, await readJson(request), fetchImpl) });
+    await send(response, 200, { quote: await ideogram.quote(env, await readJson(request), fetchImpl) });
     return true;
   }
   if (method === "POST" && route === "/ai/generate") {
@@ -447,18 +451,18 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         spec: { provider: "ideogram", prompt: result.prompt, aspectRatio: result.aspectRatio, speed: result.speed, transparent: fresh.mode === "transparent" }
       }));
     }
-    send(response, 201, { designs, skipped: result.images.filter((image) => !image.safe || !image.url).length, costUsd: fresh.usd });
+    await send(response, 201, { designs, skipped: result.images.filter((image) => !image.safe || !image.url).length, costUsd: fresh.usd });
     return true;
   }
 
   // ---------- research (Perplexity) ----------
   if (route === "/research") {
-    if (method === "GET") { send(response, 200, { reports: await repo.listResearch() }); return true; }
+    if (method === "GET") { await send(response, 200, { reports: await repo.listResearch() }); return true; }
     if (method === "POST") {
       const result = await perplexity.research(env, await readJson(request), fetchImpl);
       const report = await repo.saveResearch(result);
       await repo.logUsage("perplexity", `research_${result.preset}`, { cost: Number(result.usage?.cost?.total_cost) || null, meta: { topic: result.topic } });
-      send(response, 201, { report });
+      await send(response, 201, { report });
       return true;
     }
   }

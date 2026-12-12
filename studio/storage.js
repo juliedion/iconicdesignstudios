@@ -107,6 +107,49 @@ async function describeBlobUpload(env, url) {
   return { storage: "blob", key: info.pathname, url: info.url, bytes: info.size, contentType: info.contentType };
 }
 
+// ---------- Private Blob stores: time-limited signed read links ----------
+const isPrivateBlobUrl = (url) => {
+  try {
+    return new URL(url).hostname.endsWith(".private.blob.vercel-storage.com");
+  } catch {
+    return false;
+  }
+};
+
+// One store-wide read delegation, reused until shortly before it expires.
+let readDelegation = null;
+async function readDelegationFor(env, minRemainingMs) {
+  const now = Date.now();
+  if (readDelegation && readDelegation.validUntil - now > minRemainingMs) return readDelegation.token;
+  const { issueSignedToken } = require("@vercel/blob");
+  const validUntil = now + Math.max(minRemainingMs * 2, 2 * 60 * 60 * 1000);
+  const token = await issueSignedToken({ pathname: "*", operations: ["get"], validUntil, ...blobOptions(env) });
+  readDelegation = { token, validUntil };
+  return token;
+}
+
+async function signedReadUrl(env, url, { ttlMs = 60 * 60 * 1000 } = {}) {
+  if (!isPrivateBlobUrl(url)) return url;
+  const { presignUrl } = require("@vercel/blob");
+  const token = await readDelegationFor(env, ttlMs);
+  const pathname = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil: Date.now() + ttlMs });
+  return presignedUrl;
+}
+
+// Replaces private Blob URLs in API rows (in place) with short-lived signed links.
+async function signUrlsDeep(env, value, ttlMs) {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) value[i] = await signUrlsDeep(env, value[i], ttlMs);
+    return value;
+  }
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) value[key] = await signUrlsDeep(env, value[key], ttlMs);
+    return value;
+  }
+  return typeof value === "string" && isPrivateBlobUrl(value) ? signedReadUrl(env, value, { ttlMs }) : value;
+}
+
 async function fetchToStorage(env, { kind, url, maxBytes = MAX_FILE_BYTES, fetchImpl = fetch }) {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(60000) });
   if (!response.ok) throw new StorageError(502, `Could not download the generated image (HTTP ${response.status}).`);
@@ -122,6 +165,9 @@ module.exports = {
   StorageError,
   storageMode,
   blobAuth,
+  isPrivateBlobUrl,
+  signedReadUrl,
+  signUrlsDeep,
   blobOptions,
   newKey,
   putFile,
