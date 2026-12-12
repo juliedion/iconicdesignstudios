@@ -186,7 +186,7 @@
         catch (error) { toast(error.message, true); }
       };
       return h("tr", {},
-        h("td", {}, mockup ? h("img", { src: mockup.url, alt: "", style: "width:64px;height:64px;object-fit:cover;border-radius:6px", referrerpolicy: "no-referrer" }) : S.img(item.product_image, "")),
+        h("td", {}, mockup ? h("img", { src: mockup.url, alt: "", style: "width:64px;height:64px;object-fit:cover;border-radius:6px", referrerpolicy: "no-referrer" }) : Object.assign(S.img(item.product_image, ""), { style: "width:64px;height:64px;object-fit:cover;border-radius:6px" })),
         h("td", {}, h("strong", { text: shortName(item.product_name) }), h("div", { class: "muted small", text: `${concept?.name || item.concept_key}${item.customized_code ? ` · ${item.customized_code}` : ""}` })),
         h("td", {}, chip(item.stage), item.error ? h("div", { class: "bad small", text: item.error }) : null),
         h("td", { class: "num", text: priceSku ? money(priceSku[1]) : "—" }),
@@ -278,9 +278,11 @@
       const placements = areas.map((area) => {
         const base = { placement: area.placement, label: area.label || area.placement, mode: "none", designId: null, transform: { x: area.printAreaWidth / 2, y: area.printAreaHeight / 2, scale: 1, rotation: 0 }, pattern: { scale: 1, rotation: 0, offsetX: 0, offsetY: 0 }, printFile: null, dpiEstimate: null };
         if (design.kind === "pattern") return { ...base, mode: "pattern", designId: design.id, dpiEstimate: 300 };
-        if (area === primary) { const t = T.autoPlace(image, area, 0.8); return { ...base, mode: "artwork", designId: design.id, transform: t, dpiEstimate: T.estimateDpi(t.scale) }; }
+        if (area === primary) { const t = T.autoPlace(image, area, 0.8, product.product_code); return { ...base, mode: "artwork", designId: design.id, transform: t, dpiEstimate: T.estimateDpi(t.scale) }; }
         return base;
       });
+      const unmeasuredWrap = design.kind !== "pattern" && T.isWrapArea(primary) && !T.frontZone(product.product_code, primary);
+      if (unmeasuredWrap) note(`${label}: wrap-around print area. Check that the artwork sits on the front panel in the Yoycol mockups before approving.`, "warn");
       let customizedId = item.customized_id;
       if (!customizedId) {
         const created = await api("/customized", { method: "POST", body: JSON.stringify({ name: `${concept.name} ${shortName(product.name)}`, supplierProductId: product.id, designId: design.id, collectionId: run.collection_id, placements }) });

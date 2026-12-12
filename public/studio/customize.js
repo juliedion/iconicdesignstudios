@@ -172,7 +172,7 @@
     } else {
       placement.mode = "artwork";
       designImage(design).then((image) => {
-        if (image) Object.assign(placement.transform, T.autoPlace(image, areaOf(cz.product, placement.placement)));
+        if (image) Object.assign(placement.transform, T.autoPlace(image, areaOf(cz.product, placement.placement), 0.9, cz.product.product_code));
         placement.dpiEstimate = T.estimateDpi(placement.transform.scale);
         layout();
       });
@@ -252,7 +252,7 @@
           slider("Size", Math.round(t.scale * 1000) / 10, 1, 400, 0.5, (v) => { t.scale = v / 100; }, (v) => `${v}%`),
           slider("Rotation", t.rotation, -180, 180, 1, (v) => { t.rotation = v; }, (v) => `${v}°`),
           h("div", { class: "actions" },
-            h("button", { class: "btn", type: "button", onclick: async () => { const image = await designImage(design); if (image) { Object.assign(t, T.autoPlace(image, area)); placement.printFile = null; cz.dirty = true; layout(); } }, text: "Auto-position" }),
+            h("button", { class: "btn", type: "button", onclick: async () => { const image = await designImage(design); if (image) { Object.assign(t, T.autoPlace(image, area, 0.9, cz.product.product_code)); placement.printFile = null; cz.dirty = true; layout(); } }, text: "Auto-position" }),
             h("button", { class: "btn", type: "button", onclick: () => { t.x = area.printAreaWidth / 2; t.y = area.printAreaHeight / 2; placement.printFile = null; cz.dirty = true; layout(); }, text: "Center" }),
             h("button", { class: "btn", type: "button", onclick: () => { t.rotation = 0; placement.printFile = null; cz.dirty = true; layout(); }, text: "Reset rotation" })));
       } else if (placement.mode === "pattern") {
@@ -510,7 +510,7 @@
             const base = emptyPlacement(area);
             if (design.kind === "pattern") return { ...base, mode: "pattern", designId: design.id, dpiEstimate: 300 };
             if (area === primaryArea(product) && image) {
-              const transform = T.autoPlace(image, area);
+              const transform = T.autoPlace(image, area, 0.9, product.product_code);
               return { ...base, mode: "artwork", designId: design.id, transform, dpiEstimate: T.estimateDpi(transform.scale) };
             }
             return base;

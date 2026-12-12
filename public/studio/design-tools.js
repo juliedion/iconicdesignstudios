@@ -484,10 +484,27 @@
   }
 
   // ---------- Placement math ----------
-  // Fit artwork inside a print area (contain, centered, 90% of the area).
-  function autoPlace(image, area, fill = 0.9) {
+  // Wrap-around print areas (one "Surface" covering front, bottom, back and sides) need the
+  // artwork on the visible front panel, not the centre of the area. Zones are print-area pixels
+  // measured from real Yoycol mockups; add a product here after checking its mockups.
+  const FRONT_ZONES = {
+    // PU Cosmetic Bag (Yoycol 3097): front panel ≈ y 220–1200 of the 2115×2693 Surface area.
+    "2ABDPU01": { Surface: { x: 1057, y: 710, size: 760 } }
+  };
+  function frontZone(productCode, area) {
+    return (productCode && FRONT_ZONES[productCode]?.[area?.placement]) || null;
+  }
+  function isWrapArea(area) {
+    return /surface|wrap/i.test(String(area?.placement || ""));
+  }
+
+  // Fit artwork inside a print area (contain, centered, 90% of the area), or inside the
+  // measured front-panel zone for known wrap-around products.
+  function autoPlace(image, area, fill = 0.9, productCode = null) {
     const iw = image.naturalWidth || image.width;
     const ih = image.naturalHeight || image.height;
+    const zone = frontZone(productCode, area);
+    if (zone) return { x: zone.x, y: zone.y, scale: +(zone.size / Math.max(iw, ih)).toFixed(5), rotation: 0 };
     const scale = Math.min((area.printAreaWidth * fill) / iw, (area.printAreaHeight * fill) / ih);
     return { x: area.printAreaWidth / 2, y: area.printAreaHeight / 2, scale: +scale.toFixed(5), rotation: 0 };
   }
@@ -531,6 +548,6 @@
     PATTERN_UNIT_PX, BASE_DPI, FONTS, PALETTES, PATTERNS, TYPE_LAYOUTS,
     patternSvg, svgImage, loadImage, makeCanvas, canvasToBlob, hasTransparency,
     fillPattern, renderMotifTile, renderTypography, trimCanvas,
-    autoPlace, estimateDpi, dpiRating, renderPrintFile, esc
+    autoPlace, frontZone, isWrapArea, estimateDpi, dpiRating, renderPrintFile, esc
   };
 })();
