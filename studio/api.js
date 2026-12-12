@@ -190,8 +190,10 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         const asset = (await db.query("SELECT url FROM assets ORDER BY created_at DESC LIMIT 1"))[0];
         if (!asset) return { detail: "connected (no files yet)" };
         const signed = await storage.signedReadUrl(env, asset.url, { ttlMs: 60000 });
-        const res = await fetchImpl(signed, { method: "HEAD", signal: AbortSignal.timeout(15000) });
+        // GET (the link is signed for "get"; Blob signs HEAD separately), fetching only the first byte.
+        const res = await fetchImpl(signed, { method: "GET", headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(15000) });
         if (!res.ok) throw new Error(`Signed file link returned HTTP ${res.status}`);
+        await res.arrayBuffer().catch(() => null);
         return { detail: "signed private file link works over HTTPS" };
       }),
       yoycol: await timed(async () => {
