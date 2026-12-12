@@ -1,0 +1,271 @@
+"use strict";
+
+// Pricing, cost verification, listing generation and Shopify DRAFT creation.
+
+const pricing = require("./pricing");
+const { buildListing, flagMockup } = require("./listing");
+const shopify = require("./shopify-admin");
+const { createYoycolClient, readCredentials } = require("./yoycol");
+
+class CommerceError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const SETTING_KEYS = Object.keys(pricing.DEFAULTS);
+
+function cleanSettings(input) {
+  const out = {};
+  for (const key of SETTING_KEYS) {
+    if (input?.[key] === undefined || input[key] === null || input[key] === "") continue;
+    if (typeof pricing.DEFAULTS[key] === "string") out[key] = String(input[key]).slice(0, 60);
+    else if (Number.isFinite(Number(input[key]))) out[key] = Number(input[key]);
+  }
+  for (const key of ["targetMargin", "minMargin", "paymentPct", "returnPct", "promoPct"]) {
+    if (key in out && (out[key] < 0 || out[key] > 0.95)) throw new CommerceError(400, `${key} must be between 0% and 95%.`);
+  }
+  return out;
+}
+
+function categoryKeys(product) {
+  return [`${product.category_group} › ${product.subcategory}`, product.category_group].filter(Boolean);
+}
+
+async function settingsFor(repo, product, customized) {
+  const global = await repo.getSetting("pricing_defaults", {});
+  const categories = await repo.getSetting("pricing_category_margins", {});
+  const categoryKey = categoryKeys(product).find((key) => Number.isFinite(Number(categories?.[key])));
+  const categoryLayer = categoryKey ? { targetMargin: Number(categories[categoryKey]) } : null;
+  const productLayer = customized?.pricing?.overrides || null;
+  return {
+    settings: pricing.resolveSettings(global, categoryLayer, productLayer),
+    source: { global, category: categoryKey ? { key: categoryKey, targetMargin: Number(categories[categoryKey]) } : null, product: productLayer }
+  };
+}
+
+// Shipping quotes per distinct size (weight differs by size, rarely by color), cached 7 days.
+async function shippingFor(env, fetchImpl, repo, variants, settings) {
+  const bySize = new Map();
+  let client = null;
+  for (const variant of variants) {
+    const sizeKey = variant.size || "_";
+    if (bySize.has(sizeKey)) continue;
+    const cached = await repo.shippingCostsFresh(variant.id, settings.shippingRegion, settings.shippingLevel);
+    const first = cached.find((row) => row.cost_type === "shipping_first");
+    const additional = cached.find((row) => row.cost_type === "shipping_additional");
+    if (first && additional) {
+      bySize.set(sizeKey, { first: Number(first.amount), additional: Number(additional.amount), level: settings.shippingLevel, cached: true });
+      continue;
+    }
+    if (!client) {
+      const credentials = readCredentials(env);
+      if (!credentials) throw new CommerceError(503, "Yoycol API keys are not configured.");
+      client = createYoycolClient({ ...credentials, fetchImpl });
+    }
+    const quotes = await client.getShippingQuotes(variant.sku);
+    const region = (quotes || []).find((r) => r.regionCode === settings.shippingRegion || r.regionName === settings.shippingRegion)
+      || (quotes || []).find((r) => r.primaryRegion);
+    const priced = (region?.levels || []).filter((level) => Number.isFinite(Number(level.firstPrice)));
+    const level = priced.find((l) => l.levelName === settings.shippingLevel) || priced.slice().sort((a, b) => a.firstPrice - b.firstPrice)[0];
+    if (!level) { bySize.set(sizeKey, { first: null, additional: null, level: null, error: "No shipping quote for this region." }); continue; }
+    await repo.recordShippingCosts(variant.id, { region: settings.shippingRegion, level: level.levelName, first: level.firstPrice, additional: level.additionalPrice });
+    bySize.set(sizeKey, { first: Number(level.firstPrice), additional: Number(level.additionalPrice), level: level.levelName, fallback: level.levelName !== settings.shippingLevel });
+  }
+  return bySize;
+}
+
+async function pricingContext(env, fetchImpl, repo, customized) {
+  const product = await repo.getSupplierProduct(customized.supplier_product_id);
+  const { settings, source } = await settingsFor(repo, product, customized);
+  const salesPriceVerified = (await repo.getSetting("salesprice_verified", false)) === true;
+  const variants = (await repo.listVariantsWithCosts(product.id)).filter((variant) => variant.available !== false);
+  const shipping = await shippingFor(env, fetchImpl, repo, variants, settings);
+  const saved = customized.pricing?.prices || {};
+  const rows = variants.map((variant) => {
+    const ship = shipping.get(variant.size || "_") || {};
+    const item = { cost: Number(variant.base_cost), shippingFirst: ship.first, shippingAdditional: ship.additional };
+    const ready = Number.isFinite(item.cost) && Number.isFinite(item.shippingFirst);
+    const suggestion = ready ? pricing.suggestPrice(item, settings) : null;
+    const price = Number.isFinite(Number(saved[variant.sku])) ? Number(saved[variant.sku]) : null;
+    return {
+      sku: variant.sku, supplierVariantId: variant.id, color: variant.color, size: variant.size,
+      cost: Number.isFinite(item.cost) ? item.cost : null,
+      costVerified: Boolean(variant.cost_verified) || salesPriceVerified,
+      costSource: variant.cost_source_field || null,
+      shipping: { ...ship },
+      suggested: suggestion?.ok ? suggestion.price : null,
+      suggestionError: suggestion && !suggestion.ok ? suggestion.reason : (!ready ? "Missing cost or shipping quote." : null),
+      price,
+      evaluation: price !== null && ready ? pricing.evaluate(price, item, settings) : suggestion?.breakdown || null
+    };
+  });
+  return { product, settings, source, salesPriceVerified, rows };
+}
+
+async function listingContext(env, fetchImpl, repo, customized, prices) {
+  const product = await repo.getSupplierProduct(customized.supplier_product_id);
+  const variants = await repo.listVariantsWithCosts(product.id);
+  const design = customized.design_id ? await repo.getDesign(customized.design_id) : null;
+  const collection = customized.collection_id ? await repo.getCollection(customized.collection_id) : null;
+  let sizeGuideHtml = null;
+  const credentials = readCredentials(env);
+  if (credentials && product.supplier_id === "yoycol") {
+    try {
+      sizeGuideHtml = (await createYoycolClient({ ...credentials, fetchImpl }).getSizeGuide(product.external_id))?.sizeGuide || null;
+    } catch { sizeGuideHtml = null; }
+  }
+  const mockups = (customized.mockups || []).map((mockup) => ({ ...mockup, flags: flagMockup(mockup) }));
+  const saved = customized.listing || {};
+  const selectedIds = Array.isArray(saved.selectedMockupIds) ? saved.selectedMockupIds.map(String) : mockups.filter((m) => !m.flags.length).map((m) => String(m.id));
+  const selected = mockups.filter((m) => selectedIds.includes(String(m.id)));
+  const salesPriceVerified = (await repo.getSetting("salesprice_verified", false)) === true;
+  const generated = buildListing({
+    customized, product,
+    variants: variants.map((v) => ({ id: v.id, sku: v.sku, color: v.color, size: v.size, available: v.available })),
+    design, collectionName: collection?.name || null, sizeGuideHtml, prices, selectedMockups: selected
+  });
+  const costBySku = new Map(variants.map((v) => [v.sku, (v.cost_verified || salesPriceVerified) ? Number(v.base_cost) : null]));
+  for (const variant of generated.variants) variant.verifiedCost = costBySku.get(variant.supplierSku) || null;
+  const overrides = saved.overrides || {};
+  const listing = {
+    ...generated,
+    title: overrides.title || generated.title,
+    descriptionHtml: overrides.descriptionHtml || generated.descriptionHtml,
+    seoTitle: overrides.seoTitle || generated.seoTitle,
+    seoDescription: overrides.seoDescription || generated.seoDescription,
+    tags: Array.isArray(overrides.tags) && overrides.tags.length ? overrides.tags : generated.tags
+  };
+  return { listing, generated, overrides, mockups, selectedIds, product };
+}
+
+async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, send, readJson, response }) {
+  const method = request.method;
+
+  // ---------- pricing settings ----------
+  if (route === "/pricing/settings") {
+    if (method === "PUT") {
+      const body = await readJson(request);
+      if (body.defaults) await repo.setSetting("pricing_defaults", cleanSettings(body.defaults));
+      if (body.categoryMargins && typeof body.categoryMargins === "object") {
+        const margins = {};
+        for (const [key, value] of Object.entries(body.categoryMargins)) {
+          if (value === "" || value === null) continue;
+          const n = Number(value);
+          if (!Number.isFinite(n) || n < 0 || n > 0.95) throw new CommerceError(400, `Margin for ${key} must be between 0% and 95%.`);
+          margins[String(key).slice(0, 120)] = n;
+        }
+        await repo.setSetting("pricing_category_margins", margins);
+      }
+      if (typeof body.salesPriceVerified === "boolean") {
+        await repo.setSetting("salesprice_verified", body.salesPriceVerified);
+        await repo.logApproval("setting", "salesprice_verified", "change", body.salesPriceVerified ? "approved" : "rejected", body.note || null);
+      }
+    } else if (method !== "GET") throw new CommerceError(405, "Method not allowed.");
+    await send(response, 200, {
+      defaults: pricing.resolveSettings(await repo.getSetting("pricing_defaults", {})),
+      builtInDefaults: pricing.DEFAULTS,
+      categoryMargins: await repo.getSetting("pricing_category_margins", {}),
+      salesPriceVerified: (await repo.getSetting("salesprice_verified", false)) === true
+    });
+    return true;
+  }
+
+  // ---------- cost verification for one supplier product ----------
+  const verifyMatch = route.match(/^\/products\/(\d+)\/costs\/verify$/);
+  if (verifyMatch && method === "POST") {
+    const body = await readJson(request);
+    if (body.confirm !== true) throw new CommerceError(400, "Confirm that these costs match your supplier account.");
+    const count = await repo.verifySupplierCosts(Number(verifyMatch[1]), body.note);
+    await send(response, 200, { verified: count });
+    return true;
+  }
+
+  // ---------- Shopify connection ----------
+  if (route === "/shopify/status" && method === "GET") {
+    const config = shopify.adminConfig(env);
+    if (!config.configured) { await send(response, 200, { configured: false, domain: config.domain || null }); return true; }
+    try {
+      const shop = await shopify.shopInfo(env, fetchImpl);
+      await send(response, 200, { configured: true, connected: true, shop });
+    } catch (error) {
+      await send(response, 200, { configured: true, connected: false, error: error.message });
+    }
+    return true;
+  }
+
+  const match = route.match(new RegExp(`^/customized/(${UUID})/(pricing|listing|shopify-draft)$`));
+  if (!match) return false;
+  const [, id, section] = match;
+  const customized = await repo.getCustomized(id);
+  if (!customized) throw new CommerceError(404, "Customized product not found.");
+
+  if (section === "pricing") {
+    if (method === "PUT") {
+      const body = await readJson(request);
+      const overrides = body.overrides ? cleanSettings(body.overrides) : customized.pricing?.overrides || {};
+      const prices = {};
+      for (const [sku, value] of Object.entries(body.prices || {})) {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0 || n > 100000) throw new CommerceError(400, `Invalid price for ${sku}.`);
+        prices[String(sku).slice(0, 80)] = Math.round(n * 100) / 100;
+      }
+      await repo.savePricing(id, { overrides, prices });
+      const context = await pricingContext(env, fetchImpl, repo, await repo.getCustomized(id));
+      await repo.saveRetailPrices(id, context.rows.filter((row) => row.price !== null).map((row) => ({ supplierVariantId: row.supplierVariantId, price: row.price, targetMargin: context.settings.targetMargin })));
+      await send(response, 200, context);
+      return true;
+    }
+    if (method === "GET") { await send(response, 200, await pricingContext(env, fetchImpl, repo, customized)); return true; }
+  }
+
+  if (section === "listing") {
+    if (method === "PUT") {
+      const body = await readJson(request);
+      const listing = { ...(customized.listing || {}) };
+      if (Array.isArray(body.selectedMockupIds)) listing.selectedMockupIds = body.selectedMockupIds.map(String).slice(0, 30);
+      if (body.overrides && typeof body.overrides === "object") {
+        const o = body.overrides;
+        listing.overrides = {
+          title: o.title ? String(o.title).slice(0, 255) : undefined,
+          descriptionHtml: o.descriptionHtml ? String(o.descriptionHtml).slice(0, 20000) : undefined,
+          seoTitle: o.seoTitle ? String(o.seoTitle).slice(0, 70) : undefined,
+          seoDescription: o.seoDescription ? String(o.seoDescription).slice(0, 320) : undefined,
+          tags: Array.isArray(o.tags) ? o.tags.map((t) => String(t).slice(0, 40)).slice(0, 25) : undefined
+        };
+      }
+      await repo.saveListing(id, listing);
+    } else if (method !== "GET") throw new CommerceError(405, "Method not allowed.");
+    const fresh = await repo.getCustomized(id);
+    const prices = Object.entries(fresh.pricing?.prices || {}).map(([sku, price]) => ({ sku, price }));
+    const context = await listingContext(env, fetchImpl, repo, fresh, prices);
+    await send(response, 200, { ...context, mappings: await repo.getShopifyMappings(id) });
+    return true;
+  }
+
+  if (section === "shopify-draft" && method === "POST") {
+    const body = await readJson(request);
+    if (body.confirm !== true) throw new CommerceError(400, "Confirm creating a Shopify draft.");
+    if (!shopify.adminConfig(env).configured) throw new CommerceError(503, "Shopify Admin access isn't set up yet.");
+    if (customized.approval_status !== "approved") throw new CommerceError(400, "Approve this product before creating a Shopify draft.");
+    const prices = Object.entries(customized.pricing?.prices || {}).map(([sku, price]) => ({ sku, price }));
+    const { listing } = await listingContext(env, fetchImpl, repo, customized, prices);
+    if (listing.missingPrices.length) throw new CommerceError(400, `Set a retail price for every variant first (${listing.missingPrices.length} missing).`);
+    if (!listing.images.length) throw new CommerceError(400, "Select at least one mockup image.");
+    const existing = (await repo.getShopifyMappings(id)).find((row) => row.shopify_product_gid);
+    const collectionIds = [];
+    for (const title of listing.collections) collectionIds.push((await shopify.ensureCollection(env, fetchImpl, title)).id);
+    const product = await shopify.upsertDraftProduct(env, fetchImpl, listing, { productId: existing?.shopify_product_gid || null, collectionIds });
+    const bySku = new Map(listing.variants.map((variant) => [variant.sku, variant.supplierVariantId]));
+    await repo.saveShopifyMappings(id, product.id, product.variants.nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku) ?? null })), customized.fulfillment);
+    await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
+    await send(response, existing ? 200 : 201, { product, updated: Boolean(existing), adminUrl: shopify.adminProductUrl(env, product.id) });
+    return true;
+  }
+
+  throw new CommerceError(405, "Method not allowed.");
+}
+
+module.exports = { handleCommerceApi, pricingContext, listingContext, CommerceError };

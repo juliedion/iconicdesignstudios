@@ -35,6 +35,8 @@ const PUBLIC_FILES = new Map([
   ["/studio/customize", "studio/index.html"],
   ["/studio/collections", "studio/index.html"],
   ["/studio/settings", "studio/index.html"],
+  ["/studio/products", "studio/index.html"],
+  ["/studio/products.js", "studio/products.js"],
   ["/studio/design-tools.js", "studio/design-tools.js"],
   ["/studio/designs.js", "studio/designs.js"],
   ["/studio/customize.js", "studio/customize.js"],

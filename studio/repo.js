@@ -303,6 +303,63 @@ function createRepo(db) {
     return q("SELECT * FROM research_reports ORDER BY created_at DESC LIMIT $1", [limit]);
   }
 
+  // ---------- pricing, costs & Shopify mappings ----------
+  async function latestCost(supplierVariantId, costType, region = null) {
+    return one(q(
+      `SELECT * FROM product_costs WHERE supplier_variant_id = $1 AND cost_type = $2 AND ($3::text IS NULL OR region = $3)
+       ORDER BY verified DESC, recorded_at DESC LIMIT 1`, [supplierVariantId, costType, region]));
+  }
+  async function recordShippingCosts(supplierVariantId, { region, level, first, additional }) {
+    for (const [type, amount] of [["shipping_first", first], ["shipping_additional", additional]]) {
+      if (!Number.isFinite(Number(amount))) continue;
+      await q(`INSERT INTO product_costs (supplier_variant_id, cost_type, amount, currency, region, source, source_field, verified)
+               VALUES ($1, $2, $3, 'USD', $4, 'supplier_api', $5, false)`, [supplierVariantId, type, Number(amount), region, `shipping:${level}`]);
+    }
+  }
+  async function shippingCostsFresh(supplierVariantId, region, level, maxAgeDays = 7) {
+    return q(
+      `SELECT cost_type, amount, recorded_at FROM product_costs
+       WHERE supplier_variant_id = $1 AND region = $2 AND source_field = $3 AND recorded_at > now() - ($4 || ' days')::interval
+       ORDER BY recorded_at DESC`, [supplierVariantId, region, `shipping:${level}`, String(maxAgeDays)]);
+  }
+  // Marks the supplier API base costs for a product as verified (after the owner compared them with their account).
+  async function verifySupplierCosts(supplierProductId, note) {
+    const rows = await q(
+      `UPDATE product_costs SET verified = true, verified_note = $2
+       WHERE cost_type = 'base' AND source = 'supplier_api' AND verified = false
+         AND supplier_variant_id IN (SELECT id FROM supplier_variants WHERE supplier_product_id = $1)
+       RETURNING id`, [supplierProductId, String(note || "Confirmed against supplier account").slice(0, 300)]);
+    await logApproval("supplier_product", supplierProductId, "verify_costs", "approved", note);
+    return rows.length;
+  }
+  async function savePricing(customizedId, pricing) {
+    await q("UPDATE customized_products SET pricing = $2::jsonb, updated_at = now() WHERE id = $1", [customizedId, json(pricing)]);
+  }
+  async function saveRetailPrices(customizedId, prices) {
+    for (const price of prices) {
+      await q(`INSERT INTO retail_prices (customized_product_id, supplier_variant_id, retail_amount, currency, target_margin)
+               VALUES ($1, $2, $3, 'USD', $4)
+               ON CONFLICT (customized_product_id, supplier_variant_id) DO UPDATE SET retail_amount = EXCLUDED.retail_amount,
+                 target_margin = EXCLUDED.target_margin, updated_at = now()`,
+      [customizedId, price.supplierVariantId, price.price, price.targetMargin ?? null]);
+    }
+  }
+  async function saveListing(customizedId, listing) {
+    await q("UPDATE customized_products SET listing = $2::jsonb, updated_at = now() WHERE id = $1", [customizedId, json(listing)]);
+  }
+  async function getShopifyMappings(customizedId) {
+    return q("SELECT * FROM shopify_mappings WHERE customized_product_id = $1 ORDER BY id", [customizedId]);
+  }
+  async function saveShopifyMappings(customizedId, productGid, variants, fulfillment) {
+    await q("DELETE FROM shopify_mappings WHERE customized_product_id = $1", [customizedId]);
+    await q(`INSERT INTO shopify_mappings (customized_product_id, shopify_product_gid, shopify_variant_gid, fulfillment, sync_status)
+             VALUES ($1, $2, NULL, $3, 'draft_created')`, [customizedId, productGid, fulfillment]);
+    for (const variant of variants) {
+      await q(`INSERT INTO shopify_mappings (customized_product_id, shopify_product_gid, shopify_variant_gid, supplier_variant_id, fulfillment, sync_status)
+               VALUES ($1, $2, $3, $4, $5, 'draft_created')`, [customizedId, productGid, variant.gid, variant.supplierVariantId ?? null, fulfillment]);
+    }
+  }
+
   async function stats() {
     return one(q(
       `SELECT (SELECT count(*)::int FROM designs WHERE status <> 'archived') AS designs,
@@ -321,6 +378,8 @@ function createRepo(db) {
     listCollections, getCollection, createCollection, updateCollection, deleteCollection, addDesignToCollection, removeDesignFromCollection,
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
+    latestCost, recordShippingCosts, shippingCostsFresh, verifySupplierCosts, savePricing, saveRetailPrices, saveListing,
+    getShopifyMappings, saveShopifyMappings,
     logApproval, logUsage, usageSummary, saveResearch, listResearch, stats
   };
 }

@@ -10,6 +10,8 @@ const ideogram = require("./ideogram");
 const perplexity = require("./research");
 const { createYoycolClient, createYoycolTemplateWriter, readCredentials } = require("./yoycol");
 const { normalizeProduct } = require("./catalog");
+const { handleCommerceApi } = require("./commerce");
+const shopifyAdmin = require("./shopify-admin");
 
 const MAX_JSON_BYTES = 256 * 1024;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -114,6 +116,8 @@ async function serviceStatus(env, repo) {
     ideogram: { configured: Boolean(ideogram.readKey(env)) },
     perplexity: { configured: Boolean(String(env.PERPLEXITY_API_KEY || "").trim()) },
     yoycol: { configured: Boolean(readCredentials(env)), templatesAllowed: (await repo.getSetting("yoycol_templates_allowed", false)) === true },
+    shopify: { configured: shopifyAdmin.adminConfig(env).configured, domain: shopifyAdmin.adminConfig(env).domain || null },
+    salesPriceVerified: (await repo.getSetting("salesprice_verified", false)) === true,
     stats: await repo.stats(),
     usage: await repo.usageSummary()
   };
@@ -466,6 +470,9 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       return true;
     }
   }
+
+  // ---------- pricing, listings, Shopify drafts ----------
+  if (await handleCommerceApi({ request, route, url, env, fetchImpl, repo, send, readJson, response })) return true;
 
   return false;
 }

@@ -20,6 +20,10 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/products",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/studio/settings",
       "destination": "/studio/index.html"
     },

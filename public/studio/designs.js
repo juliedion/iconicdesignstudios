@@ -578,7 +578,8 @@
         }
       });
       const usage = services.usage || [];
-      root.replaceChildren(h("div", { class: "cards" },
+      const pricingCard = await pricingSettingsCard();
+      root.replaceChildren(pricingCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
           h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
@@ -600,6 +601,72 @@
     } catch (error) {
       root.replaceChildren(h("div", { class: "empty", text: error.message }));
     }
+  }
+
+  // ---------- Pricing & Shopify settings ----------
+  async function pricingSettingsCard() {
+    const [{ defaults, categoryMargins, salesPriceVerified }, shopifyStatus] = await Promise.all([api("/pricing/settings"), api("/shopify/status")]);
+    const num = (value, step = "0.01") => h("input", { type: "number", step, value: String(value) });
+    const f = {
+      targetMargin: num(Math.round(defaults.targetMargin * 100), "1"), minMargin: num(Math.round(defaults.minMargin * 100), "1"),
+      paymentPct: num(+(defaults.paymentPct * 100).toFixed(2)), paymentFixed: num(defaults.paymentFixed),
+      returnPct: num(+(defaults.returnPct * 100).toFixed(1), "0.5"), promoPct: num(Math.round(defaults.promoPct * 100), "1"),
+      adCostPerSale: num(defaults.adCostPerSale, "0.25"), priceEnding: num(defaults.priceEnding)
+    };
+    const shippingMode = h("select", {}, h("option", { value: "free", text: "Free shipping" }), h("option", { value: "customer_paid", text: "Customer pays shipping" }));
+    shippingMode.value = defaults.shippingMode;
+    const shippingLevel = h("select", {}, ["Standard Shipping", "Express Shipping", "Fast Shipping", "US Fast Shipping", "USPS", "US USPS Shipping", "YunExpress"].map((v) => h("option", { value: v, text: v })));
+    shippingLevel.value = defaults.shippingLevel;
+    const groups = [...new Set(S.selections().flatMap((item) => [item.group, `${item.group} › ${item.subcategory}`]).filter((k) => k && !k.includes("undefined")))];
+    for (const key of Object.keys(categoryMargins || {})) if (!groups.includes(key)) groups.push(key);
+    const marginInputs = new Map(groups.sort().map((key) => [key, h("input", { type: "number", step: "1", min: "0", max: "90", placeholder: "default", value: categoryMargins?.[key] !== undefined ? String(Math.round(categoryMargins[key] * 100)) : "" })]));
+    const verified = h("input", { type: "checkbox", checked: salesPriceVerified });
+    const save = h("button", { class: "btn btn-primary", type: "button", text: "Save pricing settings" });
+    save.addEventListener("click", async () => {
+      if (verified.checked && !salesPriceVerified && !window.confirm("Confirm that Yoycol's catalog price (salesPrice) is what Yoycol actually charges you, for ALL products? You can instead verify products one at a time in Products.")) { verified.checked = false; return; }
+      try {
+        await api("/pricing/settings", { method: "PUT", body: JSON.stringify({
+          defaults: {
+            targetMargin: f.targetMargin.value / 100, minMargin: f.minMargin.value / 100, paymentPct: f.paymentPct.value / 100, paymentFixed: f.paymentFixed.value,
+            returnPct: f.returnPct.value / 100, promoPct: f.promoPct.value / 100, adCostPerSale: f.adCostPerSale.value, priceEnding: f.priceEnding.value,
+            shippingMode: shippingMode.value, shippingLevel: shippingLevel.value, shippingRegion: "US"
+          },
+          categoryMargins: Object.fromEntries([...marginInputs.entries()].filter(([, input]) => input.value !== "").map(([key, input]) => [key, Number(input.value) / 100])),
+          salesPriceVerified: verified.checked
+        }) });
+        toast("Pricing settings saved");
+      } catch (error) { toast(error.message, true); }
+    });
+    const shop = shopifyStatus.shop;
+    const planRates = { Basic: [2.9, 0.3], Grow: [2.7, 0.3], Shopify: [2.7, 0.3], Advanced: [2.5, 0.3], "Shopify Plus": [2.25, 0.3], Plus: [2.25, 0.3] };
+    const rate = shop?.plan?.displayName && Object.entries(planRates).find(([name]) => shop.plan.displayName.includes(name))?.[1];
+    return h("div", { class: "stack" },
+      h("div", { class: "panel-card stack" },
+        h("h3", { text: "Pricing defaults (global)" }),
+        h("div", { class: "form-grid" },
+          field("Target margin %", f.targetMargin), field("Flag margins below %", f.minMargin),
+          field("Payment fee %", f.paymentPct), field("Payment fee per order $", f.paymentFixed),
+          field("Return allowance %", f.returnPct), field("Average promo discount %", f.promoPct),
+          field("Ad cost per sale $", f.adCostPerSale), field("Price ending (.95 → $x.95)", f.priceEnding),
+          field("Shipping", shippingMode), field("Supplier shipping service (US)", shippingLevel)),
+        rate ? h("p", { class: "hint", text: `Your Shopify plan is ${shop.plan.displayName}: Shopify Payments charges about ${rate[0]}% + $${rate[1].toFixed(2)} for standard US online cards (premium and international cards cost more).` }) : h("p", { class: "hint", text: "Payment fees default to Shopify Payments Basic (2.9% + $0.30). Grow 2.7%, Advanced 2.5%, Plus 2.25% (each + $0.30)." }),
+        groups.length ? h("div", { class: "stack" }, h("h3", { text: "Target margin by category (%)" }),
+          h("div", { class: "form-grid" }, [...marginInputs.entries()].map(([key, input]) => field(key, input)))) : null,
+        h("label", { class: "check" }, verified, " I've confirmed Yoycol's salesPrice is my actual cost for all products"),
+        h("p", { class: "hint", text: "Leave this off to keep costs marked unverified. You can also verify one product at a time from its pricing panel. Products can override margins individually." }),
+        save),
+      h("div", { class: "panel-card stack" },
+        h("h3", { text: "Shopify drafts" }),
+        !shopifyStatus.configured
+          ? h("div", { class: "stack" },
+            h("p", { class: "warn", text: "Not connected. Create a Shopify app to let the Studio create DRAFT products." }),
+            h("ol", { class: "hint" },
+              h("li", { text: "Shopify admin → Settings → Apps → Develop apps → Build apps in Dev Dashboard → Create app." }),
+              h("li", { text: "Give it Admin API access: read_products, write_products, read_files, write_files. Release a version and install it on your store." }),
+              h("li", { text: "Copy the Client ID and Client secret into Vercel as SHOPIFY_ADMIN_CLIENT_ID and SHOPIFY_ADMIN_CLIENT_SECRET, then redeploy." })))
+          : shopifyStatus.connected
+            ? h("p", { class: "ok-note", text: `Connected to ${shop.name} (${shop.myshopifyDomain}), plan: ${shop.plan?.displayName || "unknown"}. The Studio only creates drafts.` })
+            : h("p", { class: "warn", text: `Credentials found but connection failed: ${shopifyStatus.error}` })));
   }
 
   // ---------- Registration ----------

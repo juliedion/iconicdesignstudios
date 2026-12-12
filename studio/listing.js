@@ -1,0 +1,153 @@
+"use strict";
+
+// Builds a Shopify listing from verified data only: the supplier's product name,
+// variants and size guide, plus your design and collection. Nothing is invented:
+// missing information (e.g. care instructions) is left out and reported.
+
+const BRAND = "Iconic Design Studios";
+
+// Maps supplier categories to the storefront's categories (see public/app.js CATEGORIES).
+const STOREFRONT_TYPES = [
+  [/hoodies|sweatshirts|t-shirts|long sleeves|tank tops|polos/i, "Shirts"],
+  [/bags & totes/i, "Handbags"],
+  [/tumblers/i, "Tumblers"],
+  [/glassware|mugs/i, "Glassware"],
+  [/jewelry/i, "Jewelry"],
+  [/wall art|decor|signs/i, "Signs"],
+  [/kitchen/i, "Cutting boards"],
+  [/stationery/i, "Planners & notepads"]
+];
+
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// "Women's Tote Bag | Diving Cloth" → { base: "Women's Tote Bag", detail: "Diving Cloth" }
+function splitSupplierName(name) {
+  const [base, ...rest] = String(name || "").split("|").map((part) => part.trim()).filter(Boolean);
+  return { base: base || String(name || "Product"), detail: rest.join(", ") || null };
+}
+
+function truncate(text, max) {
+  const clean = String(text).replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max * 0.6)).replace(/[,;:\-–|]+$/, "")}…`;
+}
+
+// Keeps only plain table markup from supplier size guides (no styles, images, links or scripts).
+function sanitizeSizeGuide(html) {
+  if (!html || !/<table/i.test(html)) return null;
+  const table = html.slice(html.search(/<table/i), html.search(/<\/table>/i) + 8);
+  const allowed = new Set(["table", "thead", "tbody", "tr", "td", "th", "strong", "b"]);
+  const cleaned = table
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?([a-z0-9]+)[^>]*>/gi, (tag, name) => (allowed.has(name.toLowerCase()) ? (tag.startsWith("</") ? `</${name.toLowerCase()}>` : `<${name.toLowerCase()}>`) : ""))
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /<td>|<th>/.test(cleaned) ? cleaned : null;
+}
+
+function storefrontType(subcategory, group) {
+  const label = `${subcategory || ""} ${group || ""}`;
+  return STOREFRONT_TYPES.find(([pattern]) => pattern.test(label))?.[1] || subcategory || group || "Accessories";
+}
+
+function skuPart(value) {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 6) || "X";
+}
+
+// Mockups from staged scenes can include props with third-party branding (e.g. magazines).
+// Without image recognition we flag by view type and require a human check.
+function flagMockup(mockup) {
+  const view = String(mockup.view_name || "").toLowerCase();
+  const flags = [];
+  if (/upper|inside|interior|scene|lifestyle|model|top/.test(view)) {
+    flags.push("Staged view: check for props with brand names, logos or watermarks before using.");
+  }
+  return flags;
+}
+
+function buildListing({ customized, product, variants, design, collectionName, sizeGuideHtml, prices, selectedMockups }) {
+  const { base, detail } = splitSupplierName(product.name);
+  const designName = design?.name ? String(design.name).trim() : null;
+  const title = truncate(customized.name && customized.name !== product.name ? customized.name : [designName, base].filter(Boolean).join(" "), 120);
+  const available = variants.filter((variant) => variant.available !== false);
+  const colors = [...new Set(available.map((v) => v.color).filter(Boolean))];
+  const sizes = [...new Set(available.map((v) => v.size).filter(Boolean))];
+  const missing = [];
+
+  // ---- Description (only supplier facts + your design) ----
+  const facts = [];
+  if (detail) facts.push(`Material: ${esc(detail)}`);
+  if (product.all_over_print) facts.push("All-over print: the design is printed edge to edge");
+  if (sizes.length && !(sizes.length === 1 && /^(u|one size|os)$/i.test(sizes[0]))) facts.push(`Sizes: ${esc(sizes.join(", "))}`);
+  if (colors.length > 1) facts.push(`Colors: ${esc(colors.join(", "))}`);
+  facts.push("Made to order just for you");
+  const sizeTable = sanitizeSizeGuide(sizeGuideHtml);
+  if (!sizeTable) missing.push("Size guide (the supplier didn't provide one)");
+  missing.push("Care instructions (the supplier's API doesn't provide them; add your own if you know them)");
+  const intro = designName
+    ? `${esc(designName)}${collectionName ? `, from our ${esc(collectionName)} collection,` : ""} on a ${esc(base.toLowerCase())}.`
+    : `${esc(base)}${collectionName ? ` from our ${esc(collectionName)} collection` : ""}.`;
+  const descriptionHtml = [
+    `<p>${intro} Designed in our studio and made to order.</p>`,
+    `<ul>${facts.map((fact) => `<li>${fact}</li>`).join("")}</ul>`,
+    sizeTable ? `<p><strong>Size guide (inches)</strong></p>${sizeTable}` : ""
+  ].join("");
+
+  // ---- SEO ----
+  const seoTitle = truncate(`${title} | ${BRAND}`, 70);
+  const seoDescription = truncate(`${designName ? `${designName} ` : ""}${base.toLowerCase()}${detail ? ` in ${detail.toLowerCase()}` : ""}, designed by ${BRAND} and made to order.${collectionName ? ` Part of the ${collectionName} collection.` : ""}`, 155);
+
+  // ---- Options & variants (sizes/colors from the supplier only) ----
+  const options = [];
+  if (colors.length > 1) options.push({ name: "Color", values: colors });
+  if (sizes.length > 1) options.push({ name: "Size", values: sizes });
+  const priceBySku = new Map((prices || []).map((p) => [p.sku, p.price]));
+  const listingVariants = available.map((variant) => ({
+    supplierSku: variant.sku,
+    supplierVariantId: variant.id,
+    optionValues: [
+      ...(colors.length > 1 ? [{ optionName: "Color", name: variant.color }] : []),
+      ...(sizes.length > 1 ? [{ optionName: "Size", name: variant.size }] : [])
+    ],
+    sku: [customized.code.replace(/-/g, ""), skuPart(variant.color), skuPart(variant.size)].join("-"),
+    price: priceBySku.get(variant.sku) ?? null
+  }));
+  if (!options.length) {
+    options.push({ name: "Title", values: ["Default Title"] });
+    for (const variant of listingVariants) variant.optionValues = [{ optionName: "Title", name: "Default Title" }];
+    listingVariants.splice(1);
+  }
+
+  // ---- Images ----
+  const images = (selectedMockups || []).map((mockup, index) => ({
+    url: mockup.url,
+    alt: truncate(`${title}${mockup.view_name ? `, ${mockup.view_name.toLowerCase()} view` : index ? ` view ${index + 1}` : ""}`, 120),
+    view: mockup.view_name || null
+  }));
+  if (!images.length) missing.push("Product images (select at least one mockup)");
+
+  const tags = [...new Set([
+    ...(design?.tags || []).filter((tag) => !/^(ai|ideogram|pattern|typography)$/i.test(tag)),
+    collectionName, product.subcategory, "made to order", product.all_over_print ? "all-over print" : null
+  ].filter(Boolean).map((tag) => String(tag).toLowerCase().slice(0, 40)))].slice(0, 20);
+
+  return {
+    title,
+    descriptionHtml,
+    seoTitle,
+    seoDescription,
+    productType: storefrontType(product.subcategory, product.category_group),
+    vendor: BRAND,
+    tags,
+    collections: collectionName ? [collectionName] : [],
+    options,
+    variants: listingVariants,
+    images,
+    missing,
+    missingPrices: listingVariants.filter((variant) => variant.price === null).map((variant) => variant.sku)
+  };
+}
+
+module.exports = { buildListing, sanitizeSizeGuide, splitSupplierName, flagMockup, storefrontType, truncate };

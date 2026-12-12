@@ -15,9 +15,10 @@
     <link rel="stylesheet" href="/studio/studio.css?v=3" />
     <script src="/studio/vendor/blob-upload.js?v=2" defer></script>
     <script src="/studio/design-tools.js?v=1" defer></script>
-    <script src="/studio/studio.js?v=4" defer></script>
-    <script src="/studio/designs.js?v=1" defer></script>
-    <script src="/studio/customize.js?v=1" defer></script>
+    <script src="/studio/studio.js?v=5" defer></script>
+    <script src="/studio/designs.js?v=2" defer></script>
+    <script src="/studio/customize.js?v=2" defer></script>
+    <script src="/studio/products.js?v=1" defer></script>
   </head>
   <body>
     <div class="boot" id="boot" aria-live="polite">Loading Studio…</div>
@@ -46,11 +47,12 @@
           <a href="/studio/designs" data-view="designs">Design Studio</a>
           <a href="/studio/customize" data-view="customize">Customizer</a>
           <a href="/studio/collections" data-view="collections">Collections</a>
+          <a href="/studio/products" data-view="products">Products</a>
           <a href="/studio/settings" data-view="settings">Settings</a>
         </nav>
         <p class="nav-heading">Coming next</p>
         <ul class="nav-soon">
-          <li>Pricing &amp; profit</li><li>Shopify drafts</li><li>Bulk automation</li><li>Personalization</li>
+          <li>Bulk automation</li><li>Design workflow</li><li>Personalization</li>
         </ul>
         <div class="sidebar-foot">
           <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
@@ -155,6 +157,11 @@
         <!-- Collections -->
         <section class="view" id="view-collections" hidden>
           <div id="collections-root"></div>
+        </section>
+
+        <!-- Product Builder -->
+        <section class="view" id="view-products" hidden>
+          <div id="products-root"></div>
         </section>
 
         <!-- Settings -->

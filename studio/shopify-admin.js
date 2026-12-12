@@ -1,0 +1,135 @@
+"use strict";
+
+// Shopify Admin GraphQL API for creating DRAFT products only.
+// Auth: Dev Dashboard app + client credentials grant (token valid ~24 h, cached per instance).
+// This module never publishes products or collections and never sets a product ACTIVE.
+
+const API_VERSION_FALLBACK = "2026-10";
+
+class ShopifyAdminError extends Error {
+  constructor(status, message, details = null) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function adminConfig(env) {
+  const domain = String(env.SHOPIFY_STORE_DOMAIN || "").trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const clientId = String(env.SHOPIFY_ADMIN_CLIENT_ID || "").trim();
+  const clientSecret = String(env.SHOPIFY_ADMIN_CLIENT_SECRET || "").trim();
+  const apiVersion = /^\d{4}-\d{2}$/.test(String(env.SHOPIFY_API_VERSION || "")) ? env.SHOPIFY_API_VERSION : API_VERSION_FALLBACK;
+  return { domain, clientId, clientSecret, apiVersion, configured: Boolean(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain) && clientId && clientSecret) };
+}
+
+const tokens = new Map();
+
+async function accessToken(env, fetchImpl) {
+  const config = adminConfig(env);
+  if (!config.configured) throw new ShopifyAdminError(503, "Shopify Admin access isn't set up yet. Add SHOPIFY_ADMIN_CLIENT_ID and SHOPIFY_ADMIN_CLIENT_SECRET.");
+  const cached = tokens.get(config.domain);
+  if (cached && cached.expiresAt - Date.now() > 5 * 60 * 1000) return cached.token;
+  let response;
+  try {
+    response = await fetchImpl(`https://${config.domain}/admin/oauth/access_token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "client_credentials", client_id: config.clientId, client_secret: config.clientSecret }).toString(),
+      signal: AbortSignal.timeout(20000)
+    });
+  } catch {
+    throw new ShopifyAdminError(502, "Shopify could not be reached.");
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.access_token) {
+    throw new ShopifyAdminError(502, `Shopify didn't issue an Admin token (HTTP ${response.status}). Check the app's client ID/secret and that it's installed on the store.`);
+  }
+  tokens.set(config.domain, { token: payload.access_token, scope: payload.scope || "", expiresAt: Date.now() + Number(payload.expires_in || 3600) * 1000 });
+  return payload.access_token;
+}
+
+async function graphql(env, fetchImpl, query, variables = {}) {
+  const config = adminConfig(env);
+  const token = await accessToken(env, fetchImpl);
+  let response;
+  try {
+    response = await fetchImpl(`https://${config.domain}/admin/api/${config.apiVersion}/graphql.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", "X-Shopify-Access-Token": token },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(45000)
+    });
+  } catch {
+    throw new ShopifyAdminError(502, "Shopify could not be reached.");
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (response.status === 401 || response.status === 403) {
+    tokens.delete(config.domain);
+    throw new ShopifyAdminError(502, "Shopify refused the request. Check the app has read_products, write_products and write_files access.");
+  }
+  if (!response.ok || payload.errors) {
+    throw new ShopifyAdminError(502, `Shopify error: ${payload.errors?.[0]?.message || `HTTP ${response.status}`}`, payload.errors || null);
+  }
+  return payload.data;
+}
+
+async function shopInfo(env, fetchImpl) {
+  const data = await graphql(env, fetchImpl, "query { shop { name myshopifyDomain currencyCode plan { displayName } } }");
+  return data.shop;
+}
+
+const PRODUCT_SET = `mutation StudioProductSet($input: ProductSetInput!, $identifier: ProductSetIdentifiers) {
+  productSet(input: $input, identifier: $identifier, synchronous: true) {
+    product { id handle status title variants(first: 100) { nodes { id sku price selectedOptions { name value } } } }
+    userErrors { field message code }
+  }
+}`;
+
+// Creates or updates (when productId is given) a DRAFT product from a Studio listing.
+async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, collectionIds = [] } = {}) {
+  const input = {
+    title: listing.title,
+    status: "DRAFT",
+    descriptionHtml: listing.descriptionHtml,
+    productType: listing.productType,
+    vendor: listing.vendor,
+    tags: listing.tags,
+    seo: { title: listing.seoTitle, description: listing.seoDescription },
+    productOptions: listing.options.map((option) => ({ name: option.name, values: option.values.map((value) => ({ name: value })) })),
+    // Made to order: inventory isn't tracked, so the product never shows as sold out.
+    // Unit cost is only sent once the supplier cost has been verified.
+    variants: listing.variants.map((variant) => ({
+      optionValues: variant.optionValues,
+      price: Number(variant.price).toFixed(2),
+      sku: variant.sku,
+      inventoryItem: { tracked: false, ...(variant.verifiedCost ? { cost: Number(variant.verifiedCost).toFixed(2) } : {}) },
+      inventoryPolicy: "CONTINUE"
+    })),
+    ...(collectionIds.length ? { collections: collectionIds } : {}),
+    files: listing.images.map((image) => ({ originalSource: image.url, alt: image.alt, contentType: "IMAGE" }))
+  };
+  const data = await graphql(env, fetchImpl, PRODUCT_SET, { input, identifier: productId ? { id: productId } : null });
+  const result = data.productSet;
+  if (result.userErrors?.length) throw new ShopifyAdminError(400, `Shopify: ${result.userErrors.map((e) => e.message).join("; ")}`, result.userErrors);
+  if (result.product?.status !== "DRAFT") throw new ShopifyAdminError(500, "Safety check: Shopify product is not a draft.");
+  return result.product;
+}
+
+// Finds a collection by exact title or creates it (Shopify creates it unpublished).
+async function ensureCollection(env, fetchImpl, title) {
+  const escaped = String(title).replace(/["\\]/g, "\\$&");
+  const found = await graphql(env, fetchImpl, `query($q: String!) { collections(first: 10, query: $q) { nodes { id title } } }`, { q: `title:"${escaped}"` });
+  const match = found.collections.nodes.find((node) => node.title.toLowerCase() === String(title).toLowerCase());
+  if (match) return { ...match, created: false };
+  const created = await graphql(env, fetchImpl, `mutation($collection: CollectionCreateInput!) { collectionCreate(collection: $collection) { collection { id title } userErrors { field message } } }`, { collection: { title } });
+  if (created.collectionCreate.userErrors?.length) throw new ShopifyAdminError(400, `Shopify: ${created.collectionCreate.userErrors[0].message}`);
+  return { ...created.collectionCreate.collection, created: true };
+}
+
+function adminProductUrl(env, productGid) {
+  const { domain } = adminConfig(env);
+  const id = String(productGid).split("/").pop();
+  return `https://${domain}/admin/products/${id}`;
+}
+
+module.exports = { adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

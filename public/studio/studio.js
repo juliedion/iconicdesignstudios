@@ -12,6 +12,7 @@ const VIEWS = {
   designs: { path: "/studio/designs", title: "Design Studio" },
   customize: { path: "/studio/customize", title: "Product Customizer" },
   collections: { path: "/studio/collections", title: "Collections" },
+  products: { path: "/studio/products", title: "Products" },
   settings: { path: "/studio/settings", title: "Settings" }
 };
 // Views implemented in other scripts register a show() handler here.

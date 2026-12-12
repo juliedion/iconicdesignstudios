@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -230,7 +230,13 @@ const STATEMENTS = [
     estimated_cost numeric(10, 4),
     meta jsonb NOT NULL DEFAULT '{}'::jsonb,
     created_at timestamptz NOT NULL DEFAULT now()
-  )`
+  )`,
+
+  // v2: per-product pricing overrides and listing choices; one Shopify mapping per product+variant.
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS pricing jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS listing jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS shopify_mappings_variant_idx ON shopify_mappings (customized_product_id, COALESCE(shopify_variant_gid, ''))`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS retail_prices_variant_idx ON retail_prices (customized_product_id, supplier_variant_id)`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };
