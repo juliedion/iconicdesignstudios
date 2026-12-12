@@ -6,6 +6,8 @@
   const S = window.Studio;
   const { h, api, toast, money } = S;
   const $ = (selector) => document.querySelector(selector);
+  // replaceChildren() would print "null" for skipped optional sections; filter them out.
+  const fill = (el, ...nodes) => fill(el, ...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
   const pct = (value) => (value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`);
   const STATUS = { draft: "Draft", print_files_ready: "Print files ready", mockup_requested: "Mockups requested", mockup_ready: "Mockups ready", mockup_failed: "Mockup failed", archived: "Archived" };
 
@@ -15,14 +17,14 @@
 
   async function renderList() {
     const root = $("#products-root");
-    root.replaceChildren(h("div", { class: "loading", text: "Loading products…" }));
+    fill(root, h("div", { class: "loading", text: "Loading products…" }));
     try {
       const { products } = await api("/customized");
       if (!products.length) {
-        root.replaceChildren(h("div", { class: "empty" }, h("p", { text: "No customized products yet. Create one in the Customizer or Collections." })));
+        fill(root, h("div", { class: "empty" }, h("p", { text: "No customized products yet. Create one in the Customizer or Collections." })));
         return;
       }
-      root.replaceChildren(h("div", { class: "design-grid" }, products.map((p) =>
+      fill(root, h("div", { class: "design-grid" }, products.map((p) =>
         h("button", { type: "button", class: "design-card", onclick: () => renderDetail(p.id) },
           h("div", { class: "thumb" }, S.img(p.mockups?.find((m) => /front/i.test(m.view_name || ""))?.url || p.mockups?.[0]?.url || p.product_image, p.name)),
           h("div", { class: "meta" },
@@ -32,18 +34,18 @@
               h("span", { class: `status ${p.status}`, text: STATUS[p.status] || p.status }),
               h("span", { class: `status ${p.approval_status === "approved" ? "approved" : p.approval_status === "rejected" ? "rejected" : "needs_review"}`, text: p.approval_status })))))));
     } catch (error) {
-      root.replaceChildren(h("div", { class: "empty", text: error.message }));
+      fill(root, h("div", { class: "empty", text: error.message }));
     }
   }
 
   async function renderDetail(id) {
     const root = $("#products-root");
-    root.replaceChildren(h("div", { class: "loading", text: "Loading product, pricing and listing…" }));
+    fill(root, h("div", { class: "loading", text: "Loading product, pricing and listing…" }));
     let product;
     try {
       product = (await api(`/customized/${id}`)).product;
     } catch (error) {
-      root.replaceChildren(h("div", { class: "empty", text: error.message }));
+      fill(root, h("div", { class: "empty", text: error.message }));
       return;
     }
     const sections = {
@@ -59,7 +61,7 @@
         renderDetail(id);
       } catch (error) { toast(error.message, true); }
     };
-    root.replaceChildren(h("div", { class: "stack" },
+    fill(root, h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: renderList, text: "← All products" })),
       h("div", {}, h("p", { class: "eyebrow", text: `${product.code} · ${product.product_name}` }),
         h("h2", { style: "margin:0;font-family:var(--serif);font-weight:500;font-size:30px;color:var(--navy)", text: product.name }),
@@ -85,7 +87,7 @@
         : await api(`/customized/${id}/pricing`);
       renderPricing(id, box, context);
     } catch (error) {
-      box.replaceChildren(h("p", { class: "warn", text: error.message }));
+      fill(box, h("p", { class: "warn", text: error.message }));
     }
   }
 
@@ -136,7 +138,7 @@
         loadPricing(id, box);
       } catch (error) { toast(error.message, true); }
     });
-    box.replaceChildren(
+    fill(box, 
       unverified ? h("p", { class: "warn", text: "Costs come from Yoycol's salesPrice and are NOT verified yet. Compare them with your Yoycol account before relying on these profit numbers." }) : h("p", { class: "ok-note", text: "Costs verified against your supplier account." }),
       h("p", { class: "hint", text: `Target margin source: ${context.source.product?.targetMargin !== undefined ? "this product" : context.source.category ? `category (${context.source.category.key})` : "global default"}. Shipping: ${context.rows[0]?.shipping?.level || s.shippingLevel} to ${s.shippingRegion}, from Yoycol's live quote. Payment fees: ${pct(s.paymentPct)} + ${money(s.paymentFixed)}.` }),
       h("div", { class: "form-grid" }, field("Target margin %", marginInput), field("Shipping", shippingMode), field("Average promo discount %", promo), field("Return allowance %", returns), field("Ad cost per sale $", ads)),
@@ -159,17 +161,17 @@
       renderListing(id, product, sections, data);
       renderShopify(id, product, sections, data);
     } catch (error) {
-      sections.listing.replaceChildren(h("p", { class: "warn", text: error.message }));
+      fill(sections.listing, h("p", { class: "warn", text: error.message }));
     }
   }
 
   function renderMockups(id, product, sections, data) {
     const selected = new Set(data.selectedIds);
     if (!data.mockups.length) {
-      sections.mockups.replaceChildren(h("p", { class: "hint", text: "No supplier mockups yet. Create Yoycol mockups from the Customizer first." }));
+      fill(sections.mockups, h("p", { class: "hint", text: "No supplier mockups yet. Create Yoycol mockups from the Customizer first." }));
       return;
     }
-    sections.mockups.replaceChildren(
+    fill(sections.mockups, 
       h("p", { class: "hint", text: "Choose the images for the Shopify listing. Staged views are flagged: check them for props with brand names, logos or watermarks. The Studio can't read text in images, so look before including them." }),
       h("div", { class: "pick-grid" }, data.mockups.map((mockup) => {
         const box = h("input", { type: "checkbox", checked: selected.has(String(mockup.id)) });
@@ -195,7 +197,7 @@
     description.addEventListener("input", refreshPreview);
     refreshPreview();
     const counter = (input, max) => { const c = h("span", { class: "value" }); const upd = () => { c.textContent = `${input.value.length}/${max}`; }; input.addEventListener("input", upd); upd(); return c; };
-    sections.listing.replaceChildren(
+    fill(sections.listing, 
       l.missing.length ? h("div", { class: "warn" }, h("strong", { text: "Not included (no supplier data): " }), l.missing.join(" · ")) : null,
       h("div", { class: "split" },
         h("div", { class: "stack" },
@@ -235,17 +237,17 @@
     button.addEventListener("click", async () => {
       if (!window.confirm(`${mapping ? "Update" : "Create"} a DRAFT product in Shopify?\n\n${data.listing.title}\n${data.listing.variants.length} variant(s), ${data.listing.images.length} image(s)\n\nDrafts are hidden from customers. Nothing is published.`)) return;
       button.disabled = true;
-      out.replaceChildren(h("p", { class: "progress", text: "Creating Shopify draft…" }));
+      fill(out, h("p", { class: "progress", text: "Creating Shopify draft…" }));
       try {
         const result = await api(`/customized/${id}/shopify-draft`, { method: "POST", body: JSON.stringify({ confirm: true }) });
-        out.replaceChildren(h("p", { class: "ok-note" }, `Shopify draft ${result.updated ? "updated" : "created"}: `, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "open in Shopify admin ↗" })));
+        fill(out, h("p", { class: "ok-note" }, `Shopify draft ${result.updated ? "updated" : "created"}: `, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "open in Shopify admin ↗" })));
         loadListing(id, product, sections);
       } catch (error) {
-        out.replaceChildren(h("p", { class: "warn", text: error.message }));
+        fill(out, h("p", { class: "warn", text: error.message }));
         button.disabled = false;
       }
     });
-    sections.shopify.replaceChildren(
+    fill(sections.shopify, 
       h("p", { class: "hint", text: "Creates or updates a DRAFT product (hidden from customers) with the listing, variants, SKUs, prices, images and collection above. Publishing stays manual in Shopify." }),
       mapping ? h("p", { class: "ok-note" }, "Draft exists in Shopify. ", adminUrl ? h("a", { href: adminUrl, target: "_blank", rel: "noopener", text: "Open in Shopify admin ↗" }) : null) : null,
       blockers.length ? h("ul", { class: "plain-list" }, blockers.map((b) => h("li", { class: "warn", text: b }))) : null,
