@@ -1,15 +1,3 @@
-const demoProducts = [
-  { id: "demo-tee", title: "The Everyday Tee", description: "A soft, easy-wearing staple with room for your own point of view.", category: "Apparel", price: 28, image: "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=900&q=85", badge: "Bestseller", variants: ["XS", "S", "M", "L", "XL", "2XL"] },
-  { id: "demo-hoodie", title: "Studio Hoodie", description: "A cozy layer for early starts, late finishes, and everything between.", category: "Apparel", price: 58, image: "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85", badge: "New color", variants: ["S", "M", "L", "XL", "2XL"] },
-  { id: "demo-tote", title: "All-Day Tote", description: "A carry-everywhere canvas companion for work, weekends, and the in-between.", category: "Bags", price: 24, image: "https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=900&q=85", badge: "", variants: ["Natural", "Black"] },
-  { id: "demo-cap", title: "Off-Duty Cap", description: "An easy finish for sunny walks and no-plan afternoons.", category: "Apparel", price: 26, image: "https://images.unsplash.com/photo-1588850561407-ed78c282e89b?auto=format&fit=crop&w=900&q=85", badge: "", variants: ["One size"] },
-  { id: "demo-mug", title: "Good Morning Mug", description: "A sturdy ceramic favorite for your first sip and your next idea.", category: "Drinkware", price: 22, image: "https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=900&q=85", badge: "Staff pick", variants: ["11 oz", "15 oz"] },
-  { id: "demo-crew", title: "Weekend Crewneck", description: "A relaxed-fit layer that earns its spot in the weekly rotation.", category: "Apparel", price: 52, image: "https://images.unsplash.com/photo-1576566588028-4147f3842f27?auto=format&fit=crop&w=900&q=85", badge: "", variants: ["S", "M", "L", "XL", "2XL"] },
-  { id: "demo-promo", title: "The Little Extras Set", description: "A cheerful mix of useful branded details for teams, events, and everyday gifting.", category: "Promo", price: 19, image: "https://images.unsplash.com/photo-1531346878377-a5be20888e57?auto=format&fit=crop&w=900&q=85", badge: "Giftable", variants: ["Set of 3"] },
-  { id: "demo-bottle", title: "Take-It-With-You Bottle", description: "A dependable refillable bottle for commutes, desks, and detours.", category: "Drinkware", price: 32, image: "https://images.unsplash.com/photo-1602143407151-7111542de6e8?auto=format&fit=crop&w=900&q=85", badge: "", variants: ["20 oz", "32 oz"] }
-];
-
-const storageKey = "iconic-design-shop-cart";
 const remoteCartKey = "iconic-design-shop-shopify-cart";
 let isShopifyConfigured = false;
 const state = {
@@ -18,7 +6,7 @@ const state = {
   category: "All",
   search: "",
   sort: "featured",
-  cart: readCart(),
+  cart: [],
   shopifyCartId: sessionStorage.getItem(remoteCartKey) || "",
   activeProduct: null,
   toastTimer: null
@@ -44,15 +32,6 @@ const elements = {
   toast: document.querySelector("#toast")
 };
 
-function readCart() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
-    return Array.isArray(saved) ? saved : [];
-  } catch {
-    return [];
-  }
-}
-
 function escapeHTML(value = "") {
   return String(value).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 }
@@ -61,13 +40,32 @@ function formatPrice(amount, currency = "USD") {
   return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount) || 0);
 }
 
+// Shop categories, in display order. A product is placed in the first category whose
+// pattern matches its Shopify collections, then its product type, then its title.
+const CATEGORIES = [
+  { slug: "shirts", name: "Shirts", pattern: /\b(t-?shirts?|shirts?|tees?|tanks?|hoodies?|sweatshirts?|crewnecks?|apparel)\b/ },
+  { slug: "signs", name: "Signs", pattern: /\b(signs?|signage|plaques?|wall (art|decor))\b/ },
+  { slug: "tumblers", name: "Tumblers", pattern: /\btumblers?\b/ },
+  { slug: "jewelry", name: "Jewelry", pattern: /\b(jewelry|jewellery|earrings?|necklaces?|bracelets?|pendants?|clay|rhinestones?)\b/ },
+  { slug: "handbags", name: "Handbags", pattern: /\b(handbags?|purses?|bags?|totes?|clutch(es)?|crossbody|wristlets?)\b/ },
+  { slug: "glassware", name: "Glassware", pattern: /\b(glassware|glass(es)?|wine glass|can glass|libbey)\b/ },
+  { slug: "leather", name: "Leather", pattern: /\bleather\b/ },
+  { slug: "cutting-boards", name: "Cutting boards", pattern: /\b(cutting[- ]boards?|charcuterie( boards?)?|serving boards?)\b/ },
+  { slug: "planners", name: "Planners & notepads", pattern: /\b(planners?|notepads?|note ?pads?|notebooks?|journals?|stationery)\b/ }
+];
+
+function matchCategory(text = "") {
+  const normalized = text.toLowerCase();
+  return CATEGORIES.find((category) => category.pattern.test(normalized)) || null;
+}
+
+function findCategory(product) {
+  const collectionText = (product.collections || []).map((collection) => `${collection.title} ${collection.handle.replace(/-/g, " ")}`).join(" | ");
+  return matchCategory(collectionText) || matchCategory(product.productType) || matchCategory(product.title);
+}
+
 function getCategory(product) {
-  if (product.category) return product.category;
-  const type = `${product.productType || ""} ${product.title || ""}`.toLowerCase();
-  if (/bag|tote|backpack/.test(type)) return "Bags";
-  if (/mug|bottle|drink|cup|tumbler/.test(type)) return "Drinkware";
-  if (/shirt|tee|hoodie|sweat|hat|cap|apparel|jacket|sock/.test(type)) return "Apparel";
-  return "Promo";
+  return product.category || "";
 }
 
 function normalizeShopifyProduct(product) {
@@ -85,18 +83,24 @@ function normalizeShopifyProduct(product) {
     image: variant.image?.url || product.featuredImage?.url || ""
   }));
   const featuredVariant = variants.find((variant) => variant.available) || variants[0];
+  const category = findCategory({ collections, productType: product.productType, title: product.title });
+  const minPrice = product.priceRange?.minVariantPrice;
+  const maxPrice = product.priceRange?.maxVariantPrice;
   return {
     id: product.id,
     handle: product.handle,
     title: product.title,
     description: product.description,
-    category: collections[0]?.title || getCategory(product),
+    category: category?.name || collections[0]?.title || product.productType || "",
+    categorySlug: category?.slug || "",
     collections,
     productType: product.productType,
-    image: product.featuredImage?.url || featuredVariant?.image || "",
+    image: product.featuredImage?.url || product.images?.nodes?.[0]?.url || featuredVariant?.image || "",
     alt: product.featuredImage?.altText || product.title,
-    price: featuredVariant?.price || 0,
-    currency: featuredVariant?.currency || "USD",
+    price: minPrice ? Number(minPrice.amount) : featuredVariant?.price || 0,
+    maxPrice: maxPrice ? Number(maxPrice.amount) : featuredVariant?.price || 0,
+    currency: minPrice?.currencyCode || featuredVariant?.currency || "USD",
+    badge: product.availableForSale === false ? "Sold out" : "",
     variants,
     available: product.availableForSale
   };
@@ -179,9 +183,8 @@ function applyRemoteCart(cart) {
 function getVisibleProducts() {
   const term = state.search.toLowerCase().trim();
   const products = state.products.filter((product) => {
-    const matchesCategory = state.category === "All" || (isShopifyConfigured
-      ? (product.collections || []).some((collection) => collection.handle === state.category)
-      : (state.category === "Promo" ? !["Apparel", "Bags", "Drinkware"].includes(getCategory(product)) : getCategory(product) === state.category));
+    const matchesCategory = state.category === "All"
+      || product.categorySlug === state.category;
     const matchesSearch = !term || `${product.title} ${product.description} ${getCategory(product)}`.toLowerCase().includes(term);
     return matchesCategory && matchesSearch;
   });
@@ -193,9 +196,10 @@ function getVisibleProducts() {
 
 function renderCategoryButtons() {
   if (!isShopifyConfigured) return;
-  const categories = [{ title: "All goods", handle: "All" }, ...state.collections];
-  elements.categoryList.innerHTML = categories.map((collection) => `
-    <button class="category-button${collection.handle === state.category ? " is-active" : ""}" data-category="${escapeHTML(collection.handle)}" type="button">${escapeHTML(collection.title)}</button>`).join("");
+  const stocked = new Set(state.products.map((product) => product.categorySlug));
+  const categories = [{ name: "All goods", slug: "All" }, ...CATEGORIES.filter((category) => stocked.has(category.slug))];
+  elements.categoryList.innerHTML = categories.map((category) => `
+    <button class="category-button${category.slug === state.category ? " is-active" : ""}" data-category="${escapeHTML(category.slug)}" type="button">${escapeHTML(category.name)}</button>`).join("");
 }
 
 function renderProducts() {
@@ -239,18 +243,32 @@ function openProduct(productId, updateHistory = true) {
   document.querySelector("#dialog-image").alt = product.alt || product.title;
   document.querySelector("#dialog-category").textContent = getCategory(product);
   document.querySelector("#dialog-title").textContent = product.title;
-  document.querySelector("#dialog-price").textContent = `From ${formatPrice(product.price, product.currency)}`;
+  document.querySelector("#dialog-price").textContent = product.maxPrice > product.price
+    ? `From ${formatPrice(product.price, product.currency)}`
+    : formatPrice(product.price, product.currency);
   document.querySelector("#dialog-description").textContent = product.description || "Made to order and ready to make your own.";
   const select = document.querySelector("#variant-select");
   const options = product.variants;
   document.querySelector("#variant-label").hidden = options.length <= 1 && (!options[0] || options[0].title === "Default Title");
   select.hidden = options.length <= 1 && (!options[0] || options[0].title === "Default Title");
   select.innerHTML = options.map((variant, index) => {
-    const label = variant.options || variant.title || variant;
+    const label = variant.options || variant.title;
     return `<option value="${index}" ${variant.available === false ? "disabled" : ""}>${escapeHTML(label)}${variant.available === false ? " — Sold out" : ""}</option>`;
   }).join("");
-  document.querySelector("#dialog-add").disabled = product.available === false || !options.some((variant) => typeof variant === "string" || variant.available !== false);
+  const firstAvailable = options.findIndex((variant) => variant.available !== false);
+  if (firstAvailable >= 0) select.value = String(firstAvailable);
+  if (options.length > 1) showSelectedVariant();
+  document.querySelector("#dialog-add").disabled = product.available === false || firstAvailable < 0;
   elements.dialog.showModal();
+}
+
+function showSelectedVariant() {
+  const product = state.activeProduct;
+  const variant = product?.variants[Number(document.querySelector("#variant-select").value)];
+  if (!variant) return;
+  document.querySelector("#dialog-price").textContent = formatPrice(variant.price, variant.currency);
+  if (variant.image) document.querySelector("#dialog-image").src = variant.image;
+  document.querySelector("#dialog-add").disabled = variant.available === false;
 }
 
 function syncProductRoute() {
@@ -273,10 +291,6 @@ function syncProductRoute() {
     return;
   }
   if (!elements.dialog.open || state.activeProduct?.id !== product.id) openProduct(product.id, false);
-}
-
-function saveCart() {
-  if (!isShopifyConfigured) localStorage.setItem(storageKey, JSON.stringify(state.cart));
 }
 
 function renderCart() {
@@ -303,8 +317,7 @@ function renderCart() {
   const currency = state.cart[0]?.currency || state.remoteSubtotal?.currencyCode || "USD";
   const subtotal = state.remoteSubtotal ? Number(state.remoteSubtotal.amount) : state.cart.reduce((total, item) => total + item.price * item.quantity, 0);
   document.querySelector("#cart-subtotal").textContent = formatPrice(subtotal, currency);
-  elements.checkoutNote.textContent = isShopifyConfigured ? "Secure checkout powered by Shopify." : "Demo bag only. Connect Shopify to accept orders.";
-  saveCart();
+  elements.checkoutNote.textContent = "Secure checkout powered by Shopify.";
 }
 
 function setCartOpen(open) {
@@ -328,34 +341,17 @@ async function addToCart() {
   if (!product) return;
   const variant = product.variants[Number(document.querySelector("#variant-select").value)] || product.variants[0];
   if (!variant) return;
-  const variantTitle = typeof variant === "string" ? variant : variant.options || (variant.title === "Default Title" ? "One size" : variant.title);
-  const cartItem = {
-    variantId: variant.id || `${product.id}-${variantTitle}`,
-    title: product.title,
-    variant: variantTitle || "One size",
-    image: variant.image || product.image,
-    price: variant.price ?? product.price,
-    currency: variant.currency || product.currency || "USD",
-    quantity: 1
-  };
   const button = document.querySelector("#dialog-add");
   button.disabled = true;
   try {
-    if (isShopifyConfigured) {
-      const result = await apiRequest("/api/cart", {
-        method: "POST",
-        body: JSON.stringify({
-          cartId: state.shopifyCartId || null,
-          lines: [{ merchandiseId: variant.id, quantity: 1 }]
-        })
-      });
-      applyRemoteCart(result.cart);
-    } else {
-      const existing = state.cart.find((item) => item.variantId === variant.id);
-      if (existing) existing.quantity += 1;
-      else state.cart.push(cartItem);
-      renderCart();
-    }
+    const result = await apiRequest("/api/cart", {
+      method: "POST",
+      body: JSON.stringify({
+        cartId: state.shopifyCartId || null,
+        lines: [{ merchandiseId: variant.id, quantity: 1 }]
+      })
+    });
+    applyRemoteCart(result.cart);
     elements.dialog.close();
     showToast(`${product.title} added to your bag`);
   } catch (error) {
@@ -382,21 +378,16 @@ async function changeQuantity(index, amount) {
   const item = state.cart[index];
   if (!item) return;
   const nextQuantity = item.quantity + amount;
-  if (isShopifyConfigured) return updateRemoteLine(index, nextQuantity, nextQuantity < 1);
-  if (nextQuantity < 1) state.cart.splice(index, 1);
-  else item.quantity = nextQuantity;
-  renderCart();
+  return updateRemoteLine(index, nextQuantity, nextQuantity < 1);
 }
 
 async function removeFromCart(index) {
-  if (isShopifyConfigured) return updateRemoteLine(index, 0, true);
-  state.cart.splice(index, 1);
-  renderCart();
+  return updateRemoteLine(index, 0, true);
 }
 
 function checkout() {
   if (!isShopifyConfigured) {
-    showToast("Demo checkout is off. Connect Shopify to place orders.");
+    showToast("Checkout is temporarily unavailable. Please try again soon.");
     return;
   }
   if (!state.shopifyCartId) {
@@ -423,11 +414,9 @@ function bindEvents() {
     if (button) chooseCategory(button.dataset.category);
   });
   document.querySelectorAll("[data-nav-category]").forEach((link) => link.addEventListener("click", () => {
-    const requestedCategory = link.dataset.navCategory;
-    if (!isShopifyConfigured) return chooseCategory(requestedCategory);
-    const normalizedRequest = requestedCategory.toLowerCase();
-    const collection = state.collections.find((item) => `${item.title} ${item.handle}`.toLowerCase().includes(normalizedRequest));
-    chooseCategory(collection?.handle || "All");
+    if (!isShopifyConfigured) return;
+    const requested = CATEGORIES.find((category) => category.slug === link.dataset.navCategory);
+    chooseCategory(requested?.slug || "All");
   }));
   elements.grid.addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-product]");
@@ -439,6 +428,7 @@ function bindEvents() {
     chooseCategory("All");
   });
   document.querySelector("#dialog-add").addEventListener("click", addToCart);
+  document.querySelector("#variant-select").addEventListener("change", showSelectedVariant);
   document.querySelector("#close-product").addEventListener("click", () => elements.dialog.close());
   elements.dialog.addEventListener("close", () => {
     if (location.pathname.startsWith("/products/")) history.replaceState({}, "", "/");
@@ -459,6 +449,13 @@ function bindEvents() {
   window.addEventListener("popstate", syncProductRoute);
 }
 
+function showCatalogMessage(message) {
+  elements.resultCount.textContent = "";
+  elements.emptyState.hidden = true;
+  elements.grid.hidden = false;
+  elements.grid.innerHTML = `<p class="loading-state">${escapeHTML(message)}</p>`;
+}
+
 async function initialize() {
   document.querySelector("#year").textContent = new Date().getFullYear();
   bindEvents();
@@ -468,27 +465,24 @@ async function initialize() {
   } catch {
     isShopifyConfigured = false;
   }
-  if (isShopifyConfigured) {
-    state.cart = [];
-    state.remoteSubtotal = null;
+  if (!isShopifyConfigured) {
+    showCatalogMessage("The shop is getting restocked. Check back soon.");
     renderCart();
-    elements.grid.innerHTML = '<p class="loading-state">A moment, finding the good stuff…</p>';
-    try {
-      const catalog = await loadShopifyCatalog();
-      state.collections = catalog.collections;
-      state.products = catalog.products.map(normalizeShopifyProduct).filter((product) => product.image);
-      renderCategoryButtons();
-      await loadShopifyCart();
-    } catch (error) {
-      state.products = [];
-      elements.grid.innerHTML = `<p class="loading-state">${escapeHTML(error.message)} Check the server environment and Shopify Storefront API settings.</p>`;
-      showToast("Couldn't load the Shopify catalog.");
-      return;
-    }
-  } else {
-    state.collections = [];
-    state.products = demoProducts;
-    renderCart();
+    return;
+  }
+  renderCart();
+  elements.grid.innerHTML = '<p class="loading-state">A moment, finding the good stuff…</p>';
+  try {
+    const catalog = await loadShopifyCatalog();
+    state.collections = catalog.collections;
+    state.products = catalog.products.map(normalizeShopifyProduct).filter((product) => product.image);
+    renderCategoryButtons();
+    await loadShopifyCart();
+  } catch (error) {
+    console.error("Shopify catalog failed to load:", error);
+    state.products = [];
+    showCatalogMessage("We couldn't load the shop just now. Please refresh in a moment.");
+    return;
   }
   renderProducts();
   syncProductRoute();

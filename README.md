@@ -1,4 +1,4 @@
-# Iconic Design Shop
+# Iconic Design Studios
 
 Responsive apparel and promo-goods storefront using a same-origin Node API proxy for Shopify Storefront API requests. Shopify is the source of truth for products, collections, images, prices, variants, inventory availability, carts, and hosted checkout. Products created in Ninja POD sync to Shopify; orders placed through Shopify checkout are then available to Ninja POD for fulfillment through its Shopify app.
 
@@ -38,7 +38,7 @@ Open `http://localhost:3000`. If the server environment is not configured, the s
 
 ## Vercel deployment
 
-Import `juliedion/iconicdesignshop` in Vercel and use these Build & Development settings:
+Import `juliedion/iconicdesignstudios` in Vercel and use these Build & Development settings:
 
 - **Application Preset:** Other
 - **Root Directory:** `.`

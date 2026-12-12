@@ -1,12 +1,13 @@
 {
-  "name": "iconic-design-shop",
+  "name": "iconic-design-studios",
   "private": true,
   "version": "1.0.0",
   "scripts": {
     "build": "npm test",
     "start": "node server.js",
     "start:local": "node --env-file=.env server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "verify": "node --env-file=.env scripts/verify-shopify.js"
   },
   "engines": {
     "node": "24.x"

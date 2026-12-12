@@ -33,7 +33,7 @@ test("demo mode serves the storefront and does not expose server files", async (
   ]);
 
   assert.equal(homepage.status, 200);
-  assert.equal((await homepage.text()).includes("Iconic Design Shop"), true);
+  assert.equal((await homepage.text()).includes("Iconic Design Studios"), true);
   assert.equal(productPage.status, 200);
   assert.equal((await productPage.text()).includes("id=\"product-dialog\""), true);
   assert.deepEqual(await status.json(), { configured: false });

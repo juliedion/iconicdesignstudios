@@ -29,6 +29,8 @@ const CATALOG_QUERY = `query StoreCatalog($productCursor: String, $collectionCur
     nodes {
       id title handle description productType availableForSale
       featuredImage { url altText }
+      images(first: 10) { nodes { url altText } }
+      priceRange { minVariantPrice { amount currencyCode } maxVariantPrice { amount currencyCode } }
       collections(first: 25) { nodes { id title handle } }
       variants(first: 100) {
         nodes { id title availableForSale price { amount currencyCode } selectedOptions { name value } image { url altText } }
@@ -284,7 +286,7 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const server = createServer();
-  server.listen(port, "0.0.0.0", () => console.log(`Iconic Design Shop listening on ${port}`));
+  server.listen(port, "0.0.0.0", () => console.log(`Iconic Design Studios listening on ${port}`));
 }
 
 module.exports = { createServer, handleApi, HttpError, sendJson };
