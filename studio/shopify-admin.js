@@ -42,7 +42,9 @@ async function accessToken(env, fetchImpl) {
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.access_token) {
-    throw new ShopifyAdminError(502, `Shopify didn't issue an Admin token (HTTP ${response.status}). Check the app's client ID/secret and that it's installed on the store.`);
+    // Shopify's OAuth error fields (no secrets) explain why the grant was refused.
+    const reason = [payload.error, payload.error_description].filter(Boolean).join(": ").slice(0, 300);
+    throw new ShopifyAdminError(502, `Shopify didn't issue an Admin token (HTTP ${response.status}${reason ? ` — ${reason}` : ""}). Check the app's client ID/secret, that a version is released, and that it's installed on this store.`);
   }
   tokens.set(config.domain, { token: payload.access_token, scope: payload.scope || "", expiresAt: Date.now() + Number(payload.expires_in || 3600) * 1000 });
   return payload.access_token;
