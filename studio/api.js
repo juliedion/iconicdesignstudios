@@ -11,6 +11,8 @@ const perplexity = require("./research");
 const { createYoycolClient, createYoycolTemplateWriter, readCredentials } = require("./yoycol");
 const { normalizeProduct } = require("./catalog");
 const { handleCommerceApi } = require("./commerce");
+const imageProviders = require("./image-providers");
+const { handleWorkflowApi } = require("./workflow");
 const shopifyAdmin = require("./shopify-admin");
 
 const MAX_JSON_BYTES = 256 * 1024;
@@ -114,6 +116,7 @@ async function serviceStatus(env, repo) {
     database: { connected: true, kind: databaseUrl(env) ? "neon" : "local" },
     storage: { mode: storage.storageMode(env), auth: storage.blobAuth(env) },
     ideogram: { configured: Boolean(ideogram.readKey(env)) },
+    imageProviders: await imageProviders.listProviders(env, repo),
     perplexity: { configured: Boolean(String(env.PERPLEXITY_API_KEY || "").trim()) },
     yoycol: { configured: Boolean(readCredentials(env)), templatesAllowed: (await repo.getSetting("yoycol_templates_allowed", false)) === true },
     shopify: { configured: shopifyAdmin.adminConfig(env).configured, domain: shopifyAdmin.adminConfig(env).domain || null },
@@ -421,6 +424,10 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (action === "/yoycol-template" && method === "POST") {
       const body = await readJson(request);
       if (body.confirm !== true) throw new ApiError(400, "Confirm that you want to create this design in your Yoycol account.");
+      // Duplicate prevention: one Yoycol design per print-file set unless explicitly forced.
+      if (["mockup_requested", "mockup_ready"].includes(current.status) && body.force !== true) {
+        throw new ApiError(409, current.status === "mockup_requested" ? "A Yoycol design is already being created for this product. Check its status instead." : "This product already has Yoycol mockups. Re-render its print files first to make a new design.");
+      }
       const allowed = (await repo.getSetting("yoycol_templates_allowed", false)) === true;
       const writer = createYoycolTemplateWriter({ ...yoycolCredentials(env), fetchImpl }, { approved: allowed });
       if (current.supplier_id !== "yoycol") throw new ApiError(400, "This product isn't from Yoycol.");
@@ -472,36 +479,45 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   }
 
   // ---------- AI generation (Ideogram) ----------
-  if (method === "POST" && route === "/ai/quote") {
-    await send(response, 200, { quote: await ideogram.quote(env, await readJson(request), fetchImpl) });
+  // ---------- AI image providers (optional; nothing here is required for other features) ----------
+  if (route === "/ai/providers") {
+    if (method === "PUT") {
+      const body = await readJson(request);
+      const current = await imageProviders.providerSettings(repo);
+      const enabled = { ...current.enabled };
+      for (const [id, on] of Object.entries(body.enabled || {})) if (imageProviders.PROVIDERS[id]) enabled[id] = on === true;
+      const defaultProvider = imageProviders.PROVIDERS[body.defaultProvider] ? body.defaultProvider : current.defaultProvider;
+      await repo.setSetting("image_providers", { enabled, defaultProvider });
+      await repo.logApproval("setting", "image_providers", "change", "approved", null, { enabled, defaultProvider });
+    } else if (method !== "GET") throw new ApiError(405, "Method not allowed.");
+    await send(response, 200, { providers: await imageProviders.listProviders(env, repo) });
     return true;
   }
-  if (method === "POST" && route === "/ai/generate") {
+  if (method === "POST" && (route === "/ai/quote" || route === "/ai/generate")) {
     const body = await readJson(request);
+    const provider = await imageProviders.resolveProvider(env, repo, body.provider);
+    if (!provider) throw new ApiError(503, "No AI image provider is connected. Add a provider key in Vercel and switch it on in Settings, or use uploads, patterns and typography (free).");
+    const fresh = await provider.quote(env, body, fetchImpl);
+    if (route === "/ai/quote") {
+      await send(response, 200, { quote: { ...fresh, provider: provider.id, providerLabel: provider.label } });
+      return true;
+    }
     const confirmed = Number(body.confirmedUsd);
     if (!Number.isFinite(confirmed) || confirmed <= 0) throw new ApiError(400, "Get a price quote and confirm it before generating.");
-    const fresh = await ideogram.quote(env, body, fetchImpl);
     if (fresh.usd > confirmed + 0.0001) throw new ApiError(409, `The price changed to $${fresh.usd.toFixed(2)}. Review the new quote.`);
-    const result = await ideogram.generate(env, body, fetchImpl);
-    await repo.logUsage("ideogram", fresh.mode === "transparent" ? "generate_transparent" : "generate", {
-      units: result.images.length || fresh.count, cost: fresh.usd, meta: { generationId: result.generationId, prompt: result.prompt }
-    });
+    const result = await provider.generate(env, body, fetchImpl);
+    await repo.logUsage(provider.id, fresh.transparent ? "generate_transparent" : "generate", { units: result.images.length || fresh.count, cost: fresh.usd, meta: result.meta || {} });
     const designs = [];
     for (const [index, image] of result.images.entries()) {
-      if (!image.safe || !image.url) continue;
       const file = await storage.fetchToStorage(env, { kind: "ai", url: image.url, fetchImpl });
-      const [width, height] = String(image.resolution).split("x").map(Number);
-      const asset = await repo.createAsset({
-        kind: "ai", ...file, width, height, hasAlpha: fresh.mode === "transparent",
-        meta: { provider: "ideogram", seed: image.seed, prompt: result.prompt, finalPrompt: image.finalPrompt, generationId: result.generationId }
-      });
+      const asset = await repo.createAsset({ kind: "ai", ...file, width: image.width, height: image.height, hasAlpha: image.hasAlpha, meta: { provider: provider.id, prompt: String(body.prompt || "").slice(0, 1500), ...(result.meta || {}) } });
       designs.push(await repo.createDesign({
-        name: String(body.name || result.prompt).slice(0, 80) + (result.images.length > 1 ? ` #${index + 1}` : ""),
-        kind: "ai", assetId: asset.id, status: "needs_review", tags: ["ai", "ideogram"],
-        spec: { provider: "ideogram", prompt: result.prompt, aspectRatio: result.aspectRatio, speed: result.speed, transparent: fresh.mode === "transparent" }
+        name: String(body.name || body.prompt).slice(0, 80) + (result.images.length > 1 ? ` #${index + 1}` : ""),
+        kind: "ai", assetId: asset.id, status: "needs_review", tags: ["ai", provider.id],
+        spec: { provider: provider.id, prompt: String(body.prompt || "").slice(0, 1500), aspectRatio: body.aspectRatio || "1x1", transparent: Boolean(image.hasAlpha) }
       }));
     }
-    await send(response, 201, { designs, skipped: result.images.filter((image) => !image.safe || !image.url).length, costUsd: fresh.usd });
+    await send(response, 201, { designs, skipped: result.skipped || 0, costUsd: fresh.usd, provider: provider.id });
     return true;
   }
 
@@ -516,6 +532,9 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       return true;
     }
   }
+
+  // ---------- research-to-merchandise workflows ----------
+  if (await handleWorkflowApi({ request, route, env, fetchImpl, db, repo, send, readJson, response })) return true;
 
   // ---------- pricing, listings, Shopify drafts ----------
   if (await handleCommerceApi({ request, route, url, env, fetchImpl, repo, send, readJson, response })) return true;

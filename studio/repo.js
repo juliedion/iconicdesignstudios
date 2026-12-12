@@ -369,6 +369,10 @@ function createRepo(db) {
     }
   }
 
+  async function markWorkflowDraft(customizedId) {
+    await q(`UPDATE workflow_items SET stage = 'draft_created', error = NULL, updated_at = now() WHERE customized_id = $1`, [customizedId]);
+  }
+
   async function stats() {
     return one(q(
       `SELECT (SELECT count(*)::int FROM designs WHERE status <> 'archived') AS designs,
@@ -388,7 +392,7 @@ function createRepo(db) {
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
     latestCost, recordShippingCosts, shippingCostsFresh, verifySupplierCosts, savePricing, saveRetailPrices, saveListing,
-    getShopifyMappings, saveShopifyMappings, supplierCostHistory,
+    getShopifyMappings, saveShopifyMappings, supplierCostHistory, markWorkflowDraft,
     logApproval, logUsage, usageSummary, saveResearch, listResearch, stats
   };
 }

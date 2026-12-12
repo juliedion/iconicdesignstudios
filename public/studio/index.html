@@ -15,10 +15,11 @@
     <link rel="stylesheet" href="/studio/studio.css?v=3" />
     <script src="/studio/vendor/blob-upload.js?v=2" defer></script>
     <script src="/studio/design-tools.js?v=1" defer></script>
-    <script src="/studio/studio.js?v=5" defer></script>
-    <script src="/studio/designs.js?v=6" defer></script>
+    <script src="/studio/studio.js?v=6" defer></script>
+    <script src="/studio/designs.js?v=7" defer></script>
     <script src="/studio/customize.js?v=2" defer></script>
     <script src="/studio/products.js?v=4" defer></script>
+    <script src="/studio/workflows.js?v=1" defer></script>
   </head>
   <body>
     <div class="boot" id="boot" aria-live="polite">Loading Studio…</div>
@@ -48,11 +49,12 @@
           <a href="/studio/customize" data-view="customize">Customizer</a>
           <a href="/studio/collections" data-view="collections">Collections</a>
           <a href="/studio/products" data-view="products">Products</a>
+          <a href="/studio/workflows" data-view="workflows">Workflows</a>
           <a href="/studio/settings" data-view="settings">Settings</a>
         </nav>
         <p class="nav-heading">Coming next</p>
         <ul class="nav-soon">
-          <li>Bulk automation</li><li>Design workflow</li><li>Personalization</li>
+          <li>Customer personalization</li><li>Wholesale suppliers</li>
         </ul>
         <div class="sidebar-foot">
           <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
@@ -162,6 +164,11 @@
         <!-- Product Builder -->
         <section class="view" id="view-products" hidden>
           <div id="products-root"></div>
+        </section>
+
+        <!-- Workflows -->
+        <section class="view" id="view-workflows" hidden>
+          <div id="workflows-root"></div>
         </section>
 
         <!-- Settings -->

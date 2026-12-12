@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -236,7 +236,37 @@ const STATEMENTS = [
   `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS pricing jsonb NOT NULL DEFAULT '{}'::jsonb`,
   `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS listing jsonb NOT NULL DEFAULT '{}'::jsonb`,
   `CREATE UNIQUE INDEX IF NOT EXISTS shopify_mappings_variant_idx ON shopify_mappings (customized_product_id, COALESCE(shopify_variant_gid, ''))`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS retail_prices_variant_idx ON retail_prices (customized_product_id, supplier_variant_id)`
+  `CREATE UNIQUE INDEX IF NOT EXISTS retail_prices_variant_idx ON retail_prices (customized_product_id, supplier_variant_id)`,
+
+  // v3: research-to-merchandise workflows (resumable, one item per design × product).
+  `CREATE TABLE IF NOT EXISTS workflow_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    category text,
+    topic text NOT NULL,
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'researching', 'concepts_ready', 'in_progress', 'review', 'completed', 'archived')),
+    options jsonb NOT NULL DEFAULT '{}'::jsonb,
+    research_report_id bigint REFERENCES research_reports(id) ON DELETE SET NULL,
+    concepts jsonb NOT NULL DEFAULT '[]'::jsonb,
+    collection_id uuid REFERENCES design_collections(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS workflow_items (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id uuid NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    concept_key text NOT NULL,
+    design_id uuid REFERENCES designs(id) ON DELETE SET NULL,
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id),
+    customized_id uuid REFERENCES customized_products(id) ON DELETE SET NULL,
+    stage text NOT NULL DEFAULT 'queued' CHECK (stage IN ('queued', 'artwork', 'placed', 'print_files', 'mockup_requested', 'mockups', 'priced', 'approved', 'rejected', 'draft_created', 'failed')),
+    error text,
+    attempts integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (run_id, concept_key, supplier_product_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS workflow_items_run_idx ON workflow_items (run_id, stage)`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

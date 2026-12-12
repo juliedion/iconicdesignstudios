@@ -24,6 +24,10 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/workflows",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/studio/settings",
       "destination": "/studio/index.html"
     },

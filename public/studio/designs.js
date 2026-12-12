@@ -450,7 +450,8 @@
 
   // ---------- AI artwork (Ideogram) ----------
   function renderAi(panel) {
-    const status = S.state.services?.ideogram?.configured;
+    const activeProviders = (S.state.services?.imageProviders || []).filter((p) => p.active);
+    const status = activeProviders.length > 0;
     const prompt = h("textarea", { maxlength: "1200", placeholder: "Describe an original design, e.g. \"A sailboat and pennant emblem with the words COASTAL CLUB\"" });
     const style = h("select", {}, h("option", { value: "", text: "No preset" }), Object.keys(AI_STYLES).map((label) => h("option", { value: label, text: label })));
     const transparent = h("input", { type: "checkbox", checked: true });
@@ -486,7 +487,7 @@
           }
         });
         quoteBox.replaceChildren(
-          h("p", { class: "ok-note", text: `Ideogram quote: $${quote.usd.toFixed(2)} for ${quote.count} ${quote.mode === "transparent" ? "transparent " : ""}image${quote.count > 1 ? "s" : ""} (${quote.qualifier}).` }),
+          h("p", { class: "ok-note", text: `${quote.providerLabel || "Provider"} ${quote.qualifier === "estimate" ? "estimate" : "quote"}: $${quote.usd.toFixed(2)} for ${quote.count} ${quote.transparent ? "transparent " : ""}image${quote.count > 1 ? "s" : ""}.` }),
           h("div", { class: "actions" }, go, h("button", { class: "btn", type: "button", onclick: () => quoteBox.replaceChildren(), text: "Cancel" })));
       } catch (error) {
         quoteBox.replaceChildren(h("p", { class: "warn", text: error.message }));
@@ -496,7 +497,7 @@
     });
     panel.replaceChildren(h("div", { class: "split" },
       h("div", { class: "stack" },
-        !status ? h("p", { class: "warn", text: "Ideogram isn't connected yet. Add your IDEOGRAM_API_KEY in Vercel (and in .env on this computer). Until then you can still use uploads, patterns and typography." }) : null,
+        !status ? h("p", { class: "warn", text: "No AI image provider is switched on. Connect Ideogram, Recraft or FLUX in Settings → AI image providers. Uploads, patterns, typography, monograms and workflows all work without one." }) : h("p", { class: "hint", text: `Using ${activeProviders.find((p) => p.isDefault)?.label || activeProviders[0].label}. Prices are shown before anything is generated.` }),
         h("div", { class: "panel-card stack" },
           h("h3", { text: "Describe your design" }),
           field("Prompt", prompt),
@@ -579,8 +580,9 @@
       });
       const usage = services.usage || [];
       // Each card loads independently so one failing service can't blank the page.
+      const providersCard = await aiProvidersCard().catch((error) => h("div", { class: "panel-card" }, h("p", { class: "warn", text: `AI providers couldn't load: ${error.message}` })));
       const pricingCard = await pricingSettingsCard().catch((error) => h("div", { class: "panel-card stack" }, h("h3", { text: "Pricing & Shopify" }), h("p", { class: "warn", text: `This section couldn't load: ${error.message}` })));
-      root.replaceChildren(pricingCard, h("div", { class: "cards", style: "margin-top:20px" },
+      root.replaceChildren(pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
           h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
@@ -602,6 +604,31 @@
     } catch (error) {
       root.replaceChildren(h("div", { class: "empty", text: error.message }));
     }
+  }
+
+  // ---------- AI image providers ----------
+  async function aiProvidersCard() {
+    const { providers } = await api("/ai/providers");
+    const rows = providers.map((p) => {
+      const toggle = h("input", { type: "checkbox", checked: p.enabled, disabled: !p.keyPresent && !p.enabled });
+      const isDefault = h("input", { type: "radio", name: "default-provider", checked: p.isDefault, disabled: !p.keyPresent });
+      toggle.addEventListener("change", async () => {
+        if (toggle.checked && !window.confirm(`Switch on ${p.label}? Images are only generated when you confirm a price; nothing runs automatically.`)) { toggle.checked = false; return; }
+        await api("/ai/providers", { method: "PUT", body: JSON.stringify({ enabled: { [p.id]: toggle.checked } }) });
+        toast(`${p.label} ${toggle.checked ? "switched on" : "switched off"}`);
+        S.refreshServices();
+      });
+      isDefault.addEventListener("change", async () => { await api("/ai/providers", { method: "PUT", body: JSON.stringify({ defaultProvider: p.id }) }); toast(`${p.label} is the default`); });
+      return h("tr", {},
+        h("td", {}, h("strong", { text: p.label }), h("div", { class: "muted small", text: p.strengths })),
+        h("td", {}, p.keyPresent ? h("span", { class: "status approved", text: "key present" }) : h("span", { class: "status", text: `add ${p.envKey}` })),
+        h("td", {}, h("label", { class: "check" }, toggle, " On")),
+        h("td", {}, h("label", { class: "check" }, isDefault, " Default")));
+    });
+    return h("div", { class: "panel-card stack", style: "margin-top:20px" },
+      h("h3", { text: "AI image providers (optional)" }),
+      h("p", { class: "hint", text: "Everything else in the Studio works without these. To connect one: add its key in Vercel → Environment Variables (IDEOGRAM_API_KEY, RECRAFT_API_KEY or BFL_API_KEY), redeploy, then switch it on here. Every generation shows its price first." }),
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Provider", "Key", "Enabled", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))));
   }
 
   // ---------- Pricing & Shopify settings ----------

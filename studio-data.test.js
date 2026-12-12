@@ -227,8 +227,14 @@ test("AI generation requires a matching confirmed quote; research is saved with 
   const { server, call } = await startStudio(env, fakeServices(log));
   context.after(() => new Promise((resolve) => server.close(resolve)));
 
+  const noProvider = await call("/ai/quote", { method: "POST", body: { prompt: "Sailboat pennant emblem" } });
+  assert.equal(noProvider.status, 503);
+  const providers = await call("/ai/providers", { method: "PUT", body: { enabled: { ideogram: true }, defaultProvider: "ideogram" } });
+  assert.equal(providers.providers.find((p) => p.id === "ideogram").active, true);
+  assert.equal(providers.providers.find((p) => p.id === "recraft").active, false);
   const quote = await call("/ai/quote", { method: "POST", body: { prompt: "Sailboat pennant emblem", transparent: true } });
   assert.equal(quote.quote.usd, 0.07);
+  assert.equal(quote.quote.provider, "ideogram");
   assert.equal(log.filter((entry) => entry.host === "api.ideogram.ai" && !entry.search.includes("dry_run")).length, 0);
   const quoteBody = JSON.parse(log.find((entry) => entry.host === "api.ideogram.ai").body);
   assert.match(quoteBody.negative_prompt, /brush script/);

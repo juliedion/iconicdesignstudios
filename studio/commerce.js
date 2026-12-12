@@ -345,6 +345,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const bySku = new Map(listing.variants.map((variant) => [variant.sku, variant.supplierVariantId]));
     await repo.saveShopifyMappings(id, product.id, product.variants.nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku) ?? null })), customized.fulfillment);
     await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
+    await repo.markWorkflowDraft(id);
     await send(response, existing ? 200 : 201, { product, updated: Boolean(existing), adminUrl: shopify.adminProductUrl(env, product.id) });
     return true;
   }
