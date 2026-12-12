@@ -181,6 +181,7 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
   assert.equal(created.product.status, "DRAFT");
   assert.equal(created.adminUrl, "https://iconic-test.myshopify.com/admin/products/100");
   const sent = JSON.parse(log.filter((e) => e.host === "iconic-test.myshopify.com" && /productSet/.test(e.body || "")).pop().body).variables.input;
+  assert.deepEqual(sent.metafields, [{ namespace: "iconic_studio", key: "fulfillment_route", type: "single_line_text_field", value: "yoycol" }]);
   assert.equal(sent.variants[0].inventoryItem.cost, "12.68");
   assert.equal(sent.variants[0].inventoryItem.tracked, false);
   assert.deepEqual(sent.collections, ["gid://shopify/Collection/5"]);

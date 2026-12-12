@@ -72,8 +72,9 @@ function sanitizeConcept(raw, index) {
       subFont: FONTS.includes(t.subFont) ? t.subFont : "Raleway",
       color: hex(t.color, ink), accent: hex(t.accent, accent)
     };
+    // Every wording field is explicit ("" = no text) so the renderer never fills in its sample wording.
     for (const [field, max] of [["title", 28], ["top", 24], ["subtitle", 30], ["arc", 18], ["bottom", 24], ["ringTop", 30], ["ringBottom", 22]]) {
-      if (t[field]) spec[field] = text(t[field], max);
+      spec[field] = t[field] ? text(t[field], max) : "";
     }
     if (!spec.title && !spec.arc) return { rejected: "Typography concept has no wording" };
     if (layout === "minimal") spec.underline = true;
@@ -109,16 +110,18 @@ function sanitizeConcept(raw, index) {
   return { concept: base };
 }
 
-function conceptPrompt({ topic, category, research, mix }) {
+function conceptPrompt({ topic, category, research, mix, audience, layouts = TYPE_LAYOUTS, patternTypes = Object.keys(PATTERN_TYPES), avoidNames = [] }) {
   return [
     `You are the creative director for Iconic Design Studios, a boutique selling original, modern merchandise (apparel, bags, home goods).`,
     `Create ${mix.typography + mix.pattern + mix.monogram} ORIGINAL design concepts for the niche "${topic}"${category ? ` (category: ${category})` : ""}:`,
+    audience ? `These are gifts for: ${audience}. Make every concept clearly suit that gift-buying audience.` : "",
+    avoidNames.length ? `Do not repeat these existing concepts: ${avoidNames.slice(0, 40).join("; ")}.` : "",
     `${mix.typography} typography concept(s), ${mix.pattern} seamless pattern concept(s), ${mix.monogram} monogram concept(s).`,
     research ? `Base them on this trend research (summarized):\n${String(research).slice(0, 3500)}` : "",
     "Rules: original wording only (no song lyrics, quotes from shows, slogans of brands, team names, characters, celebrities or trademarks).",
     "Modern professional typography with strong readability. No brush script, no paint swashes, no grunge, no clip art.",
-    `Typography layouts allowed: ${TYPE_LAYOUTS.join(", ")}. Fonts allowed (use exact names): ${FONTS.join(", ")}.`,
-    `Pattern types allowed with their color fields: ${Object.entries(PATTERN_TYPES).map(([k, v]) => `${k} (${v.join(", ")})`).join("; ")}.`,
+    `Typography layouts allowed: ${layouts.join(", ")}. Fonts allowed (use exact names): ${FONTS.join(", ")}.`,
+    `Pattern types allowed with their color fields: ${Object.entries(PATTERN_TYPES).filter(([k]) => patternTypes.includes(k)).map(([k, v]) => `${k} (${v.join(", ")})`).join("; ")}.`,
     "Keep wording short (title up to 28 characters).",
     "Return ONLY a JSON array inside a ```json code block. Each item:",
     `{"name":"","kind":"typography|pattern|monogram","audience":"","rationale":"why it fits the research, one sentence","palette":["#RRGGBB"],"bestFor":["apparel|bags|home|drinkware|accessories|stationery"],"trademarkRisk":"low|medium|high","trademarkNotes":"",`,
@@ -140,7 +143,9 @@ function parseConceptJson(answer) {
   }
 }
 
-async function generateConcepts(env, { topic, category, research, mix = { typography: 2, pattern: 1, monogram: 1 }, preset = "fast" }, fetchImpl = fetch) {
+async function generateConcepts(env, { topic, category, research, mix = { typography: 2, pattern: 1, monogram: 1 }, preset = "fast", audience = null, layouts = null, patternTypes = null, avoidNames = [] }, fetchImpl = fetch) {
+  const allowedLayouts = (layouts || []).filter((l) => TYPE_LAYOUTS.includes(l));
+  const allowedPatterns = (patternTypes || []).filter((p) => PATTERN_TYPES[p]);
   const key = String(env.PERPLEXITY_API_KEY || "").trim();
   if (!key) throw new ConceptError(503, "Perplexity isn't connected. Add PERPLEXITY_API_KEY, or use manual uploads and the pattern/typography makers.");
   const counts = {
@@ -154,7 +159,10 @@ async function generateConcepts(env, { topic, category, research, mix = { typogr
     response = await fetchImpl(`${BASE_URL}/v1/agent`, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ preset: preset === "medium" ? "medium" : "fast", stream: false, input: [{ type: "message", role: "user", content: conceptPrompt({ topic, category, research, mix: counts }) }] }),
+      body: JSON.stringify({ preset: preset === "medium" ? "medium" : "fast", stream: false, input: [{ type: "message", role: "user", content: conceptPrompt({
+        topic, category, research, mix: counts, audience,
+        layouts: allowedLayouts.length ? allowedLayouts : TYPE_LAYOUTS, patternTypes: allowedPatterns.length ? allowedPatterns : Object.keys(PATTERN_TYPES), avoidNames
+      }) }] }),
       signal: AbortSignal.timeout(180000)
     });
   } catch {
@@ -169,10 +177,20 @@ async function generateConcepts(env, { topic, category, research, mix = { typogr
   const rejected = [];
   raw.forEach((item, index) => {
     const result = sanitizeConcept(item, index);
+    // Keep only the styles chosen for this batch.
+    if (result.concept?.kind === "typography" && allowedLayouts.length && !allowedLayouts.includes(result.concept.spec.layout)) {
+      rejected.push({ name: result.concept.name, reason: `Layout "${result.concept.spec.layout}" wasn't selected` });
+      return;
+    }
+    if (result.concept?.kind === "pattern" && allowedPatterns.length && !allowedPatterns.includes(result.concept.spec.patternType)) {
+      rejected.push({ name: result.concept.name, reason: `Pattern style "${result.concept.spec.patternType}" wasn't selected` });
+      return;
+    }
+    if (result.concept && audience) result.concept.audience = result.concept.audience || audience;
     if (result.concept) concepts.push(result.concept);
     else rejected.push({ name: text(item?.name, 60) || `#${index + 1}`, reason: result.rejected });
   });
   return { concepts, rejected, cost: Number(payload.usage?.cost?.total_cost) || null };
 }
 
-module.exports = { generateConcepts, sanitizeConcept, parseConceptJson, trademarkHits, FONTS, PATTERN_TYPES, ConceptError };
+module.exports = { generateConcepts, sanitizeConcept, parseConceptJson, trademarkHits, conceptPrompt, FONTS, PATTERN_TYPES, TYPE_LAYOUTS, ConceptError };

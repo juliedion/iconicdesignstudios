@@ -63,15 +63,65 @@
       local.collections.map((collection) => h("option", { value: collection.id, text: collection.name })));
   }
 
-  async function saveDesign({ name, kind, blob, filename, width, height, hasAlpha, spec, tags, collectionId, svgBlob, status }) {
+  // Fingerprints for the permanent library: exact file hash + visual hash (near-duplicates).
+  async function fingerprints(blob, image = null) {
+    const contentHash = await T.sha256Hex(blob);
+    let visualHash = null;
+    try {
+      if (image) visualHash = T.visualHash(image);
+      else {
+        const url = URL.createObjectURL(blob);
+        try { visualHash = T.visualHash(await T.loadImage(url)); } finally { URL.revokeObjectURL(url); }
+      }
+    } catch { /* visual hash is optional */ }
+    return { contentHash, visualHash };
+  }
+
+  // Saves a design once: an identical file already in the library is returned instead of re-uploaded.
+  async function saveDesign({ name, kind, blob, filename, width, height, hasAlpha, spec, tags, collectionId, svgBlob, status, image, allowDuplicate = false }) {
+    const { contentHash, visualHash } = await fingerprints(blob, image);
+    if (!allowDuplicate) {
+      const { exact } = await api("/designs/duplicates", { method: "POST", body: JSON.stringify({ contentHashes: [contentHash] }) });
+      if (exact.length) {
+        const existing = (await api(`/designs/${exact[0].id}`)).design;
+        if (collectionId) await api(`/collections/${collectionId}/designs`, { method: "POST", body: JSON.stringify({ designId: existing.id }) }).catch(() => {});
+        return Object.assign(existing, { reused: true });
+      }
+    }
     const assetKind = { artwork: "upload", typography: "typography", pattern: "pattern_tile", ai: "ai" }[kind];
     const asset = await S.uploadFile(blob, { kind: assetKind, filename, width, height, hasAlpha, meta: { source: kind } });
     let svgAsset = null;
     if (svgBlob) svgAsset = await S.uploadFile(svgBlob, { kind: "pattern_svg", filename: `${filename}-tile`, meta: { source: kind } });
     const { design } = await api("/designs", {
       method: "POST",
-      body: JSON.stringify({ name, kind, assetId: asset.id, svgAssetId: svgAsset?.id, spec: spec || {}, tags: tags || [], collectionId: collectionId || null, status: status || "draft" })
+      body: JSON.stringify({ name, kind, assetId: asset.id, svgAssetId: svgAsset?.id, spec: spec || {}, tags: tags || [], collectionId: collectionId || null, status: status || "draft", contentHash, visualHash, allowDuplicate })
     });
+    return design;
+  }
+
+  // Renders a concept (typography, monogram or seamless pattern spec) with the Studio's own tools and
+  // saves it to the library. Free: no AI provider. Identical artwork already in the library is reused.
+  async function designFromConcept(concept, { collectionId = null, tags = [], status = "needs_review", extraSpec = {} } = {}) {
+    if (concept.kind === "pattern") {
+      const { svg, width, height } = T.patternSvg(concept.spec.patternType, concept.spec.params || {});
+      const tilePx = Math.max(64, Math.round(width * T.PATTERN_UNIT_PX));
+      const swatch = T.makeCanvas(Math.max(600, tilePx * 2), Math.max(600, tilePx * 2));
+      await T.fillPattern(swatch.getContext("2d"), { spec: concept.spec }, { width: swatch.width, height: swatch.height, pxPerUnit: T.PATTERN_UNIT_PX });
+      const blob = await T.canvasToBlob(swatch, "image/png");
+      return saveDesign({
+        name: concept.name, kind: "pattern", blob, filename: concept.name, width: swatch.width, height: swatch.height, hasAlpha: false, image: swatch,
+        svgBlob: new Blob([svg], { type: "image/svg+xml" }), spec: { ...concept.spec, tileUnits: { width, height }, unitPx: T.PATTERN_UNIT_PX, ...extraSpec },
+        tags: ["pattern", concept.spec.patternType, ...tags], collectionId, status
+      });
+    }
+    const canvas = await T.renderTypography(concept.spec, { size: 4800 });
+    const blob = await T.canvasToBlob(canvas, "image/png");
+    const design = await saveDesign({
+      name: concept.name, kind: "typography", blob, filename: concept.name, width: canvas.width, height: canvas.height, hasAlpha: true, image: canvas,
+      spec: { ...concept.spec, ...extraSpec }, tags: [concept.kind === "monogram" ? "monogram" : "typography", concept.spec.layout, ...tags].filter(Boolean), collectionId, status
+    });
+    canvas.width = 1;
+    canvas.height = 1;
     return design;
   }
 
@@ -96,25 +146,47 @@
     status.value = local.filters.status;
     const grid = h("div", { class: "design-grid" });
     const count = h("p", { class: "result-count" });
-    async function refresh() {
-      local.filters = { q: search.value.trim(), kind: kind.value, status: status.value };
-      const params = new URLSearchParams();
+    const PAGE = 120;
+    const more = h("button", { class: "btn", type: "button", text: "Load more", hidden: true });
+    let total = 0;
+    const query = (offset) => {
+      const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
       if (local.filters.q) params.set("q", local.filters.q);
       if (local.filters.kind) params.set("kind", local.filters.kind);
       if (local.filters.status) params.set("status", local.filters.status);
       if (collection.value) params.set("collection", collection.value);
-      local.designs = (await api(`/designs?${params}`)).designs;
-      count.textContent = `${local.designs.length} ${local.designs.length === 1 ? "design" : "designs"}`;
+      return api(`/designs?${params}`);
+    };
+    const showCount = (hasMore) => {
+      const filtered = local.filters.q || local.filters.kind || local.filters.status || collection.value;
+      count.textContent = `${local.designs.length}${hasMore ? "+" : ""} ${local.designs.length === 1 ? "design" : "designs"}${filtered ? " match" : ""} · ${total} in your library`;
+      more.hidden = !hasMore;
+    };
+    async function refresh() {
+      local.filters = { q: search.value.trim(), kind: kind.value, status: status.value };
+      const result = await query(0);
+      local.designs = result.designs;
+      total = result.total;
+      showCount(result.hasMore);
       if (!local.designs.length) {
-        grid.replaceChildren(h("div", { class: "empty" }, h("p", { text: "No designs yet. Upload artwork or create a pattern, typography or AI design to start your library." })));
+        grid.replaceChildren(h("div", { class: "empty" }, h("p", { text: total ? "No designs match. Search looks at names, codes, tags and wording." : "No designs yet. Upload artwork or create a pattern, typography or AI design to start your library." })));
         return;
       }
       grid.replaceChildren(...local.designs.map(designCard));
     }
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const result = await query(local.designs.length);
+      local.designs.push(...result.designs);
+      grid.append(...result.designs.map(designCard));
+      showCount(result.hasMore);
+      more.disabled = false;
+    });
     let timer;
     search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
     for (const select of [kind, status, collection]) select.addEventListener("change", refresh);
-    panel.replaceChildren(h("div", { class: "lib-toolbar" }, h("label", { class: "search" }, search), kind, status, collection), count, grid);
+    search.placeholder = "Search names, codes, tags and wording…";
+    panel.replaceChildren(h("div", { class: "lib-toolbar" }, h("label", { class: "search" }, search), kind, status, collection), count, grid, more);
     await refresh();
   }
 
@@ -209,49 +281,87 @@
 
   // ---------- Upload ----------
   function renderUpload(panel) {
+    const MAX_FILES = 1000;
+    const CONCURRENCY = 3;
     const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", multiple: true, hidden: true });
     const zone = h("div", { class: "dropzone", tabindex: "0", role: "button", "aria-label": "Choose artwork files" },
-      h("strong", { text: "Drop artwork here or click to choose" }),
-      h("span", { text: "PNG (transparent preferred), JPEG, WebP or SVG — up to 80 MB each" }));
-    const tags = h("input", { type: "text", placeholder: "e.g. coastal, monogram" });
+      h("strong", { text: "Drop artwork here or click to choose: one file or hundreds" }),
+      h("span", { text: "PNG (transparent preferred), JPEG, WebP or SVG, up to 80 MB each. Identical files already in your library are skipped." }));
+    const tags = h("input", { type: "text", placeholder: "e.g. coastal, monogram, teacher gift" });
+    const nameTags = h("input", { type: "checkbox", checked: true });
     const coll = collectionSelect();
+    const counter = h("p", { class: "result-count" });
     const log = h("div", { class: "stack" });
+    let stop = false;
+    const stopBtn = h("button", { class: "btn", type: "button", text: "Stop after current files", hidden: true, onclick: () => { stop = true; stopBtn.disabled = true; } });
     zone.addEventListener("click", () => input.click());
     zone.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); input.click(); } });
     zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("is-over"); });
     zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
     zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classList.remove("is-over"); handle([...event.dataTransfer.files]); });
     input.addEventListener("change", () => handle([...input.files]));
+
+    async function uploadOne(file, baseTags) {
+      if (!["image/png", "image/jpeg", "image/webp", "image/svg+xml"].includes(file.type)) throw new Error("Unsupported file type.");
+      if (file.size > 80 * 1024 * 1024) throw new Error("File is larger than 80 MB.");
+      const url = URL.createObjectURL(file);
+      let image;
+      try { image = await T.loadImage(url); } finally { URL.revokeObjectURL(url); }
+      const width = image.naturalWidth;
+      const height = image.naturalHeight;
+      const hasAlpha = file.type === "image/jpeg" ? false : T.hasTransparency(image);
+      const name = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 80) || "Artwork";
+      // Optional: words in the file name become tags, so "teacher-apple-badge.png" is searchable by each word.
+      const fromName = nameTags.checked ? name.toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !/^\d+$/.test(w)).slice(0, 6) : [];
+      const design = await saveDesign({ name, kind: "artwork", blob: file, filename: file.name, width, height, hasAlpha, image, tags: [...baseTags, ...fromName], collectionId: coll.value });
+      return { design, width, height, hasAlpha };
+    }
+
     async function handle(files) {
-      for (const file of files) {
-        const row = h("p", { class: "progress", text: `Uploading ${file.name}…` });
-        log.prepend(row);
-        try {
-          if (!["image/png", "image/jpeg", "image/webp", "image/svg+xml"].includes(file.type)) throw new Error("Unsupported file type.");
-          const url = URL.createObjectURL(file);
-          const image = await T.loadImage(url);
-          const width = image.naturalWidth;
-          const height = image.naturalHeight;
-          const hasAlpha = file.type === "image/jpeg" ? false : T.hasTransparency(image);
-          URL.revokeObjectURL(url);
-          const design = await saveDesign({
-            name: file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").slice(0, 80), kind: "artwork", blob: file, filename: file.name,
-            width, height, hasAlpha, tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean), collectionId: coll.value
-          });
-          const dpiWidth = (width / 300).toFixed(1);
-          row.className = "ok-note";
-          row.textContent = `${design.code} saved: ${width} × ${height} px (prints up to about ${dpiWidth}" wide at 300 DPI)${hasAlpha ? ", transparent" : ""}.`;
-        } catch (error) {
-          row.className = "warn";
-          row.textContent = `${file.name}: ${error.message}`;
+      if (!files.length) return;
+      if (files.length > MAX_FILES) { toast(`Choose up to ${MAX_FILES} files at a time.`, true); return; }
+      stop = false;
+      stopBtn.hidden = false;
+      stopBtn.disabled = false;
+      const baseTags = tags.value.split(",").map((t) => t.trim()).filter(Boolean);
+      const totals = { done: 0, saved: 0, skipped: 0, failed: 0 };
+      const update = () => { counter.textContent = `${totals.done} of ${files.length} processed · ${totals.saved} saved · ${totals.skipped} already in library · ${totals.failed} failed`; };
+      update();
+      const queue = files.slice();
+      const worker = async () => {
+        while (queue.length && !stop) {
+          const file = queue.shift();
+          const row = h("p", { class: "progress", text: `Uploading ${file.name}…` });
+          log.prepend(row);
+          try {
+            const { design, width, height, hasAlpha } = await uploadOne(file, baseTags);
+            if (design.reused) { totals.skipped += 1; row.className = "muted small"; row.textContent = `${file.name}: already in your library as ${design.code}.`; }
+            else {
+              totals.saved += 1;
+              row.className = "ok-note";
+              row.textContent = `${design.code} saved: ${width} × ${height} px (prints up to about ${(width / 300).toFixed(1)}" wide at 300 DPI)${hasAlpha ? ", transparent" : ""}.`;
+            }
+          } catch (error) {
+            totals.failed += 1;
+            row.className = "warn";
+            row.textContent = `${file.name}: ${error.message}`;
+          }
+          totals.done += 1;
+          update();
+          // Keep the on-screen log short for very large batches.
+          while (log.childElementCount > 60) log.lastElementChild.remove();
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
+      stopBtn.hidden = true;
+      toast(`${totals.saved} saved, ${totals.skipped} skipped${totals.failed ? `, ${totals.failed} failed` : ""}${stop ? " (stopped)" : ""}.`, totals.failed > 0);
     }
     panel.replaceChildren(h("div", { class: "stack" },
-      h("p", { class: "hint", text: "Only upload artwork you created or have the rights to sell. Large transparent PNGs (4500 px+) give the best print quality." }),
+      h("p", { class: "hint", text: "Only upload artwork you created or have the rights to sell. Large transparent PNGs (4500 px+) give the best print quality. Your library is permanent: designs are reused across products and collections without being regenerated." }),
       zone, input,
-      h("div", { class: "form-grid" }, field("Tags (optional)", tags), field("Add to collection", coll)),
-      log));
+      h("div", { class: "form-grid" }, field("Tags for this batch (optional)", tags), field("Add to collection", coll)),
+      h("label", { class: "field check-field" }, nameTags, h("span", { text: "Also tag each design with the words in its file name" })),
+      counter, stopBtn, log));
   }
 
   // ---------- Pattern maker ----------
@@ -329,7 +439,7 @@
           svgBlob: new Blob([svg], { type: "image/svg+xml" }),
           spec: { patternType: type, params, tileUnits: { width, height }, unitPx: T.PATTERN_UNIT_PX }, tags: ["pattern", type], collectionId: coll.value
         });
-        toast(`${design.code} saved to your library`);
+        toast(design.reused ? `This exact pattern is already in your library as ${design.code}.` : `${design.code} saved to your library`);
         name.value = "";
       } catch (error) {
         toast(error.message, true);
@@ -425,7 +535,7 @@
         const canvas = await T.renderTypography(spec, { size: 4800 });
         const blob = await T.canvasToBlob(canvas, "image/png");
         const design = await saveDesign({ name: name.value.trim(), kind: "typography", blob, filename: name.value, width: canvas.width, height: canvas.height, hasAlpha: true, spec, tags: ["typography", spec.layout], collectionId: coll.value });
-        toast(`${design.code} saved: ${canvas.width} × ${canvas.height} px transparent PNG`);
+        toast(design.reused ? `This exact design is already in your library as ${design.code}.` : `${design.code} saved: ${canvas.width} × ${canvas.height} px transparent PNG`);
         name.value = "";
       } catch (error) {
         toast(error.message, true);
@@ -653,6 +763,10 @@
     for (const key of Object.keys(categoryMargins || {})) if (!groups.includes(key)) groups.push(key);
     const marginInputs = new Map(groups.sort().map((key) => [key, h("input", { type: "number", step: "1", min: "0", max: "90", placeholder: "default", value: categoryMargins?.[key] !== undefined ? String(Math.round(categoryMargins[key] * 100)) : "" })]));
     const verified = h("input", { type: "checkbox", checked: salesPriceVerified });
+    // Market-based pricing strategy (used when comparable prices have been researched for a product).
+    const strategy = h("select", {}, h("option", { value: "balanced", text: "Balanced: between the market median and my target margin" }),
+      h("option", { value: "market", text: "Match the market median" }), h("option", { value: "margin", text: "Target margin only (ignore market)" }));
+    api("/pricing/strategy").then((r) => { strategy.value = r.strategy; }).catch(() => {});
     const save = h("button", { class: "btn btn-primary", type: "button", text: "Save pricing settings" });
     save.addEventListener("click", async () => {
       if (verified.checked && !salesPriceVerified && !window.confirm("Trust Yoycol's salesPrice as your production cost for all products? Any later price change will be flagged and need your re-confirmation.")) { verified.checked = false; return; }
@@ -667,6 +781,7 @@
           categoryMargins: Object.fromEntries([...marginInputs.entries()].filter(([, input]) => input.value !== "").map(([key, input]) => [key, Number(input.value) / 100])),
           salesPriceVerified: verified.checked
         }) });
+        await api("/pricing/strategy", { method: "PUT", body: JSON.stringify({ strategy: strategy.value }) });
         toast("Pricing settings saved");
       } catch (error) { toast(error.message, true); }
     });
@@ -686,6 +801,8 @@
         rate ? h("p", { class: "hint", text: `Your Shopify plan is ${shop.plan.displayName}: Shopify Payments charges about ${rate[0]}% + $${rate[1].toFixed(2)} for standard US online cards (premium and international cards cost more).` }) : h("p", { class: "hint", text: "Payment fees default to Shopify Payments Basic (2.9% + $0.30). Grow 2.7%, Advanced 2.5%, Plus 2.25% (each + $0.30)." }),
         groups.length ? h("div", { class: "stack" }, h("h3", { text: "Target margin by category (%)" }),
           h("div", { class: "form-grid" }, [...marginInputs.entries()].map(([key, input]) => field(key, input)))) : null,
+        field("Market-based pricing", strategy),
+        h("p", { class: "hint", text: "When comparable retail prices have been researched for a product (about 1¢ each, always asked first), prices balance what similar products sell for against your margins. Prices never go below your minimum margin." }),
         h("label", { class: "check" }, verified, " Trust Yoycol's salesPrice as my production cost"),
         h("p", { class: "hint", text: "When on, a product's salesPrice counts as verified until Yoycol changes that price. A changed price is flagged and stays unverified (and isn't sent to Shopify) until you re-confirm it. Extra charges and the buffer are added to every cost in price and profit calculations. Products can override margins individually." }),
         save),
@@ -712,5 +829,5 @@
   document.querySelectorAll("#design-tabs .tab").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
   S.registerView("designs", () => showTab(local.tab));
   S.registerView("settings", renderSettings);
-  window.StudioDesigns = { openDesign, designCard, loadCollections, statusChip, KIND_LABEL };
+  window.StudioDesigns = { openDesign, designCard, loadCollections, statusChip, KIND_LABEL, saveDesign, designFromConcept };
 })();

@@ -483,28 +483,49 @@
     return out;
   }
 
+  // ---------- Hashes (duplicate detection) ----------
+  // SHA-256 of the exact file bytes: identical uploads are stored once.
+  async function sha256Hex(blob) {
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // 64-bit difference hash: near-identical images (resized, re-saved) have hashes a few bits apart.
+  function visualHash(image) {
+    const canvas = makeCanvas(9, 8);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 9, 8);
+    ctx.drawImage(image, 0, 0, 9, 8);
+    const data = ctx.getImageData(0, 0, 9, 8).data;
+    const gray = (x, y) => { const i = (y * 9 + x) * 4; return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114; };
+    let bits = "";
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits += gray(x, y) > gray(x + 1, y) ? "1" : "0";
+    let hex = "";
+    for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+    return hex;
+  }
+
   // ---------- Placement math ----------
-  // Wrap-around print areas (one "Surface" covering front, bottom, back and sides) need the
-  // artwork on the visible front panel, not the centre of the area. Zones are print-area pixels
-  // measured from real Yoycol mockups; add a product here after checking its mockups.
-  const FRONT_ZONES = {
-    // PU Cosmetic Bag (Yoycol 3097): front panel ≈ y 220–1200 of the 2115×2693 Surface area.
-    "2ABDPU01": { Surface: { x: 1057, y: 710, size: 760 } }
-  };
-  function frontZone(productCode, area) {
-    return (productCode && FRONT_ZONES[productCode]?.[area?.placement]) || null;
+  // Placement zones come from the Product Placement Library (product.placementProfiles, served by the API):
+  // { x, y, maxWidth, maxHeight } in print-area pixels, with status "verified" or "unverified".
+  function profileFor(product, area) {
+    return (product?.placementProfiles || []).find((p) => p.placement === area?.placement) || null;
+  }
+  function zoneFor(product, area) {
+    return profileFor(product, area)?.zone || null;
   }
   function isWrapArea(area) {
     return /surface|wrap/i.test(String(area?.placement || ""));
   }
 
   // Fit artwork inside a print area (contain, centered, 90% of the area), or inside the
-  // measured front-panel zone for known wrap-around products.
-  function autoPlace(image, area, fill = 0.9, productCode = null) {
+  // placement zone from the library when one is given.
+  function autoPlace(image, area, fill = 0.9, zone = null) {
     const iw = image.naturalWidth || image.width;
     const ih = image.naturalHeight || image.height;
-    const zone = frontZone(productCode, area);
-    if (zone) return { x: zone.x, y: zone.y, scale: +(zone.size / Math.max(iw, ih)).toFixed(5), rotation: 0 };
+    if (zone && zone.maxWidth > 0 && zone.maxHeight > 0) {
+      return { x: zone.x, y: zone.y, scale: +Math.min(zone.maxWidth / iw, zone.maxHeight / ih).toFixed(5), rotation: 0 };
+    }
     const scale = Math.min((area.printAreaWidth * fill) / iw, (area.printAreaHeight * fill) / ih);
     return { x: area.printAreaWidth / 2, y: area.printAreaHeight / 2, scale: +scale.toFixed(5), rotation: 0 };
   }
@@ -548,6 +569,6 @@
     PATTERN_UNIT_PX, BASE_DPI, FONTS, PALETTES, PATTERNS, TYPE_LAYOUTS,
     patternSvg, svgImage, loadImage, makeCanvas, canvasToBlob, hasTransparency,
     fillPattern, renderMotifTile, renderTypography, trimCanvas,
-    autoPlace, frontZone, isWrapArea, estimateDpi, dpiRating, renderPrintFile, esc
+    autoPlace, profileFor, zoneFor, isWrapArea, visualHash, sha256Hex, estimateDpi, dpiRating, renderPrintFile, esc
   };
 })();

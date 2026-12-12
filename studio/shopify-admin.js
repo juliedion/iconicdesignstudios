@@ -130,6 +130,8 @@ async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, c
       inventoryPolicy: "CONTINUE"
     })),
     ...(collectionIds.length ? { collections: collectionIds } : {}),
+    // Machine-readable fulfillment route, used by the Studio's routing audit (never shown on the storefront).
+    ...(listing.fulfillmentRoute ? { metafields: [{ namespace: "iconic_studio", key: "fulfillment_route", type: "single_line_text_field", value: listing.fulfillmentRoute }] } : {}),
     files: listing.images.map((image) => ({ originalSource: image.url, alt: image.alt, contentType: "IMAGE" }))
   };
   const data = await graphql(env, fetchImpl, PRODUCT_SET, { input, identifier: productId ? { id: productId } : null });

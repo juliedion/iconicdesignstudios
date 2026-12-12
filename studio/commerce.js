@@ -5,6 +5,7 @@
 const pricing = require("./pricing");
 const { buildListing, flagMockup } = require("./listing");
 const shopify = require("./shopify-admin");
+const { routeFor } = require("./fulfillment");
 const { createYoycolClient, readCredentials } = require("./yoycol");
 
 class CommerceError extends Error {
@@ -341,6 +342,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const existing = (await repo.getShopifyMappings(id)).find((row) => row.shopify_product_gid);
     const collectionIds = [];
     for (const title of listing.collections) collectionIds.push((await shopify.ensureCollection(env, fetchImpl, title)).id);
+    listing.fulfillmentRoute = routeFor(customized);
     const product = await shopify.upsertDraftProduct(env, fetchImpl, listing, { productId: existing?.shopify_product_gid || null, collectionIds });
     const bySku = new Map(listing.variants.map((variant) => [variant.sku, variant.supplierVariantId]));
     await repo.saveShopifyMappings(id, product.id, product.variants.nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku) ?? null })), customized.fulfillment);

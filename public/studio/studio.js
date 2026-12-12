@@ -14,6 +14,9 @@ const VIEWS = {
   collections: { path: "/studio/collections", title: "Collections" },
   products: { path: "/studio/products", title: "Products" },
   workflows: { path: "/studio/workflows", title: "Workflows" },
+  quality: { path: "/studio/quality", title: "Quality review" },
+  placements: { path: "/studio/placements", title: "Placement library" },
+  fulfillment: { path: "/studio/fulfillment", title: "Shipping & fulfillment" },
   settings: { path: "/studio/settings", title: "Settings" }
 };
 // Views implemented in other scripts register a show() handler here.

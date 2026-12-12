@@ -120,7 +120,12 @@ test("workflow: paid steps need confirmation; plan is duplicate-safe; items prog
   const priced = await call(`/workflows/${run.id}/items/${item.id}/price`, "POST", {});
   assert.equal(priced.status, 200);
   assert.ok(priced.pricing.rows[0].price > 0);
-  const approved = await call(`/workflows/${run.id}/items/${item.id}/approval`, "POST", { status: "approved" });
+  // Pricing runs the quality review; with no artwork placed it fails and blocks approval unless overridden.
+  assert.equal(priced.review.status, "fail");
+  const blocked = await call(`/workflows/${run.id}/items/${item.id}/approval`, "POST", { status: "approved" });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.error, /Quality review failed/);
+  const approved = await call(`/workflows/${run.id}/items/${item.id}/approval`, "POST", { status: "approved", override: true });
   assert.equal(approved.item.stage, "approved");
   assert.equal((await repo.getCustomized(customized.id)).approval_status, "approved");
 

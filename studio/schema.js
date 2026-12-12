@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -266,7 +266,37 @@ const STATEMENTS = [
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (run_id, concept_key, supplier_product_id)
   )`,
-  `CREATE INDEX IF NOT EXISTS workflow_items_run_idx ON workflow_items (run_id, stage)`
+  `CREATE INDEX IF NOT EXISTS workflow_items_run_idx ON workflow_items (run_id, stage)`,
+
+  // v4: placement library, market pricing, design de-duplication, collection identity, quality review.
+  `CREATE TABLE IF NOT EXISTS placement_profiles (
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id) ON DELETE CASCADE,
+    placement text NOT NULL,
+    zone jsonb NOT NULL,
+    status text NOT NULL DEFAULT 'unverified' CHECK (status IN ('verified', 'unverified')),
+    source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'measured', 'approved_mockup')),
+    notes text,
+    verified_customized_id uuid REFERENCES customized_products(id) ON DELETE SET NULL,
+    verified_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (supplier_product_id, placement)
+  )`,
+  `CREATE TABLE IF NOT EXISTS market_comps (
+    id bigserial PRIMARY KEY,
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id) ON DELETE CASCADE,
+    query text NOT NULL,
+    comps jsonb NOT NULL DEFAULT '[]'::jsonb,
+    summary jsonb NOT NULL DEFAULT '{}'::jsonb,
+    notes text,
+    cost numeric(10, 4),
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS market_comps_product_idx ON market_comps (supplier_product_id, created_at DESC)`,
+  `ALTER TABLE designs ADD COLUMN IF NOT EXISTS content_hash text`,
+  `ALTER TABLE designs ADD COLUMN IF NOT EXISTS visual_hash text`,
+  `CREATE INDEX IF NOT EXISTS designs_content_hash_idx ON designs (content_hash)`,
+  `ALTER TABLE design_collections ADD COLUMN IF NOT EXISTS identity jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS quality_review jsonb NOT NULL DEFAULT '{}'::jsonb`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

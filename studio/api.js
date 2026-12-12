@@ -13,7 +13,10 @@ const { normalizeProduct } = require("./catalog");
 const { handleCommerceApi } = require("./commerce");
 const imageProviders = require("./image-providers");
 const { handleWorkflowApi } = require("./workflow");
+const { handleAutomationApi } = require("./automation");
+const { profilesForProduct } = require("./placements");
 const shopifyAdmin = require("./shopify-admin");
+const { sanitizeIdentity } = require("./identity");
 
 const MAX_JSON_BYTES = 256 * 1024;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -293,31 +296,48 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (url.searchParams.get("refresh") === "1" || !product.print_areas?.length) {
       product = await syncYoycolProduct(env, fetchImpl, repo, product.external_id);
     }
-    await send(response, 200, { product, variants: await repo.listVariantsWithCosts(product.id) });
+    // Placement profiles (verified / measured / default zones) travel with the product so every
+    // placement tool uses the same library.
+    await send(response, 200, { product: { ...product, placementProfiles: await profilesForProduct(db, product) }, variants: await repo.listVariantsWithCosts(product.id) });
     return true;
   }
 
   // ---------- designs ----------
   if (route === "/designs") {
     if (method === "GET") {
-      await send(response, 200, { designs: await repo.listDesigns({
+      const limit = Math.min(500, Number(url.searchParams.get("limit")) || 200);
+      const designs = await repo.listDesigns({
         status: url.searchParams.get("status") || undefined, kind: url.searchParams.get("kind") || undefined,
-        search: (url.searchParams.get("q") || "").slice(0, 80) || undefined, collectionId: url.searchParams.get("collection") || undefined
-      }) });
+        search: (url.searchParams.get("q") || "").slice(0, 80) || undefined, collectionId: url.searchParams.get("collection") || undefined,
+        tag: url.searchParams.get("tag") || undefined, limit, offset: Number(url.searchParams.get("offset")) || 0
+      });
+      await send(response, 200, { designs, hasMore: designs.length === limit, total: await repo.countDesigns() });
       return true;
     }
     if (method === "POST") {
       const body = await readJson(request);
       if (!String(body.name || "").trim()) throw new ApiError(400, "Name the design.");
+      // The library is permanent: the same file is stored once and reused, unless explicitly allowed.
+      if (body.contentHash && body.allowDuplicate !== true) {
+        const { exact } = await repo.findDuplicateDesigns({ contentHashes: [String(body.contentHash).toLowerCase()] });
+        if (exact.length) throw Object.assign(new ApiError(409, `This file is already in your library as ${exact[0].code} (${exact[0].name}).`), { existing: exact[0] });
+      }
       const design = await repo.createDesign({
         name: String(body.name).trim(), kind: body.kind, assetId: body.assetId || null, svgAssetId: body.svgAssetId || null,
         spec: typeof body.spec === "object" && body.spec ? body.spec : {}, tags: Array.isArray(body.tags) ? body.tags : [],
-        status: body.status === "needs_review" ? "needs_review" : "draft"
+        status: body.status === "needs_review" ? "needs_review" : "draft", contentHash: body.contentHash, visualHash: body.visualHash
       });
       if (body.collectionId) await repo.addDesignToCollection(body.collectionId, design.id);
       await send(response, 201, { design: await repo.getDesign(design.id) });
       return true;
     }
+  }
+  // Pre-upload duplicate check for bulk uploads (hashes are computed in the browser).
+  if (route === "/designs/duplicates" && method === "POST") {
+    const body = await readJson(request);
+    const list = (key, length) => (Array.isArray(body[key]) ? body[key] : []).map((h) => String(h).toLowerCase()).filter((h) => new RegExp(`^[0-9a-f]{${length}}$`).test(h)).slice(0, 1000);
+    await send(response, 200, await repo.findDuplicateDesigns({ contentHashes: list("contentHashes", 64), visualHashes: list("visualHashes", 16), maxDistance: Math.min(10, Number(body.maxDistance) || 6) }));
+    return true;
   }
   const designMatch = route.match(new RegExp(`^/designs/(${UUID})(/duplicate|/status)?$`));
   if (designMatch) {
@@ -361,7 +381,12 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       await send(response, 200, { collection, designs: await repo.listDesigns({ collectionId: id }), products: await repo.listCustomized({ collectionId: id }) });
       return true;
     }
-    if (!isDesigns && method === "PUT") { await send(response, 200, { collection: await repo.updateCollection(id, await readJson(request)) }); return true; }
+    if (!isDesigns && method === "PUT") {
+      const body = await readJson(request);
+      const identity = body.identity ? sanitizeIdentity(body.identity) : null;
+      await send(response, 200, { collection: await repo.updateCollection(id, { name: body.name, description: body.description, identity }) });
+      return true;
+    }
     if (!isDesigns && method === "DELETE") { await repo.deleteCollection(id); await send(response, 200, { deleted: true }); return true; }
     if (isDesigns && !designId && method === "POST") {
       const body = await readJson(request);
@@ -418,6 +443,11 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (action === "/approval" && method === "POST") {
       const body = await readJson(request);
       if (!["approved", "rejected", "pending"].includes(body.status)) throw new ApiError(400, "Invalid approval status.");
+      // A failed quality review blocks approval unless the owner explicitly overrides it.
+      if (body.status === "approved" && current.quality_review?.status === "fail" && body.override !== true) {
+        const failed = (current.quality_review.checks || []).filter((c) => c.status === "fail").map((c) => `${c.label}: ${c.detail}`);
+        throw new ApiError(400, `Quality review failed: ${failed.join(" ")} Fix it, or approve with an override.`);
+      }
       await send(response, 200, { product: await repo.setCustomizedApproval(id, body.status, body.note) });
       return true;
     }
@@ -534,6 +564,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   }
 
   // ---------- research-to-merchandise workflows ----------
+  if (await handleAutomationApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response })) return true;
   if (await handleWorkflowApi({ request, route, env, fetchImpl, db, repo, send, readJson, response })) return true;
 
   // ---------- pricing, listings, Shopify drafts ----------

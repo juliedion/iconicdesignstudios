@@ -44,6 +44,18 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/quality",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/studio/placements",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/studio/fulfillment",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/products/:handle",
       "destination": "/index.html"
     },

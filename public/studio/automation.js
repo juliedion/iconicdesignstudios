@@ -1,0 +1,313 @@
+"use strict";
+
+// Placement Library, Quality Review and Shipping & Fulfillment views, plus shared panels
+// (quality checks, market pricing) used by the Products and Workflows pages.
+
+(function () {
+  const S = window.Studio;
+  const { h, api, toast, money } = S;
+  const $ = (selector) => document.querySelector(selector);
+  const fill = (node, ...children) => { node.replaceChildren(...children.flat().filter(Boolean)); return node; };
+  const STATUS_CLASS = { pass: "approved", warn: "needs_review", fail: "rejected", verified: "approved", unverified: "needs_review" };
+  const chip = (status, text) => h("span", { class: `status ${STATUS_CLASS[status] || ""}`, text: text || status });
+  const field = (label, control) => h("label", { class: "field" }, h("span", { text: label }), control);
+  const shortName = (name) => String(name || "").split("|")[0].trim();
+
+  // ---------- shared: quality panel ----------
+  function qualityPanel(customizedId, review, { onChange } = {}) {
+    const box = h("div", { class: "stack" });
+    const render = (r) => {
+      const unknownWords = (r?.checks || []).filter((c) => c.id === "spelling" && c.status === "warn" && /Not in the dictionary: /.test(c.detail))
+        .flatMap((c) => c.detail.replace(/^Not in the dictionary: /, "").split(".")[0].split(",").map((w) => w.trim()).filter(Boolean));
+      fill(box,
+        h("div", { class: "actions" },
+          r?.status ? chip(r.status, `Quality: ${r.status}`) : h("span", { class: "muted small", text: "Not reviewed yet." }),
+          r?.reviewedAt ? h("span", { class: "muted small", text: `Checked ${S.when(r.reviewedAt)}` }) : null,
+          h("button", { class: "btn", type: "button", text: r?.status ? "Re-run review" : "Run quality review", onclick: run })),
+        r?.checks?.length ? h("ul", { class: "plain-list" }, r.checks.map((c) => h("li", { class: "small" }, chip(c.status), " ", h("strong", { text: c.label }), ` · ${c.detail}`))) : null,
+        unknownWords.length ? h("button", { class: "link-btn", type: "button", text: `These words are intended: ${unknownWords.join(", ")}`, onclick: async () => {
+          await api("/quality/allow-words", { method: "POST", body: JSON.stringify({ words: unknownWords }) });
+          toast("Saved. Spelling won't flag these again.");
+          run();
+        } }) : null);
+    };
+    async function run() {
+      try {
+        const { review: fresh } = await api(`/customized/${customizedId}/quality-review`, { method: "POST", body: "{}" });
+        render(fresh);
+        onChange?.(fresh);
+      } catch (error) { toast(error.message, true); }
+    }
+    render(review);
+    return box;
+  }
+
+  // ---------- shared: market pricing panel ----------
+  function marketPanel(customized, { onApplied } = {}) {
+    const box = h("div", { class: "stack" });
+    const strategy = h("select", {}, ["balanced", "market", "margin"].map((s) => h("option", { value: s, text: { balanced: "Balanced (market + margin)", market: "Match the market", margin: "Target margin only" }[s] })));
+    async function load() {
+      fill(box, h("p", { class: "loading", text: "Loading market prices…" }));
+      try {
+        const rec = await api(`/customized/${customized.id}/market-price?strategy=${strategy.value || ""}`);
+        if (!strategy.dataset.set) { strategy.value = rec.strategy; strategy.dataset.set = "1"; }
+        const comps = rec.comps;
+        const research = h("button", { class: "btn", type: "button", text: comps ? "Refresh market prices (~1¢)" : "Research market prices (~1¢)" });
+        research.addEventListener("click", async () => {
+          if (!window.confirm("Research comparable retail prices with Perplexity? Estimated cost about 1¢.")) return;
+          research.disabled = true;
+          try { await api(`/market/${customized.supplier_product_id}`, { method: "POST", body: JSON.stringify({ confirm: true }) }); await load(); }
+          catch (error) { toast(error.message, true); research.disabled = false; }
+        });
+        const apply = h("button", { class: "btn btn-primary", type: "button", text: "Apply recommended prices" });
+        apply.addEventListener("click", async () => {
+          try {
+            await api(`/customized/${customized.id}/market-price`, { method: "POST", body: JSON.stringify({ strategy: strategy.value }) });
+            toast("Prices updated.");
+            onApplied?.();
+            load();
+          } catch (error) { toast(error.message, true); }
+        });
+        const s = comps?.summary;
+        fill(box,
+          h("div", { class: "form-grid" }, field("Pricing strategy", strategy)),
+          s?.count ? h("p", { class: "small", text: `${s.count} comparable listings (${S.when(comps.created_at)}): typical $${s.low}–$${s.high}, median $${s.median}.${comps.notes ? ` ${comps.notes}` : ""}` })
+            : h("p", { class: "hint", text: "No market research yet for this product: prices use your target margin." }),
+          comps?.comps?.length ? h("details", {}, h("summary", { class: "small", text: "Comparable listings" }),
+            h("ul", { class: "plain-list" }, comps.comps.map((c) => h("li", { class: "small" }, h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer", text: `${c.title || c.retailer}` }), ` · ${money(c.price)}${c.outlier ? " (outlier, ignored)" : ""}`)))) : null,
+          h("div", { class: "table-wrap" }, h("table", {},
+            h("thead", {}, h("tr", {}, ["Variant", "Current", "Floor (min margin)", "Target margin", "Recommended", "Margin", ""].map((t) => h("th", { text: t })))),
+            h("tbody", {}, rec.rows.map((r) => h("tr", {},
+              h("td", { text: [r.color, r.size].filter(Boolean).join(" / ") || r.sku }),
+              h("td", { class: "num", text: money(r.currentPrice) }),
+              h("td", { class: "num", text: r.ok ? money(r.floorPrice) : "—" }),
+              h("td", { class: "num", text: r.ok ? money(r.targetPrice) : "—" }),
+              h("td", { class: "num" }, h("strong", { text: r.ok ? money(r.price) : "—" })),
+              h("td", { class: "num", text: r.ok ? `${Math.round(r.margin * 1000) / 10}%` : "—" }),
+              h("td", { class: "small" }, r.ok ? [r.basis, ...(r.flags || [])].join(" ") : h("span", { class: "bad", text: r.reason }))))))),
+          h("div", { class: "actions" }, research, apply));
+      } catch (error) { fill(box, h("p", { class: "warn", text: error.message })); }
+    }
+    strategy.addEventListener("change", load);
+    load();
+    return box;
+  }
+
+  // ---------- Placement Library ----------
+  async function renderPlacements(productId = null) {
+    const root = $("#placements-root");
+    if (productId) return renderPlacementDetail(root, productId);
+    fill(root, h("div", { class: "loading", text: "Loading placement library…" }));
+    let data;
+    try { data = await api("/placements"); } catch (error) { fill(root, h("div", { class: "empty", text: error.message })); return; }
+    const onlyReview = h("input", { type: "checkbox", checked: true });
+    const grid = h("div", { class: "coll-grid" });
+    const draw = () => fill(grid, data.products.filter((p) => !onlyReview.checked || p.unverified).map((p) =>
+      h("button", { type: "button", class: "coll-card", onclick: () => renderPlacements(p.id) },
+        S.img(p.image_url, p.name),
+        h("div", { class: "meta" }, h("strong", { text: shortName(p.name) }),
+          h("div", { class: "muted small", text: `${p.areaCount} print area${p.areaCount === 1 ? "" : "s"}${p.customized_count ? ` · used ${p.customized_count}×` : ""}${p.selected ? " · selected" : ""}` }),
+          h("div", { class: "actions", style: "margin-top:6px" }, p.profiles.map((pr) => chip(pr.status, `${pr.label}: ${pr.status}${pr.wrap ? " · wrap" : ""}`)))))));
+    onlyReview.addEventListener("change", draw);
+    draw();
+    fill(root, h("div", { class: "stack" },
+      h("p", { class: "muted", text: `Saved artwork positions for each Yoycol product. ${data.summary.needsReview} of ${data.summary.products} products have placements that still need a check against a real mockup. Unverified placements are flagged in quality review.` }),
+      h("label", { class: "field check-field" }, onlyReview, h("span", { text: "Only show products that need review" })),
+      grid));
+  }
+
+  async function renderPlacementDetail(root, productId) {
+    fill(root, h("div", { class: "loading", text: "Loading…" }));
+    let data;
+    try { data = await api(`/placements/${productId}`); } catch (error) { fill(root, h("div", { class: "empty", text: error.message })); return; }
+    const { product, profiles, mockups } = data;
+    const cards = profiles.map((profile) => {
+      const area = product.print_areas.find((a) => a.placement === profile.placement);
+      const z = { ...profile.zone };
+      const canvas = h("canvas", { width: 360, height: 360, style: "background:#fff;border:1px solid var(--line);border-radius:8px;max-width:100%" });
+      const drawZone = () => {
+        const ctx = canvas.getContext("2d");
+        const scale = 340 / Math.max(area.printAreaWidth, area.printAreaHeight);
+        const ox = (360 - area.printAreaWidth * scale) / 2;
+        const oy = (360 - area.printAreaHeight * scale) / 2;
+        ctx.clearRect(0, 0, 360, 360);
+        ctx.fillStyle = "#F4EFE6"; ctx.fillRect(ox, oy, area.printAreaWidth * scale, area.printAreaHeight * scale);
+        ctx.strokeStyle = "#94A3B8"; ctx.strokeRect(ox, oy, area.printAreaWidth * scale, area.printAreaHeight * scale);
+        ctx.fillStyle = "rgba(224,9,122,0.18)"; ctx.strokeStyle = "#E0097A"; ctx.lineWidth = 2;
+        const x = ox + (z.x - z.maxWidth / 2) * scale;
+        const y = oy + (z.y - z.maxHeight / 2) * scale;
+        ctx.fillRect(x, y, z.maxWidth * scale, z.maxHeight * scale); ctx.strokeRect(x, y, z.maxWidth * scale, z.maxHeight * scale);
+        ctx.fillStyle = "#1B3F66"; ctx.font = "12px sans-serif";
+        ctx.fillText(`${area.printAreaWidth} × ${area.printAreaHeight} px print area`, 8, 352);
+      };
+      const num = (key) => {
+        const input = h("input", { type: "number", min: "0", step: "1", value: String(z[key]) });
+        input.addEventListener("input", () => { z[key] = Number(input.value) || 0; drawZone(); });
+        return input;
+      };
+      const notes = h("input", { type: "text", maxlength: "300", value: profile.notes || "" });
+      const checked = h("input", { type: "checkbox" });
+      const save = async (status) => {
+        try {
+          await api(`/placements/${product.id}/${encodeURIComponent(profile.placement)}`, { method: "PUT", body: JSON.stringify({
+            zone: z, status, checkedMockup: checked.checked, notes: notes.value, source: status === "verified" ? "approved_mockup" : "manual",
+            verifiedCustomizedId: mockups[0]?.customized_id || null
+          }) });
+          toast(status === "verified" ? "Placement verified." : "Placement saved (unverified).");
+          renderPlacementDetail(root, productId);
+        } catch (error) { toast(error.message, true); }
+      };
+      queueMicrotask(drawZone);
+      return h("div", { class: "panel-card stack" },
+        h("div", { class: "actions" }, h("h3", { style: "margin:0", text: profile.label }), chip(profile.status), h("span", { class: "muted small", text: `source: ${profile.source.replace("_", " ")}` }), profile.wrap ? h("span", { class: "chip pink", text: "Wrap-around area" }) : null),
+        profile.notes ? h("p", { class: "hint", text: profile.notes }) : null,
+        h("div", { class: "split" }, canvas,
+          h("div", { class: "stack" },
+            h("p", { class: "hint", text: "The pink box is where artwork is fitted (centre and maximum size, in print-area pixels). Artwork is scaled to fit inside it and centred on it." }),
+            h("div", { class: "form-grid" }, field("Centre X", num("x")), field("Centre Y", num("y")), field("Max width", num("maxWidth")), field("Max height", num("maxHeight"))),
+            field("Notes", notes),
+            h("label", { class: "field check-field" }, checked, h("span", { text: "I checked a real Yoycol mockup and the artwork sits correctly" })),
+            h("div", { class: "actions" }, h("button", { class: "btn btn-primary", type: "button", text: "Save as verified", onclick: () => save("verified") }), h("button", { class: "btn", type: "button", text: "Save as unverified", onclick: () => save("unverified") })))));
+    });
+    fill(root, h("div", { class: "stack" },
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: () => renderPlacements(), text: "← All products" })),
+      h("div", {}, h("h2", { style: "margin:0;font-family:var(--serif);font-weight:500;font-size:28px;color:var(--navy)", text: shortName(product.name) }), h("p", { class: "muted small", text: `Yoycol ${product.external_id} · ${product.product_code || ""}` })),
+      cards,
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Real Yoycol mockups on this product" }),
+        mockups.length ? mockups.map((m) => h("div", { class: "stack" }, h("strong", { class: "small", text: `${m.code} ${m.name}` }),
+          h("div", { class: "mockups" }, (m.mockups || []).slice(0, 4).map((x) => h("figure", { style: "margin:0;width:180px" }, S.img(x.url, x.view), h("figcaption", { class: "muted small", text: x.view })))))) :
+          h("p", { class: "hint", text: "No mockups yet. Create one product in the Customizer or a workflow, check its mockup, then verify the placement here." }))));
+  }
+
+  // ---------- Quality Review ----------
+  async function renderQuality() {
+    const root = $("#quality-root");
+    const status = h("select", {}, h("option", { value: "", text: "All reviewed products" }), ["fail", "warn", "pass"].map((s) => h("option", { value: s, text: { fail: "Failed", warn: "Warnings", pass: "Passed" }[s] })));
+    const list = h("div", { class: "stack" });
+    async function load() {
+      fill(list, h("div", { class: "loading", text: "Loading…" }));
+      const { products } = await api(`/quality${status.value ? `?status=${status.value}` : ""}`);
+      const reviewed = products.filter((p) => p.quality_review?.status);
+      fill(list, reviewed.length ? reviewed.map((p) => h("details", { class: "panel-card" },
+        h("summary", {}, chip(p.quality_review.status), " ", h("strong", { text: `${p.code} ${p.name}` }), h("span", { class: "muted small", text: ` · ${p.approval_status}` })),
+        qualityPanel(p.id, p.quality_review, { onChange: load }))) : h("p", { class: "hint", text: "No reviewed products yet. Reviews run automatically when a workflow prices a product, or from a product's page." }));
+    }
+    status.addEventListener("change", load);
+    fill(root, h("div", { class: "stack" },
+      h("p", { class: "muted", text: "Automatic checks for placement, cropping, resolution, readability, contrast, spelling, duplicates and intellectual-property risk. A failed check blocks approval unless you override it. These checks help, but always look at the real mockups too." }),
+      h("div", { class: "form-grid" }, field("Show", status)), list));
+    load().catch((error) => fill(list, h("p", { class: "warn", text: error.message })));
+  }
+
+  // ---------- Shipping & Fulfillment ----------
+  async function renderFulfillment() {
+    const root = $("#fulfillment-root");
+    fill(root, h("div", { class: "loading", text: "Loading…" }));
+    let data;
+    try { data = await api("/fulfillment/routes"); } catch (error) { fill(root, h("div", { class: "empty", text: error.message })); return; }
+    const ROUTE_TO_FULFILLMENT = { yoycol: "print_on_demand", in_house: "in_house", local_delivery: "local_delivery", wholesale: "wholesale" };
+
+    const routesTable = h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Product", "Route", ""].map((t) => h("th", { text: t })))),
+      h("tbody", {}, data.products.map((p) => {
+        const select = h("select", {}, Object.entries(data.routes).filter(([key]) => key !== "wholesale" || p.supplier_id !== "yoycol").map(([key, r]) => h("option", { value: key, text: r.label })));
+        select.value = p.route;
+        select.addEventListener("change", async () => {
+          try { await api(`/customized/${p.id}/fulfillment`, { method: "PUT", body: JSON.stringify({ fulfillment: ROUTE_TO_FULFILLMENT[select.value] }) }); toast("Route saved. Update the Shopify draft to refresh it there."); }
+          catch (error) { toast(error.message, true); }
+        });
+        return h("tr", {}, h("td", { text: `${p.code} ${p.name}` }), h("td", {}, select), h("td", { class: "small muted", text: data.routes[p.route]?.note || "" }));
+      }))));
+
+    const ld = data.localDelivery || {};
+    const ldEnabled = h("input", { type: "checkbox", checked: Boolean(ld.enabled) });
+    const ldZips = h("textarea", { rows: "3", placeholder: "ZIP codes you deliver to, e.g. 12345, 12346" });
+    ldZips.value = (ld.zips || []).join(", ");
+    const ldFee = h("input", { type: "number", min: "0", step: "0.01", value: String(ld.fee ?? 0) });
+    const ldNotes = h("input", { type: "text", maxlength: "300", value: ld.notes || "" });
+    const ldSave = h("button", { class: "btn", type: "button", text: "Save local delivery", onclick: async () => {
+      try {
+        const { localDelivery } = await api("/fulfillment/local-delivery", { method: "PUT", body: JSON.stringify({ enabled: ldEnabled.checked, zips: ldZips.value, fee: ldFee.value, notes: ldNotes.value }) });
+        ldZips.value = localDelivery.zips.join(", ");
+        toast(`Saved ${localDelivery.zips.length} ZIP codes.`);
+      } catch (error) { toast(error.message, true); }
+    } });
+
+    const simLines = h("textarea", { rows: "4", placeholder: "One SKU per line, e.g.\nICP000002-WHITE-U\nICP000005-WHITE-20OZ" });
+    const simMethod = h("select", {}, ["Free shipping", "Local delivery"].map((m) => h("option", { value: m, text: m })));
+    const simZip = h("input", { type: "text", maxlength: "5", placeholder: "ZIP" });
+    const simOut = h("div", { class: "stack" });
+    const simulate = h("button", { class: "btn btn-primary", type: "button", text: "Test routing", onclick: async () => {
+      try {
+        const lines = simLines.value.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((line) => {
+          const [sku, service] = line.split("@").map((x) => x.trim());
+          return { sku, fulfillmentService: service || null };
+        });
+        const r = await api("/fulfillment/simulate", { method: "POST", body: JSON.stringify({ lines, shippingMethod: simMethod.value, zip: simZip.value }) });
+        fill(simOut, r.warnings.map((w) => h("p", { class: "warn", text: w })),
+          h("ul", { class: "plain-list" }, r.lines.map((l) => h("li", { class: "small" }, chip(l.ok ? "pass" : "fail", l.route), ` ${l.sku || l.variantId}${l.code ? ` (${l.code})` : ""} · ${l.detail}`))));
+      } catch (error) { toast(error.message, true); }
+    } });
+
+    const auditOut = h("div", { class: "stack" });
+    const shipFrom = h("select", {}, h("option", { value: "", text: "Run the audit to choose a ship-from location" }));
+    const planOut = h("div", { class: "stack" });
+    const runAudit = h("button", { class: "btn", type: "button", text: "Run Shopify audit (read-only)", onclick: async () => {
+      fill(auditOut, h("p", { class: "loading", text: "Checking Shopify…" }));
+      try {
+        const a = await api("/fulfillment/audit");
+        if (a.locations?.ok) fill(shipFrom, h("option", { value: "", text: "Choose a ship-from location" }), a.locations.data.filter((l) => l.isActive && !l.isFulfillmentService).map((l) => h("option", { value: l.id, text: l.name })));
+        fill(auditOut,
+          a.scopes.missing.length ? h("p", { class: "warn", text: `The Shopify app needs these extra read permissions for a full audit: ${a.scopes.missing.join(", ")}. In the Shopify Dev Dashboard, open "Iconic Studio" → Versions → add the scopes, release, then approve the update in your store.` }) : null,
+          a.issues.map((i) => h("p", { class: i.level === "error" ? "bad" : i.level === "warn" ? "warn" : "hint", text: i.message })),
+          a.profiles?.ok ? h("div", {}, h("strong", { class: "small", text: "Shipping profiles" }), h("ul", { class: "plain-list" }, a.profiles.data.map((p) => h("li", { class: "small", text: `${p.name}${p.default ? " (default)" : ""} · ${p.productVariantsCount?.count ?? "?"} variants · ${p.activeMethodDefinitionsCount} rates` })))) : a.profiles ? h("p", { class: "warn", text: a.profiles.error }) : null,
+          a.locations?.ok ? h("div", {}, h("strong", { class: "small", text: "Locations & fulfillment services" }), h("ul", { class: "plain-list" }, a.locations.data.map((l) => h("li", { class: "small", text: `${l.name}${l.isFulfillmentService ? ` · fulfillment service: ${l.fulfillmentService?.serviceName || "app"}` : ""}${l.isActive ? "" : " (inactive)"}` })))) : null,
+          a.products.length ? h("div", {}, h("strong", { class: "small", text: "Studio products in Shopify" }), h("ul", { class: "plain-list" }, a.products.map((p) => h("li", { class: "small" }, chip(p.ok ? "pass" : "warn"), ` ${p.code} · route ${p.route}${p.metafieldRoute ? "" : " (not tagged yet)"} · stocked at: ${(p.locations || []).join(", ") || "none"}${p.error ? ` · ${p.error}` : ""}`)))) : null);
+      } catch (error) { fill(auditOut, h("p", { class: "warn", text: error.message })); }
+    } });
+    const showPlan = async () => {
+      try {
+        const { plan } = await api(`/fulfillment/shipping-plan${shipFrom.value ? `?locationId=${encodeURIComponent(shipFrom.value)}` : ""}`);
+        const apply = h("button", { class: "btn btn-primary", type: "button", text: "Create this shipping profile in Shopify", disabled: !shipFrom.value || !plan.variants });
+        apply.addEventListener("click", async () => {
+          if (!window.confirm(`Create the Shopify shipping profile "${plan.name}" with free US shipping for ${plan.variants} Studio product variant(s)?\n\nThis changes what customers pay at checkout for these products. Nothing is published.`)) return;
+          try { const r = await api("/fulfillment/shipping-plan", { method: "POST", body: JSON.stringify({ confirm: true, locationId: shipFrom.value }) }); toast(`Created ${r.profile.name}.`); }
+          catch (error) { toast(error.message, true); }
+        });
+        fill(planOut, h("ul", { class: "plain-list" },
+          h("li", { class: "small", text: `Profile: ${plan.name}` }), h("li", { class: "small", text: `Products: ${plan.variants} Studio print-on-demand variant(s)` }),
+          h("li", { class: "small", text: `Zone: ${plan.zone}` }), h("li", { class: "small", text: `Rate: ${plan.rate}` })),
+        h("p", { class: "hint", text: plan.note }), apply);
+      } catch (error) { fill(planOut, h("p", { class: "warn", text: error.message })); }
+    };
+    shipFrom.addEventListener("change", showPlan);
+
+    fill(root, h("div", { class: "stack" },
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Fulfillment routes" }),
+        h("p", { class: "hint", text: "Every Studio product is tagged in Shopify with its route. Yoycol products are fulfilled through your Yoycol API store only (you review and pay each Yoycol order); they are never routed to PrintKK. Nothing is ordered automatically." }),
+        data.products.length ? routesTable : h("p", { class: "hint", text: "Products appear here once they have Shopify drafts." }),
+        data.products.length ? h("button", { class: "btn", type: "button", text: "Tag Shopify drafts with their route", onclick: async () => {
+          if (!window.confirm(`Write the fulfillment route to ${data.products.length} Shopify draft(s)?\n\nOnly a hidden Studio field is set; titles, prices, images and status are not changed.`)) return;
+          try { const r = await api("/fulfillment/tag-drafts", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast(`Tagged ${r.tagged.length} draft(s).`); }
+          catch (error) { toast(error.message, true); }
+        } }) : null),
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Local delivery" }),
+        h("label", { class: "field check-field" }, ldEnabled, h("span", { text: "I offer local delivery" })),
+        h("div", { class: "form-grid" }, field("ZIP codes", ldZips), field("Delivery fee ($)", ldFee), field("Notes", ldNotes)),
+        h("p", { class: "hint", text: "Shopify's local delivery zones can only be set in Shopify admin → Settings → Shipping and delivery → Local delivery (there's no API for them). Use the same ZIP codes and fee there; the Studio uses this list to route and test orders." }),
+        ldSave),
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Test order routing" }),
+        h("p", { class: "hint", text: "Simulates where each line of an order would go. Add “@ PrintKK” after a SKU to test the PrintKK guard. No order is created." }),
+        h("div", { class: "form-grid" }, field("Order lines", simLines), field("Shipping method", simMethod), field("Customer ZIP", simZip)), simulate, simOut),
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Shopify shipping check" }), runAudit, auditOut),
+      h("div", { class: "panel-card stack" }, h("h3", { text: "Free-shipping profile for Studio products" }),
+        h("p", { class: "hint", text: "Your prices include shipping, so Studio print-on-demand products should ship free. This creates a separate Shopify shipping profile just for them; your other products are untouched. It needs the Shopify shipping permission and your confirmation." }),
+        field("Ship-from location", shipFrom), planOut)));
+    showPlan();
+  }
+
+  S.registerView("placements", () => renderPlacements());
+  S.registerView("quality", renderQuality);
+  S.registerView("fulfillment", renderFulfillment);
+  window.StudioAutomation = { qualityPanel, marketPanel, renderPlacements };
+})();

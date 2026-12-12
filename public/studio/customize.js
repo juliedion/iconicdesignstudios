@@ -15,6 +15,7 @@
   };
 
   // ---------- shared helpers ----------
+  const fillNode = (node, ...children) => { node.replaceChildren(...children.flat().filter(Boolean)); return node; };
   async function loadDesigns() {
     const { designs } = await api("/designs");
     cz.designs = designs.filter((design) => design.status !== "rejected");
@@ -172,7 +173,7 @@
     } else {
       placement.mode = "artwork";
       designImage(design).then((image) => {
-        if (image) Object.assign(placement.transform, T.autoPlace(image, areaOf(cz.product, placement.placement), 0.9, cz.product.product_code));
+        if (image) Object.assign(placement.transform, T.autoPlace(image, areaOf(cz.product, placement.placement), 0.9, T.zoneFor(cz.product, areaOf(cz.product, placement.placement))));
         placement.dpiEstimate = T.estimateDpi(placement.transform.scale);
         layout();
       });
@@ -252,7 +253,7 @@
           slider("Size", Math.round(t.scale * 1000) / 10, 1, 400, 0.5, (v) => { t.scale = v / 100; }, (v) => `${v}%`),
           slider("Rotation", t.rotation, -180, 180, 1, (v) => { t.rotation = v; }, (v) => `${v}°`),
           h("div", { class: "actions" },
-            h("button", { class: "btn", type: "button", onclick: async () => { const image = await designImage(design); if (image) { Object.assign(t, T.autoPlace(image, area, 0.9, cz.product.product_code)); placement.printFile = null; cz.dirty = true; layout(); } }, text: "Auto-position" }),
+            h("button", { class: "btn", type: "button", onclick: async () => { const image = await designImage(design); if (image) { Object.assign(t, T.autoPlace(image, area, 0.9, T.zoneFor(cz.product, area))); placement.printFile = null; cz.dirty = true; layout(); } }, text: "Auto-position" }),
             h("button", { class: "btn", type: "button", onclick: () => { t.x = area.printAreaWidth / 2; t.y = area.printAreaHeight / 2; placement.printFile = null; cz.dirty = true; layout(); }, text: "Center" }),
             h("button", { class: "btn", type: "button", onclick: () => { t.rotation = 0; placement.printFile = null; cz.dirty = true; layout(); }, text: "Reset rotation" })));
       } else if (placement.mode === "pattern") {
@@ -510,7 +511,7 @@
             const base = emptyPlacement(area);
             if (design.kind === "pattern") return { ...base, mode: "pattern", designId: design.id, dpiEstimate: 300 };
             if (area === primaryArea(product) && image) {
-              const transform = T.autoPlace(image, area, 0.9, product.product_code);
+              const transform = T.autoPlace(image, area, 0.9, T.zoneFor(product, area));
               return { ...base, mode: "artwork", designId: design.id, transform, dpiEstimate: T.estimateDpi(transform.scale) };
             }
             return base;
@@ -543,15 +544,117 @@
         h("span", { text: item.name }), h("span", { class: `status ${item.status}`, text: item.status.replace(/_/g, " ") }));
     }));
 
+    // ---- Visual identity (Collection Builder) ----
+    const PATTERN_CHOICES = ["pinstripe", "stripes", "gingham", "tartan", "polka", "checkerboard", "chevron", "argyle"].filter((k) => T.PATTERNS[k]);
+    const LAYOUT_CHOICES = ["editorial", "varsity", "badge", "minimal"];
+    const idn = collection.identity || {};
+    const palette = (idn.palette?.length ? idn.palette : ["#1B3F66", "#F4EFE6", "#8FB9A8"]).slice();
+    const paletteRow = h("div", { class: "actions" });
+    const drawPalette = () => fillNode(paletteRow, palette.map((color, index) => {
+      const input = h("input", { type: "color", value: color, title: ["Ink (lettering)", "Ground (background)", "Accent"][index] || "Extra color" });
+      input.addEventListener("input", () => { palette[index] = input.value.toUpperCase(); });
+      return h("label", { class: "field", style: "min-width:auto" }, h("span", { class: "small", text: ["Ink", "Ground", "Accent"][index] || `Color ${index + 1}` }), input);
+    }), palette.length < 6 ? h("button", { class: "link-btn", type: "button", text: "+ color", onclick: () => { palette.push("#C9A96E"); drawPalette(); } }) : null,
+    palette.length > 2 ? h("button", { class: "link-btn", type: "button", text: "− color", onclick: () => { palette.pop(); drawPalette(); } }) : null);
+    drawPalette();
+    const fontSelect = (value) => { const sel = h("select", {}, Object.keys(T.FONTS).map((f) => h("option", { value: f, text: f }))); sel.value = value; return sel; };
+    const titleFont = fontSelect(idn.fonts?.title || "Playfair Display");
+    const subFont = fontSelect(idn.fonts?.sub || "Raleway");
+    const checks = (choices, chosen, label) => {
+      const boxes = new Map(choices.map((c) => [c, h("input", { type: "checkbox", checked: chosen.includes(c) })]));
+      return { boxes, node: h("div", { class: "actions" }, [...boxes.entries()].map(([c, box]) => h("label", { class: "check" }, box, ` ${label(c)}`))) };
+    };
+    const layoutChecks = checks(LAYOUT_CHOICES, idn.layouts?.length ? idn.layouts : ["editorial", "badge"], (c) => T.TYPE_LAYOUTS[c]?.label || c);
+    const patternChecks = checks(PATTERN_CHOICES, (idn.patterns || []).map((p) => p.patternType), (c) => T.PATTERNS[c]?.label || c);
+    const wording = h("textarea", { rows: "4", placeholder: "One design per line: Title | Subtitle | Small top line | Bottom line\nHarbor House | Est. 2026\nSoundside Social | Coastal Club" });
+    wording.value = (idn.wording || []).map((w) => [w.title, w.subtitle, w.top, w.bottom].join(" | ").replace(/( \| )+$/, "")).join("\n");
+    const initials = h("input", { type: "text", maxlength: "3", placeholder: "e.g. HHC", value: idn.initials || "" });
+    const frame = h("select", {}, ["circle", "diamond", "none"].map((f) => h("option", { value: f, text: f })));
+    frame.value = idn.monogramFrame || "circle";
+    const identityValue = () => ({
+      palette, fonts: { title: titleFont.value, sub: subFont.value },
+      layouts: [...layoutChecks.boxes.entries()].filter(([, b]) => b.checked).map(([c]) => c),
+      patterns: [...patternChecks.boxes.entries()].filter(([, b]) => b.checked).map(([c]) => ({ patternType: c })),
+      wording: wording.value.split(/\n+/).map((line) => line.split("|").map((x) => x.trim())).filter((parts) => parts[0]).map(([title, subtitle, top, bottom]) => ({ title, subtitle, top, bottom })),
+      initials: initials.value, monogramFrame: frame.value
+    });
+    const idPreview = h("div", { class: "pick-grid" });
+    const idLog = h("div", { class: "stack" });
+    const saveIdentity = async () => {
+      const { collection: saved } = await api(`/collections/${id}`, { method: "PUT", body: JSON.stringify({ identity: identityValue() }) });
+      collection.identity = saved.identity;
+      return saved.identity;
+    };
+    const previewBtn = h("button", { class: "btn", type: "button", text: "Save & preview", onclick: async () => {
+      try {
+        await saveIdentity();
+        const { concepts } = await api(`/collections/${id}/identity-concepts`, { method: "POST", body: "{}" });
+        fillNode(idPreview, concepts.map((concept) => {
+          const canvas = h("canvas", { width: 200, height: 200, style: "background:#fff" });
+          (async () => {
+            const ctx = canvas.getContext("2d");
+            if (concept.kind === "pattern") await T.fillPattern(ctx, { spec: concept.spec }, { width: 200, height: 200, pxPerUnit: 1.2 });
+            else { const art = await T.renderTypography(concept.spec, { size: 800 }); ctx.drawImage(art, 0, 0, 200, 200); }
+          })().catch(() => {});
+          return h("div", { class: "pick" }, canvas, h("span", { class: "small", text: concept.name }));
+        }));
+        toast(`${concepts.length} coordinated designs in this identity.`);
+      } catch (error) { toast(error.message, true); }
+    } });
+    const generateBtn = h("button", { class: "btn btn-primary", type: "button", text: "Create these designs in the library (free)", onclick: async () => {
+      generateBtn.disabled = true;
+      try {
+        await saveIdentity();
+        const { concepts } = await api(`/collections/${id}/identity-concepts`, { method: "POST", body: "{}" });
+        let created = 0;
+        let reused = 0;
+        for (const concept of concepts) {
+          const row = h("p", { class: "progress", text: `Rendering ${concept.name}…` });
+          idLog.prepend(row);
+          try {
+            const design = await window.StudioDesigns.designFromConcept(concept, { collectionId: id, tags: ["collection", collection.name.toLowerCase().slice(0, 40)], status: "needs_review" });
+            if (design.reused) reused += 1; else created += 1;
+            row.className = "ok-note";
+            row.textContent = `${design.code} ${design.name}${design.reused ? " (already in library)" : ""}`;
+          } catch (error) { row.className = "warn"; row.textContent = `${concept.name}: ${error.message}`; }
+        }
+        toast(`${created} designs created, ${reused} reused.`);
+        renderCollections(id);
+      } catch (error) { toast(error.message, true); generateBtn.disabled = false; }
+    } });
+    const identityCard = h("div", { class: "panel-card stack" }, h("h3", { text: "Visual identity" }),
+      h("p", { class: "hint", text: "One palette, type pairing, pattern set and wording for the whole collection. Every design is rendered with the Studio's own tools (no AI cost) and saved to your library for reuse." }),
+      h("div", { class: "stack" }, h("strong", { class: "small", text: "Palette" }), paletteRow),
+      h("div", { class: "form-grid" }, field("Headline font", titleFont), field("Supporting font", subFont), field("Monogram initials", initials), field("Monogram frame", frame)),
+      h("div", { class: "stack" }, h("strong", { class: "small", text: "Typography layouts" }), layoutChecks.node),
+      h("div", { class: "stack" }, h("strong", { class: "small", text: "Coordinating patterns (colored from the palette)" }), patternChecks.node),
+      field("Wording", wording),
+      h("div", { class: "actions" }, previewBtn, generateBtn), idPreview, idLog);
+
+    // ---- Build every collection design on the chosen products through a workflow ----
+    const workflowBtn = h("button", { class: "btn btn-navy", type: "button", text: "Build all designs on these products in a workflow", onclick: async () => {
+      if (!designs.length) { toast("Create or add designs first.", true); return; }
+      if (!chosenProducts.size) { toast("Choose at least one product above.", true); return; }
+      try {
+        const { run } = await api("/workflows", { method: "POST", body: JSON.stringify({ topic: collection.name, name: collection.name, collectionId: id, supplierProductIds: [...chosenProducts], assignment: "all", mix: { typography: 0, pattern: 0, monogram: 0 } }) });
+        await api(`/workflows/${run.id}/concepts/import`, { method: "POST", body: JSON.stringify({ designIds: designs.map((d) => d.id) }) });
+        S.showView("workflows");
+        setTimeout(() => window.StudioWorkflows?.renderRun(run.id), 50);
+      } catch (error) { toast(error.message, true); }
+    } });
+
     root.replaceChildren(h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: () => renderCollections(), text: "← All collections" })),
       h("div", {}, h("h2", { style: "margin:0;font-family:var(--serif);font-weight:500;font-size:30px;color:var(--navy)", text: collection.name }), collection.description ? h("p", { class: "muted", text: collection.description }) : null),
+      identityCard,
       h("div", { class: "panel-card stack" }, h("h3", { text: "1. Collection design" }),
         designs.length ? designPicker : h("p", { class: "hint", text: "No designs in this collection yet." }), addDesign),
       h("div", { class: "panel-card stack" }, h("h3", { text: "2. Products to coordinate" }),
         S.selections().length ? productPicker : h("p", { class: "hint", text: "Select products from the Yoycol catalog first." }),
         h("p", { class: "hint", text: "Patterns cover every print panel at the same scale; artwork and typography go on the front (or largest) print area. Fine-tune each one in the Customizer." }),
-        build, progress),
+        h("div", { class: "actions" }, build, workflowBtn),
+        h("p", { class: "hint", text: "The workflow places every collection design on every compatible product, then gets Yoycol mockups, prices, quality review and approval before any Shopify draft." }),
+        progress),
       h("div", { class: "panel-card stack" }, h("h3", { text: `3. Collection products (${products.length})` }),
         products.length ? productGrid : h("p", { class: "hint", text: "Coordinated drafts appear here." }),
         h("p", { class: "hint", text: "Bulk print-file rendering and bulk Yoycol mockups unlock after the first single-product workflow is verified." }))));

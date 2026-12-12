@@ -1,0 +1,210 @@
+"use strict";
+
+// API routes for the automation tools: placement library, quality review, market pricing,
+// collection identity and shipping & fulfillment. Paid calls (Perplexity) require confirm:true;
+// Shopify shipping changes require confirm:true and the shipping scopes. Nothing publishes or orders.
+
+const { handlePlacementApi } = require("./placements");
+const { reviewCustomized } = require("./quality");
+const market = require("./market");
+const fulfillment = require("./fulfillment");
+const { pricingContext } = require("./commerce");
+const { identityConcepts, sanitizeIdentity } = require("./identity");
+const { resolveSettings } = require("./pricing");
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+// Studio products that have Shopify drafts, with their variant mappings.
+async function studioShopifyProducts(db) {
+  return db.query(
+    `SELECT cp.id, cp.code, cp.name, cp.fulfillment, p.supplier_id,
+            (SELECT shopify_product_gid FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_product_gid IS NOT NULL LIMIT 1) AS "productGid",
+            COALESCE((SELECT array_agg(sm.shopify_variant_gid) FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_variant_gid IS NOT NULL), '{}') AS "variantGids"
+     FROM customized_products cp JOIN supplier_products p ON p.id = cp.supplier_product_id
+     WHERE cp.status <> 'archived' AND EXISTS (SELECT 1 FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id)
+     ORDER BY cp.code`, []);
+}
+
+async function marketRecommendation(env, fetchImpl, repo, db, customized, strategy) {
+  const context = await pricingContext(env, fetchImpl, repo, customized);
+  const comps = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+  const rows = context.rows.map((row) => {
+    if (!row.cost || !row.shipping) return { sku: row.sku, size: row.size, color: row.color, ok: false, reason: row.suggestionError || "Missing cost or shipping quote." };
+    const rec = market.recommend({ cost: row.cost, shippingFirst: row.shipping.first, shippingAdditional: row.shipping.additional }, context.settings, comps?.summary, strategy);
+    return { sku: row.sku, size: row.size, color: row.color, currentPrice: row.price, ...rec };
+  });
+  return { strategy, comps, settings: context.settings, rows };
+}
+
+async function handleAutomationApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response }) {
+  const method = request.method;
+
+  if (await handlePlacementApi({ request, route, db, repo, send, readJson, response })) return true;
+
+  // ---------- quality review ----------
+  const qualityMatch = route.match(new RegExp(`^/customized/(${UUID})/quality-review$`));
+  if (qualityMatch && method === "POST") {
+    const customized = await repo.getCustomized(qualityMatch[1]);
+    if (!customized) throw fail(404, "Customized product not found.");
+    const allowWords = (await repo.getSetting("spelling_allow_words", [])) || [];
+    await send(response, 200, { review: await reviewCustomized({ db, repo }, customized, { allowWords }) });
+    return true;
+  }
+  if (route === "/quality" && method === "GET") {
+    const status = url.searchParams.get("status");
+    const rows = await db.query(
+      `SELECT cp.id, cp.code, cp.name, cp.approval_status, cp.status, cp.quality_review, p.name AS product_name
+       FROM customized_products cp JOIN supplier_products p ON p.id = cp.supplier_product_id
+       WHERE cp.status <> 'archived' AND ($1::text IS NULL OR cp.quality_review->>'status' = $1)
+       ORDER BY cp.updated_at DESC LIMIT 300`, [["pass", "warn", "fail"].includes(status) ? status : null]);
+    await send(response, 200, { products: rows });
+    return true;
+  }
+  // Words the owner has confirmed are intended (brand names, invented words) so spelling stops flagging them.
+  if (route === "/quality/allow-words" && method === "POST") {
+    const body = await readJson(request);
+    const current = (await repo.getSetting("spelling_allow_words", [])) || [];
+    const add = (Array.isArray(body.words) ? body.words : []).map((w) => String(w).toLowerCase().replace(/[^a-z']/g, "")).filter((w) => w.length >= 2);
+    const words = [...new Set([...current, ...add])].slice(0, 2000);
+    await repo.setSetting("spelling_allow_words", words);
+    await send(response, 200, { words });
+    return true;
+  }
+
+  // ---------- market pricing ----------
+  const marketMatch = route.match(/^\/market\/(\d+)$/);
+  if (marketMatch) {
+    const product = await repo.getSupplierProduct(Number(marketMatch[1]));
+    if (!product) throw fail(404, "Product not found.");
+    const mr = market.createMarketRepo(db);
+    if (method === "GET") { await send(response, 200, { comps: await mr.latest(product.id), prompt: market.marketPrompt(product) }); return true; }
+    if (method === "POST") {
+      const body = await readJson(request);
+      if (body.confirm !== true) throw fail(400, "Confirm the market research cost (about 1¢) first.");
+      const result = await market.researchComps(env, product, fetchImpl);
+      const saved = await mr.save(product.id, result);
+      await repo.logUsage("perplexity", "market_research", { cost: result.cost, meta: { supplierProductId: product.id, comps: result.summary.count } });
+      await send(response, 200, { comps: saved, verifiedAgainstSources: result.verifiedAgainstSources });
+      return true;
+    }
+  }
+  const marketPriceMatch = route.match(new RegExp(`^/customized/(${UUID})/market-price$`));
+  if (marketPriceMatch) {
+    const customized = await repo.getCustomized(marketPriceMatch[1]);
+    if (!customized) throw fail(404, "Customized product not found.");
+    const stored = await repo.getSetting("pricing_strategy", "balanced");
+    if (method === "GET") {
+      const strategy = market.STRATEGIES.includes(url.searchParams.get("strategy")) ? url.searchParams.get("strategy") : stored;
+      await send(response, 200, await marketRecommendation(env, fetchImpl, repo, db, customized, strategy));
+      return true;
+    }
+    if (method === "POST") {
+      const body = await readJson(request);
+      const strategy = market.STRATEGIES.includes(body.strategy) ? body.strategy : stored;
+      const rec = await marketRecommendation(env, fetchImpl, repo, db, customized, strategy);
+      const prices = Object.fromEntries(rec.rows.filter((r) => r.ok).map((r) => [r.sku, r.price]));
+      if (!Object.keys(prices).length) throw fail(400, rec.rows[0]?.reason || "No price could be recommended.");
+      await repo.savePricing(customized.id, { overrides: customized.pricing?.overrides || {}, prices, strategy });
+      const fresh = await pricingContext(env, fetchImpl, repo, await repo.getCustomized(customized.id));
+      await repo.saveRetailPrices(customized.id, fresh.rows.filter((r) => r.price !== null).map((r) => ({ supplierVariantId: r.supplierVariantId, price: r.price, targetMargin: fresh.settings.targetMargin })));
+      await send(response, 200, { ...rec, pricing: fresh });
+      return true;
+    }
+  }
+  if (route === "/pricing/strategy") {
+    if (method === "PUT") {
+      const body = await readJson(request);
+      if (!market.STRATEGIES.includes(body.strategy)) throw fail(400, "Choose balanced, market or margin.");
+      await repo.setSetting("pricing_strategy", body.strategy);
+    }
+    await send(response, 200, { strategy: await repo.getSetting("pricing_strategy", "balanced"), strategies: market.STRATEGIES, defaults: resolveSettings() });
+    return true;
+  }
+
+  // ---------- collection identity ----------
+  const identityMatch = route.match(new RegExp(`^/collections/(${UUID})/identity-concepts$`));
+  if (identityMatch && method === "POST") {
+    const collection = await repo.getCollection(identityMatch[1]);
+    if (!collection) throw fail(404, "Collection not found.");
+    const body = await readJson(request);
+    const identity = body.identity ? sanitizeIdentity(body.identity) : sanitizeIdentity(collection.identity || {});
+    await send(response, 200, { identity, concepts: identityConcepts(identity, { maxTypography: Math.min(24, Number(body.maxTypography) || 8) }) });
+    return true;
+  }
+
+  // ---------- shipping & fulfillment ----------
+  if (route === "/fulfillment/routes" && method === "GET") {
+    const products = await studioShopifyProducts(db);
+    await send(response, 200, {
+      routes: fulfillment.ROUTES,
+      products: products.map((p) => ({ ...p, route: fulfillment.routeFor(p) })),
+      localDelivery: await repo.getSetting("local_delivery", { enabled: false, zips: [], fee: 0, notes: "" })
+    });
+    return true;
+  }
+  const routeMatch = route.match(new RegExp(`^/customized/(${UUID})/fulfillment$`));
+  if (routeMatch && method === "PUT") {
+    const body = await readJson(request);
+    if (!["print_on_demand", "in_house", "local_delivery", "wholesale"].includes(body.fulfillment)) throw fail(400, "Choose a fulfillment method.");
+    const updated = await repo.updateCustomized(routeMatch[1], { fulfillment: body.fulfillment });
+    await db.query("UPDATE shopify_mappings SET fulfillment = $2 WHERE customized_product_id = $1", [routeMatch[1], body.fulfillment]);
+    await send(response, 200, { product: updated, route: fulfillment.routeFor(updated), note: "Update the Shopify draft to refresh its fulfillment route." });
+    return true;
+  }
+  if (route === "/fulfillment/local-delivery" && method === "PUT") {
+    const body = await readJson(request);
+    const zips = [...new Set((Array.isArray(body.zips) ? body.zips : String(body.zips || "").split(/[\s,]+/)).map((z) => String(z).trim()).filter((z) => /^\d{5}$/.test(z)))].slice(0, 300);
+    const value = { enabled: body.enabled === true, zips, fee: Math.max(0, Math.min(100, Number(body.fee) || 0)), notes: String(body.notes || "").slice(0, 300) };
+    await repo.setSetting("local_delivery", value);
+    await send(response, 200, { localDelivery: value });
+    return true;
+  }
+  if (route === "/fulfillment/simulate" && method === "POST") {
+    const body = await readJson(request);
+    const lines = (Array.isArray(body.lines) ? body.lines : []).slice(0, 50).map((l) => ({
+      sku: String(l.sku || "").slice(0, 80), variantId: l.variantId ? String(l.variantId) : null, quantity: Math.max(1, Math.min(99, Number(l.quantity) || 1)),
+      fulfillmentService: l.fulfillmentService ? String(l.fulfillmentService).slice(0, 80) : null
+    }));
+    if (!lines.length) throw fail(400, "Add at least one order line.");
+    const localDelivery = await repo.getSetting("local_delivery", { enabled: false, zips: [] });
+    const zip = String(body.zip || "").trim();
+    const shippingMethod = String(body.shippingMethod || "");
+    const routed = fulfillment.routeOrder(lines, await studioShopifyProducts(db), { shippingMethod });
+    const localOk = !/local/i.test(shippingMethod) || (localDelivery.enabled && localDelivery.zips.includes(zip));
+    await send(response, 200, { lines: routed, localDeliveryAllowed: localOk, warnings: localOk ? [] : [`Local delivery isn't offered to ${zip || "this address"}.`] });
+    return true;
+  }
+  if (route === "/fulfillment/tag-drafts" && method === "POST") {
+    const body = await readJson(request);
+    if (body.confirm !== true) throw fail(400, "Confirm tagging your Shopify drafts with their fulfillment route.");
+    const tagged = await fulfillment.tagDrafts(env, fetchImpl, await studioShopifyProducts(db));
+    await repo.logApproval("shopify_metafields", "fulfillment_route", "tag_drafts", "approved", null, { count: tagged.length });
+    await send(response, 200, { tagged });
+    return true;
+  }
+  if (route === "/fulfillment/audit" && method === "GET") {
+    await send(response, 200, await fulfillment.audit(env, fetchImpl, (await studioShopifyProducts(db)).map((p) => ({ ...p }))));
+    return true;
+  }
+  if (route === "/fulfillment/shipping-plan") {
+    const products = await studioShopifyProducts(db);
+    if (method === "GET") {
+      await send(response, 200, { plan: fulfillment.shippingPlan(products, { locationId: url.searchParams.get("locationId") || null }) });
+      return true;
+    }
+    if (method === "POST") {
+      const body = await readJson(request);
+      if (body.confirm !== true) throw fail(400, "Confirm creating the Shopify shipping profile.");
+      const plan = fulfillment.shippingPlan(products, { locationId: body.locationId ? String(body.locationId) : null });
+      const profile = await fulfillment.applyShippingPlan(env, fetchImpl, plan);
+      await repo.logApproval("shopify_shipping", profile.id, "create_delivery_profile", "approved", null, { variants: plan.variants });
+      await send(response, 201, { profile, plan });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+module.exports = { handleAutomationApi, studioShopifyProducts };

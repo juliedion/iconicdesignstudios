@@ -14,12 +14,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=Bodoni+Moda:wght@500;700&family=DM+Serif+Display&family=Cinzel:wght@500;700&family=Libre+Baskerville:wght@400;700&family=Montserrat:wght@500;700;800&family=Josefin+Sans:wght@500;700&family=Oswald:wght@500;700&family=Bebas+Neue&family=Archivo+Black&family=Graduate&family=Alfa+Slab+One&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/studio/studio.css?v=3" />
     <script src="/studio/vendor/blob-upload.js?v=2" defer></script>
-    <script src="/studio/design-tools.js?v=2" defer></script>
-    <script src="/studio/studio.js?v=6" defer></script>
-    <script src="/studio/designs.js?v=7" defer></script>
-    <script src="/studio/customize.js?v=3" defer></script>
-    <script src="/studio/products.js?v=4" defer></script>
-    <script src="/studio/workflows.js?v=2" defer></script>
+    <script src="/studio/design-tools.js?v=3" defer></script>
+    <script src="/studio/studio.js?v=7" defer></script>
+    <script src="/studio/designs.js?v=8" defer></script>
+    <script src="/studio/customize.js?v=4" defer></script>
+    <script src="/studio/products.js?v=5" defer></script>
+    <script src="/studio/workflows.js?v=3" defer></script>
+    <script src="/studio/automation.js?v=1" defer></script>
   </head>
   <body>
     <div class="boot" id="boot" aria-live="polite">Loading Studio…</div>
@@ -50,11 +51,14 @@
           <a href="/studio/collections" data-view="collections">Collections</a>
           <a href="/studio/products" data-view="products">Products</a>
           <a href="/studio/workflows" data-view="workflows">Workflows</a>
+          <a href="/studio/quality" data-view="quality">Quality review</a>
+          <a href="/studio/placements" data-view="placements">Placement library</a>
+          <a href="/studio/fulfillment" data-view="fulfillment">Shipping &amp; fulfillment</a>
           <a href="/studio/settings" data-view="settings">Settings</a>
         </nav>
         <p class="nav-heading">Coming next</p>
         <ul class="nav-soon">
-          <li>Customer personalization</li><li>Wholesale suppliers</li>
+          <li>Customer personalization</li><li>Wholesale suppliers</li><li>AI image providers (optional)</li>
         </ul>
         <div class="sidebar-foot">
           <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
@@ -169,6 +173,21 @@
         <!-- Workflows -->
         <section class="view" id="view-workflows" hidden>
           <div id="workflows-root"></div>
+        </section>
+
+        <!-- Quality review -->
+        <section class="view" id="view-quality" hidden>
+          <div id="quality-root"></div>
+        </section>
+
+        <!-- Placement library -->
+        <section class="view" id="view-placements" hidden>
+          <div id="placements-root"></div>
+        </section>
+
+        <!-- Shipping & fulfillment -->
+        <section class="view" id="view-fulfillment" hidden>
+          <div id="fulfillment-root"></div>
         </section>
 
         <!-- Settings -->

@@ -10,6 +10,54 @@ const perplexity = require("./research");
 const { generateConcepts, sanitizeConcept } = require("./concepts");
 const { MERCH_CATEGORIES } = require("./merch-categories");
 const { pricingContext } = require("./commerce");
+const { TYPE_LAYOUTS, PATTERN_TYPES } = require("./concepts");
+const market = require("./market");
+const { reviewCustomized } = require("./quality");
+const { sanitizeIdentity, identityConcepts } = require("./identity");
+
+// Bulk Merchandise Builder options.
+const GIFT_AUDIENCES = [
+  "Moms", "Dads", "Grandparents", "New parents", "Brides & bridal party", "Newlyweds", "Graduates", "Teachers", "Nurses & healthcare",
+  "Coworkers & bosses", "Best friends", "Sisters", "Kids", "Teens", "Pet lovers", "Dog moms", "Cat lovers", "Coffee lovers", "Book lovers",
+  "Gardeners", "Golfers", "Tennis & pickleball players", "Travelers", "Beach & lake lovers", "Hosts & entertainers", "New homeowners",
+  "Small business owners", "Wellness & yoga", "Holiday & Christmas", "Birthdays"
+];
+const FAMILIES = ["apparel", "bags", "home", "drinkware", "accessories", "stationery"];
+const BATCH_SIZES = [5, 10, 25, 50, 100, 500];
+const CONCEPTS_PER_CALL = 12;
+const COST_PER_CALL = 0.01;
+const YOYCOL_DESIGNS_PER_MINUTE = 20; // stays under Yoycol's 30/min limit for heavy writes
+const slugify = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "x";
+
+function cleanBulkOptions(body) {
+  const audiences = [...new Set((Array.isArray(body.audiences) ? body.audiences : []).map((a) => String(a).replace(/[<>]/g, "").trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
+  const families = (Array.isArray(body.families) ? body.families : []).filter((f) => FAMILIES.includes(f));
+  const styles = {
+    layouts: (Array.isArray(body.styles?.layouts) ? body.styles.layouts : []).filter((l) => TYPE_LAYOUTS.includes(l)),
+    patternTypes: (Array.isArray(body.styles?.patternTypes) ? body.styles.patternTypes : []).filter((p) => PATTERN_TYPES[p]),
+    monogram: body.styles?.monogram !== false
+  };
+  const batchSize = BATCH_SIZES.includes(Number(body.batchSize)) ? Number(body.batchSize) : null;
+  return { audiences, families, styles, batchSize };
+}
+
+// What a batch will cost and take, before anything runs.
+function estimateBatch({ batchSize, audiences, productCount, mix, research }) {
+  const listings = batchSize || productCount;
+  const perConcept = Math.max(1, Math.min(productCount, 3)); // each concept is spread over up to 3 products
+  const conceptsNeeded = Math.max(1, Math.ceil(listings / perConcept));
+  const groups = Math.max(1, audiences.length);
+  const perGroup = Math.ceil(conceptsNeeded / groups);
+  const perCall = Math.min(CONCEPTS_PER_CALL, Math.max(1, (mix?.typography ?? 2) + (mix?.pattern ?? 1) + (mix?.monogram ?? 1)));
+  const conceptCalls = groups * Math.ceil(perGroup / perCall);
+  const researchCalls = research ? 1 : 0; // one trend report per batch (topic + audiences)
+  return {
+    listings, conceptsNeeded, conceptCalls, researchCalls,
+    estimatedCost: Math.round((conceptCalls + researchCalls) * COST_PER_CALL * 100) / 100,
+    yoycolDesigns: listings, yoycolMinutes: Math.ceil(listings / YOYCOL_DESIGNS_PER_MINUTE),
+    notes: "Perplexity is the only paid step (about 1¢ per call). Artwork, print files, Yoycol mockups and Shopify drafts are free. Market price research is optional (about 1¢ per product type)."
+  };
+}
 
 class WorkflowError extends Error {
   constructor(status, message) {
@@ -55,7 +103,7 @@ function createWorkflowRepo(db) {
     listItems: (runId) => q(
       `SELECT i.*, p.name AS product_name, p.image_url AS product_image, p.external_id AS product_external_id, p.all_over_print,
               d.name AS design_name, d.code AS design_code, cp.code AS customized_code, cp.status AS customized_status,
-              cp.approval_status, cp.pricing AS customized_pricing,
+              cp.approval_status, cp.pricing AS customized_pricing, cp.quality_review,
               COALESCE((SELECT json_agg(m ORDER BY m.id) FROM mockups m WHERE m.customized_product_id = cp.id), '[]'::json) AS mockups,
               (SELECT shopify_product_gid FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_product_gid IS NOT NULL LIMIT 1) AS shopify_product_gid
        FROM workflow_items i
@@ -86,7 +134,14 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
   const wf = createWorkflowRepo(db);
 
   if (route === "/workflow/categories" && method === "GET") {
-    await send(response, 200, { categories: MERCH_CATEGORIES });
+    await send(response, 200, { categories: MERCH_CATEGORIES, audiences: GIFT_AUDIENCES, families: FAMILIES, layouts: TYPE_LAYOUTS, patternTypes: Object.keys(PATTERN_TYPES), batchSizes: BATCH_SIZES });
+    return true;
+  }
+  if (route === "/workflows/estimate" && method === "POST") {
+    const body = await readBodyJson(readJson, request);
+    const bulk = cleanBulkOptions(body);
+    const productCount = Math.max(1, (body.supplierProductIds || []).length);
+    await send(response, 200, { estimate: estimateBatch({ ...bulk, productCount, mix: body.mix, research: body.research !== false }) });
     return true;
   }
 
@@ -94,21 +149,58 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     if (method === "GET") { await send(response, 200, { runs: await wf.listRuns() }); return true; }
     if (method === "POST") {
       const body = await readBodyJson(readJson, request);
-      const topic = String(body.topic || "").trim().slice(0, 200);
-      if (topic.length < 3) throw new WorkflowError(400, "Enter a niche or topic.");
-      const productIds = [...new Set((body.supplierProductIds || []).map(Number).filter(Number.isFinite))].slice(0, 25);
+      const bulk = cleanBulkOptions(body);
+      const topic = (String(body.topic || "").trim() || (bulk.audiences.length ? `Gifts for ${bulk.audiences.slice(0, 3).join(", ")}` : "")).slice(0, 200);
+      if (topic.length < 3) throw new WorkflowError(400, "Enter a niche or topic, or choose gift audiences.");
+      const productIds = [...new Set((body.supplierProductIds || []).map(Number).filter(Number.isFinite))].slice(0, 100);
       if (!productIds.length) throw new WorkflowError(400, "Choose at least one product.");
       for (const id of productIds) if (!(await repo.getSupplierProduct(id))) throw new WorkflowError(404, `Product ${id} not found. Select it from the catalog first.`);
       const mix = { typography: Math.min(6, Number(body.mix?.typography ?? 2)), pattern: Math.min(6, Number(body.mix?.pattern ?? 1)), monogram: Math.min(4, Number(body.mix?.monogram ?? 1)) };
       const name = String(body.name || `${topic} collection`).trim().slice(0, 120);
-      const collection = await repo.createCollection({ name, description: `Workflow: ${topic}` });
+      // Reuse an existing collection (and its visual identity) or start a new one.
+      const existing = body.collectionId ? await repo.getCollection(String(body.collectionId)) : null;
+      if (body.collectionId && !existing) throw new WorkflowError(404, "Collection not found.");
+      const collection = existing || await repo.createCollection({ name, description: `Workflow: ${topic}` });
+      const assignment = bulk.batchSize ? "batch" : body.assignment === "all" ? "all" : "one_each";
       const run = await wf.createRun({
         name, category: body.category ? String(body.category).slice(0, 120) : null, topic,
-        options: { productIds, mix, assignment: body.assignment === "all" ? "all" : "one_each" }, collectionId: collection.id
+        options: { productIds, mix, assignment, ...bulk }, collectionId: collection.id
       });
       await send(response, 201, { run });
       return true;
     }
+  }
+
+  // Reuse designs from the library, or a collection's visual identity, as concepts (free).
+  const importMatch = route.match(new RegExp(`^/workflows/(${UUID})/concepts/import$`));
+  if (importMatch && method === "POST") {
+    const run = await wf.getRun(importMatch[1]);
+    if (!run) throw new WorkflowError(404, "Workflow not found.");
+    const body = await readBodyJson(readJson, request);
+    const current = run.concepts || [];
+    const keys = new Set(current.map((c) => c.key));
+    const added = [];
+    for (const id of (Array.isArray(body.designIds) ? body.designIds : []).slice(0, 200)) {
+      const design = await repo.getDesign(String(id));
+      if (!design || design.status === "archived" || design.status === "rejected") continue;
+      const key = `lib-${design.code}`;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      const kind = design.kind === "pattern" ? "pattern" : design.spec?.layout === "monogram" ? "monogram" : design.kind === "typography" ? "typography" : "artwork";
+      added.push({ key, name: design.name, kind, designId: design.id, imageUrl: design.image_url, spec: design.spec || {}, palette: [], bestFor: [], rationale: `From your library (${design.code}).`, trademarkRisk: "low", include: true, source: "library" });
+    }
+    if (body.identity === true) {
+      const collection = run.collection_id ? await repo.getCollection(run.collection_id) : null;
+      const identity = sanitizeIdentity(collection?.identity || {});
+      for (const concept of identityConcepts(identity, { maxTypography: Math.min(24, Number(body.maxTypography) || 8) })) {
+        const key = `col-${concept.key}`;
+        if (keys.has(key)) continue;
+        keys.add(key);
+        added.push({ ...concept, key, rationale: "From the collection's visual identity.", trademarkRisk: "low", include: true, source: "identity" });
+      }
+    }
+    await send(response, 200, { added: added.length, run: await wf.updateRun(run.id, { status: "concepts_ready", concepts: [...current, ...added] }) });
+    return true;
   }
 
   const match = route.match(new RegExp(`^/workflows/(${UUID})(?:/(research|concepts|plan|items)(?:/(${UUID})(?:/(price|approval))?)?)?$`));
@@ -146,10 +238,23 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const body = await readBodyJson(readJson, request);
     if (body.confirm !== true) throw new WorkflowError(400, "Confirm the concept-generation cost first.");
     const report = run.research_report_id ? (await repo.listResearch(50)).find((r) => String(r.id) === String(run.research_report_id)) : null;
-    const result = await generateConcepts(env, { topic: run.topic, category: run.category, research: report?.answer, mix: run.options?.mix }, fetchImpl);
-    await repo.logUsage("perplexity", "workflow_concepts", { cost: result.cost, meta: { runId, concepts: result.concepts.length } });
-    const concepts = result.concepts.map((concept) => ({ ...concept, include: true }));
-    await send(response, 200, { run: await wf.updateRun(runId, { status: "concepts_ready", concepts, options: { ...run.options, rejectedConcepts: result.rejected } }), rejected: result.rejected });
+    // Bulk runs generate one call per gift audience and append; single runs replace.
+    const audience = body.audience ? String(body.audience).slice(0, 60) : null;
+    const append = body.append === true || Boolean(audience);
+    const existing = append ? run.concepts || [] : (run.concepts || []).filter((c) => c.source === "library" || c.source === "identity");
+    const styles = run.options?.styles || {};
+    const mix = { ...run.options?.mix };
+    if (styles.monogram === false) mix.monogram = 0;
+    const result = await generateConcepts(env, {
+      topic: run.topic, category: run.category, research: report?.answer, mix, audience,
+      layouts: styles.layouts, patternTypes: styles.patternTypes, avoidNames: existing.map((c) => c.name)
+    }, fetchImpl);
+    await repo.logUsage("perplexity", "workflow_concepts", { cost: result.cost, meta: { runId, audience, concepts: result.concepts.length } });
+    const prefix = audience ? `${slugify(audience)}-${Date.now().toString(36)}-` : "";
+    const keys = new Set(existing.map((c) => c.key));
+    const fresh = result.concepts.map((concept) => ({ ...concept, key: `${prefix}${concept.key}`, include: true, source: "perplexity" })).filter((c) => !keys.has(c.key));
+    const rejectedConcepts = [...(append ? run.options?.rejectedConcepts || [] : []), ...result.rejected].slice(-100);
+    await send(response, 200, { run: await wf.updateRun(runId, { status: "concepts_ready", concepts: [...existing, ...fresh], options: { ...run.options, rejectedConcepts } }), rejected: result.rejected, added: fresh.length });
     return true;
   }
   // Edit concepts (toggle include, record the design created for a concept, or replace wording).
@@ -176,9 +281,28 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const included = (run.concepts || []).filter((c) => c.include !== false);
     if (!included.length) throw new WorkflowError(400, "Include at least one concept.");
     const products = [];
-    for (const id of run.options?.productIds || []) { const p = await repo.getSupplierProduct(id); if (p) products.push(p); }
+    const families = run.options?.families || [];
+    for (const id of run.options?.productIds || []) {
+      const p = await repo.getSupplierProduct(id);
+      if (p && (!families.length || families.includes(FAMILY(p)))) products.push(p);
+    }
+    if (!products.length) throw new WorkflowError(400, "None of the chosen products are in the selected product categories.");
     const pairs = [];
-    if (run.options?.assignment === "all") {
+    if (run.options?.assignment === "batch") {
+      // Spread concepts evenly: each concept takes its next compatible product in turn until the batch is full.
+      const existingCount = (await wf.listItems(runId)).length;
+      const limit = Math.max(0, (run.options.batchSize || 0) - existingCount);
+      const queues = included.map((concept, index) => ({ concept, products: products.map((_, i) => products[(i + index) % products.length]).filter((p) => compatible(concept, p)) }));
+      let progress = true;
+      while (pairs.length < limit && progress) {
+        progress = false;
+        for (const queue of queues) {
+          if (pairs.length >= limit) break;
+          const product = queue.products.shift();
+          if (product) { pairs.push([queue.concept, product]); progress = true; }
+        }
+      }
+    } else if (run.options?.assignment === "all") {
       for (const concept of included) for (const product of products) if (compatible(concept, product)) pairs.push([concept, product]);
     } else {
       // One design per product, rotating through compatible concepts (the "test batch" mode).
@@ -190,7 +314,13 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     let created = 0;
     for (const [concept, product] of pairs) if (await wf.addItem(runId, concept.key, product.id)) created += 1;
     await wf.updateRun(runId, { status: "in_progress" });
-    await send(response, 200, { created, skippedIncompatible: products.length * (run.options?.assignment === "all" ? included.length : 1) - pairs.length, items: await wf.listItems(runId) });
+    const target = run.options?.assignment === "batch" ? run.options.batchSize : null;
+    await send(response, 200, {
+      created, target,
+      shortBy: target ? Math.max(0, target - (await wf.listItems(runId)).length) : 0,
+      skippedIncompatible: run.options?.assignment === "batch" ? 0 : products.length * (run.options?.assignment === "all" ? included.length : 1) - pairs.length,
+      items: await wf.listItems(runId)
+    });
     return true;
   }
 
@@ -213,13 +343,28 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     if (!item?.customized_id) throw new WorkflowError(400, "This item has no customized product yet.");
     const customized = await repo.getCustomized(item.customized_id);
     const context = await pricingContext(env, fetchImpl, repo, customized);
-    const prices = Object.fromEntries(context.rows.filter((r) => r.suggested).map((r) => [r.sku, r.suggested]));
+    // Market-based when comparable prices have been researched for this product; margin-based otherwise.
+    const strategy = await repo.getSetting("pricing_strategy", "balanced");
+    const comps = await market.createMarketRepo(db).latest(customized.supplier_product_id);
+    const prices = {};
+    const marketNotes = [];
+    for (const row of context.rows) {
+      if (!row.suggested) continue;
+      if (comps?.summary?.count >= 3 && strategy !== "margin" && row.cost && row.shipping) {
+        const rec = market.recommend({ cost: row.cost, shippingFirst: row.shipping.first, shippingAdditional: row.shipping.additional }, context.settings, comps.summary, strategy);
+        if (rec.ok) { prices[row.sku] = rec.price; marketNotes.push(...rec.flags); continue; }
+      }
+      prices[row.sku] = row.suggested;
+    }
     if (!Object.keys(prices).length) throw new WorkflowError(400, context.rows[0]?.suggestionError || "No price could be suggested.");
-    await repo.savePricing(item.customized_id, { overrides: customized.pricing?.overrides || {}, prices });
+    await repo.savePricing(item.customized_id, { overrides: customized.pricing?.overrides || {}, prices, strategy: comps?.summary?.count >= 3 ? strategy : "margin", marketNotes: [...new Set(marketNotes)] });
     const fresh = await pricingContext(env, fetchImpl, repo, await repo.getCustomized(item.customized_id));
     await repo.saveRetailPrices(item.customized_id, fresh.rows.filter((r) => r.price !== null).map((r) => ({ supplierVariantId: r.supplierVariantId, price: r.price, targetMargin: fresh.settings.targetMargin })));
-    await wf.updateItem(itemId, { stage: "priced", error: null });
-    await send(response, 200, { pricing: fresh });
+    // Automatic quality review once the product is complete.
+    const review = await reviewCustomized({ db, repo }, await repo.getCustomized(item.customized_id), { allowWords: (await repo.getSetting("spelling_allow_words", [])) || [] });
+    const below = fresh.rows.filter((r) => r.evaluation?.belowMinimum).map((r) => r.sku);
+    await wf.updateItem(itemId, { stage: "priced", error: below.length ? `Below minimum margin: ${below.join(", ")}` : null });
+    await send(response, 200, { pricing: fresh, review });
     return true;
   }
 
@@ -229,6 +374,13 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const body = await readBodyJson(readJson, request);
     if (!["approved", "rejected"].includes(body.status)) throw new WorkflowError(400, "Choose approve or reject.");
     if (!item?.customized_id) throw new WorkflowError(400, "Nothing to approve yet.");
+    if (body.status === "approved") {
+      const current = await repo.getCustomized(item.customized_id);
+      if (current?.quality_review?.status === "fail" && body.override !== true) {
+        const failed = (current.quality_review.checks || []).filter((c) => c.status === "fail").map((c) => `${c.label}: ${c.detail}`);
+        throw new WorkflowError(400, `Quality review failed: ${failed.join(" ")} Fix it, or approve with an override.`);
+      }
+    }
     await repo.setCustomizedApproval(item.customized_id, body.status, body.note || null);
     await send(response, 200, { item: await wf.updateItem(itemId, { stage: body.status }) });
     return true;
@@ -237,4 +389,4 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
   throw new WorkflowError(405, "Method not allowed.");
 }
 
-module.exports = { handleWorkflowApi, compatible, WorkflowError };
+module.exports = { handleWorkflowApi, compatible, estimateBatch, cleanBulkOptions, GIFT_AUDIENCES, BATCH_SIZES, WorkflowError };

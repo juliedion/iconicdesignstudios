@@ -56,7 +56,9 @@
     };
     const approval = async (status) => {
       try {
-        product = (await api(`/customized/${id}/approval`, { method: "POST", body: JSON.stringify({ status }) })).product;
+        const failed = status === "approved" && product.quality_review?.status === "fail";
+        if (failed && !window.confirm("This product failed its quality review. Approve it anyway?")) return;
+        product = (await api(`/customized/${id}/approval`, { method: "POST", body: JSON.stringify({ status, override: failed }) })).product;
         toast(status === "approved" ? "Product approved" : "Product rejected");
         renderDetail(id);
       } catch (error) { toast(error.message, true); }
@@ -71,8 +73,18 @@
           h("button", { class: "btn btn-primary", type: "button", onclick: () => approval("approved"), text: "Approve product" }),
           h("button", { class: "btn", type: "button", onclick: () => approval("rejected"), text: "Reject" }),
           h("button", { class: "btn", type: "button", onclick: async () => { S.state.customizeProductId = product.supplier_product_id; S.showView("customize"); }, text: "Open in Customizer" }))),
+      h("h3", { class: "eyebrow", text: "Quality review" }),
+      window.StudioAutomation ? h("div", { class: "panel-card stack" }, window.StudioAutomation.qualityPanel(id, product.quality_review, { onChange: (r) => { product.quality_review = r; } })) : null,
       h("h3", { class: "eyebrow", text: "1. Listing images" }), sections.mockups,
       h("h3", { class: "eyebrow", text: "2. Pricing & profit" }), sections.pricing,
+      window.StudioAutomation ? (() => {
+        // Loads only when opened (it fetches live shipping quotes).
+        const details = h("details", { class: "panel-card" }, h("summary", { text: "Market-based price recommendation" }));
+        details.addEventListener("toggle", () => {
+          if (details.open && !details.dataset.loaded) { details.dataset.loaded = "1"; details.append(window.StudioAutomation.marketPanel(product, { onApplied: () => loadPricing(id, sections.pricing) })); }
+        });
+        return details;
+      })() : null,
       h("h3", { class: "eyebrow", text: "3. Shopify listing" }), sections.listing,
       h("h3", { class: "eyebrow", text: "4. Shopify draft" }), sections.shopify));
     loadPricing(id, sections.pricing);

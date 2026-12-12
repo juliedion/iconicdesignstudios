@@ -7,6 +7,18 @@ const DESIGN_STATUSES = ["draft", "needs_review", "approved", "rejected", "archi
 const FULFILLMENT = ["print_on_demand", "in_house", "local_delivery", "wholesale"];
 
 const json = (value) => JSON.stringify(value ?? null);
+// Tags are stored lowercase so tag filters and searches are case-insensitive.
+const cleanTags = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((tag) => String(tag).trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 20);
+const cleanHash = (value, length) => (new RegExp(`^[0-9a-f]{${length}}$`).test(String(value || "").toLowerCase()) ? String(value).toLowerCase() : null);
+function hammingHex(a, b) {
+  if (!a || !b || a.length !== b.length) return null;
+  let distance = 0;
+  for (let i = 0; i < a.length; i++) {
+    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x) { distance += x & 1; x >>= 1; }
+  }
+  return distance;
+}
 const one = async (promise) => (await promise)[0] || null;
 
 function createRepo(db) {
@@ -127,34 +139,62 @@ function createRepo(db) {
     LEFT JOIN assets a ON a.id = d.asset_id
     LEFT JOIN assets sa ON sa.id = d.svg_asset_id`;
 
-  async function listDesigns({ status, kind, search, collectionId, limit = 200 } = {}) {
+  async function listDesigns({ status, kind, search, collectionId, tag, limit = 200, offset = 0 } = {}) {
     const where = [];
     const params = [];
     if (status && DESIGN_STATUSES.includes(status)) { params.push(status); where.push(`d.status = $${params.length}`); }
     else where.push("d.status <> 'archived'");
     if (kind && DESIGN_KINDS.includes(kind)) { params.push(kind); where.push(`d.kind = $${params.length}`); }
-    if (search) { params.push(`%${search}%`); where.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR array_to_string(d.tags, ' ') ILIKE $${params.length})`); }
+    if (search) {
+      // Every word must match the name, code, tags or design wording (spec), so "navy anchor tote" narrows results.
+      for (const word of String(search).split(/\s+/).filter(Boolean).slice(0, 6)) {
+        params.push(`%${word}%`);
+        where.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR array_to_string(d.tags, ' ') ILIKE $${params.length} OR d.spec::text ILIKE $${params.length})`);
+      }
+    }
+    if (tag) { params.push(String(tag).toLowerCase()); where.push(`$${params.length} = ANY (d.tags)`); }
     if (collectionId) { params.push(collectionId); where.push(`EXISTS (SELECT 1 FROM collection_designs cd WHERE cd.design_id = d.id AND cd.collection_id = $${params.length})`); }
     params.push(Math.min(500, Math.max(1, limit)));
-    return q(`${DESIGN_SELECT} WHERE ${where.join(" AND ")} ORDER BY d.updated_at DESC LIMIT $${params.length}`, params);
+    params.push(Math.max(0, Math.floor(Number(offset) || 0)));
+    return q(`${DESIGN_SELECT} WHERE ${where.join(" AND ")} ORDER BY d.updated_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
+  }
+  async function countDesigns() {
+    return (await one(q("SELECT count(*)::int AS n FROM designs WHERE status <> 'archived'", []))).n;
+  }
+  // Duplicate detection: identical files (SHA-256) and near-identical images (64-bit dHash, Hamming distance).
+  async function findDuplicateDesigns({ contentHashes = [], visualHashes = [], maxDistance = 6, excludeId = null } = {}) {
+    const exact = contentHashes.length
+      ? await q(`SELECT id, code, name, content_hash FROM designs WHERE status <> 'archived' AND content_hash = ANY ($1::text[]) AND ($2::uuid IS NULL OR id <> $2)`, [contentHashes, excludeId])
+      : [];
+    const similar = [];
+    if (visualHashes.length) {
+      const rows = await q(`SELECT id, code, name, visual_hash FROM designs WHERE status <> 'archived' AND visual_hash IS NOT NULL AND ($1::uuid IS NULL OR id <> $1)`, [excludeId]);
+      for (const hash of visualHashes) {
+        for (const row of rows) {
+          const distance = hammingHex(hash, row.visual_hash);
+          if (distance !== null && distance <= maxDistance) similar.push({ hash, id: row.id, code: row.code, name: row.name, distance });
+        }
+      }
+    }
+    return { exact, similar };
   }
   async function getDesign(id) {
     return one(q(`${DESIGN_SELECT} WHERE d.id = $1`, [id]));
   }
-  async function createDesign({ name, kind, assetId = null, svgAssetId = null, spec = {}, tags = [], status = "draft", parentId = null }) {
+  async function createDesign({ name, kind, assetId = null, svgAssetId = null, spec = {}, tags = [], status = "draft", parentId = null, contentHash = null, visualHash = null }) {
     if (!DESIGN_KINDS.includes(kind)) throw Object.assign(new Error("Invalid design type."), { status: 400 });
     const row = await one(q(
-      `INSERT INTO designs (code, name, kind, status, asset_id, svg_asset_id, spec, tags, parent_id)
-       VALUES ('IDS-' || lpad(nextval('design_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+      `INSERT INTO designs (code, name, kind, status, asset_id, svg_asset_id, spec, tags, parent_id, content_hash, visual_hash)
+       VALUES ('IDS-' || lpad(nextval('design_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
        RETURNING id`,
-      [String(name).slice(0, 120), kind, status, assetId, svgAssetId, json(spec), tags.slice(0, 20).map((tag) => String(tag).slice(0, 40)), parentId]));
+      [String(name).slice(0, 120), kind, status, assetId, svgAssetId, json(spec), cleanTags(tags), parentId, cleanHash(contentHash, 64), cleanHash(visualHash, 16)]));
     return getDesign(row.id);
   }
   async function updateDesign(id, { name, tags, spec, assetId, svgAssetId }) {
     await q(
       `UPDATE designs SET name = COALESCE($2, name), tags = COALESCE($3, tags), spec = COALESCE($4::jsonb, spec),
          asset_id = COALESCE($5, asset_id), svg_asset_id = COALESCE($6, svg_asset_id), updated_at = now() WHERE id = $1`,
-      [id, name ? String(name).slice(0, 120) : null, Array.isArray(tags) ? tags.slice(0, 20).map((tag) => String(tag).slice(0, 40)) : null,
+      [id, name ? String(name).slice(0, 120) : null, Array.isArray(tags) ? cleanTags(tags) : null,
         spec ? json(spec) : null, assetId || null, svgAssetId || null]);
     return getDesign(id);
   }
@@ -189,13 +229,14 @@ function createRepo(db) {
   async function getCollection(id) {
     return one(q("SELECT * FROM design_collections WHERE id = $1", [id]));
   }
-  async function createCollection({ name, description = null }) {
-    return one(q("INSERT INTO design_collections (name, description) VALUES ($1, $2) RETURNING *",
-      [String(name).slice(0, 120), description ? String(description).slice(0, 1000) : null]));
+  async function createCollection({ name, description = null, identity = null }) {
+    return one(q("INSERT INTO design_collections (name, description, identity) VALUES ($1, $2, $3::jsonb) RETURNING *",
+      [String(name).slice(0, 120), description ? String(description).slice(0, 1000) : null, json(identity || {})]));
   }
-  async function updateCollection(id, { name, description }) {
-    return one(q(`UPDATE design_collections SET name = COALESCE($2, name), description = COALESCE($3, description), updated_at = now()
-                  WHERE id = $1 RETURNING *`, [id, name ? String(name).slice(0, 120) : null, description ?? null]));
+  async function updateCollection(id, { name, description, identity }) {
+    return one(q(`UPDATE design_collections SET name = COALESCE($2, name), description = COALESCE($3, description),
+                    identity = COALESCE($4::jsonb, identity), updated_at = now()
+                  WHERE id = $1 RETURNING *`, [id, name ? String(name).slice(0, 120) : null, description ?? null, identity ? json(identity) : null]));
   }
   async function deleteCollection(id) {
     await q("DELETE FROM design_collections WHERE id = $1", [id]);
@@ -387,7 +428,7 @@ function createRepo(db) {
     upsertSupplierProduct, upsertVariants, getSupplierProduct, findSupplierProduct, listVariantsWithCosts,
     listSelections, addSelection, removeSelection,
     createAsset, getAsset,
-    listDesigns, getDesign, createDesign, updateDesign, duplicateDesign, setDesignStatus,
+    listDesigns, countDesigns, findDuplicateDesigns, getDesign, createDesign, updateDesign, duplicateDesign, setDesignStatus,
     listCollections, getCollection, createCollection, updateCollection, deleteCollection, addDesignToCollection, removeDesignFromCollection,
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
@@ -397,4 +438,4 @@ function createRepo(db) {
   };
 }
 
-module.exports = { createRepo, DESIGN_KINDS, DESIGN_STATUSES, FULFILLMENT };
+module.exports = { createRepo, DESIGN_KINDS, DESIGN_STATUSES, FULFILLMENT, hammingHex, cleanTags };
