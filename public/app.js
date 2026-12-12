@@ -44,7 +44,8 @@ function formatPrice(amount, currency = "USD") {
 }
 
 // Shop categories, in display order. A product is placed in the first category whose
-// pattern matches its Shopify collections, then its product type, then its title.
+// pattern matches its product type (the Studio sets this to the category name), then its
+// Shopify collections, then its title.
 const CATEGORIES = [
   { slug: "shirts", name: "Shirts", note: "Tees & hoodies", image: "/images/shirts.jpg", alt: "Pink crewneck sweatshirt", intro: "Soft tees, cozy hoodies and crewnecks, printed with designs from our studio and made to order in your size.", pattern: /\b(t-?shirts?|shirts?|tees?|tanks?|hoodies?|sweatshirts?|crewnecks?|apparel)\b/ },
   { slug: "signs", name: "Signs", note: "Home & events", image: "/images/signs.jpg", alt: "White welcome sign on a wooden wall", intro: "Welcome signs, home decor and event signs, personalized with your names, dates and words.", pattern: /\b(signs?|signage|plaques?|wall (art|decor))\b/ },
@@ -92,7 +93,7 @@ function matchCategory(text = "") {
 
 function findCategory(product) {
   const collectionText = (product.collections || []).map((collection) => `${collection.title} ${collection.handle.replace(/-/g, " ")}`).join(" | ");
-  return matchCategory(collectionText) || matchCategory(product.productType) || matchCategory(product.title);
+  return matchCategory(product.productType) || matchCategory(collectionText) || matchCategory(product.title);
 }
 
 function getCategory(product) {

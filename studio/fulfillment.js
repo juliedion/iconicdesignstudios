@@ -17,7 +17,7 @@ const ROUTES = {
 const METAFIELD = { namespace: "iconic_studio", key: "fulfillment_route" };
 const PRINTKK = /printkk|print\s*kk/i;
 const SHIPPING_SCOPES = ["read_shipping", "write_shipping"];
-const AUDIT_SCOPES = ["read_shipping", "read_inventory"];
+const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_publications"];
 const PROFILE_NAME = "Iconic Studio · Free shipping (print on demand)";
 
 // Route for a customized product: supplier + fulfillment choice.
@@ -89,12 +89,20 @@ async function audit(env, fetchImpl, studioProducts) {
           variants(first: 20) { nodes { sku inventoryItem { inventoryLevels(first: 10) { nodes { location { name isFulfillmentService fulfillmentService { serviceName } } } } } } } }
       }`, { id: product.productGid })).product);
       if (!checked.ok) { result.products.push({ code: product.code, ok: false, error: checked.error }); continue; }
+      // Which sales channels the product is published to (needs read_publications).
+      let channels = null;
+      if (s.has("read_publications")) {
+        const pub = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
+          product(id: $id) { resourcePublications(first: 20) { nodes { isPublished publication { name } } } }
+        }`, { id: product.productGid })).product?.resourcePublications?.nodes || []);
+        channels = pub.ok ? pub.data.filter((n) => n.isPublished).map((n) => n.publication?.name).filter(Boolean) : [`(couldn't read: ${pub.error})`];
+      }
       const p = checked.data;
       const locations = [...new Set((p?.variants?.nodes || []).flatMap((v) => v.inventoryItem?.inventoryLevels?.nodes || []).map((l) => l.location?.fulfillmentService?.serviceName || l.location?.name).filter(Boolean))];
       const routedToPrintkk = locations.some((name) => PRINTKK.test(name));
       const expected = routeFor(product);
       const tagged = p?.metafield?.value || null;
-      const row = { code: product.code, title: p?.title, status: p?.status, route: expected, metafieldRoute: tagged, locations, ok: !routedToPrintkk && tagged === expected };
+      const row = { code: product.code, title: p?.title, status: p?.status, route: expected, metafieldRoute: tagged, locations, channels, ok: !routedToPrintkk && tagged === expected };
       if (routedToPrintkk) result.issues.push({ level: "error", message: `${product.code} is stocked at a PrintKK location: PrintKK could fulfil it. Remove that location from the product in Shopify.` });
       else if (tagged !== expected) result.issues.push({ level: "warn", message: `${product.code} has no Studio fulfillment route on its Shopify draft yet. Update the draft to add it.` });
       result.products.push(row);
