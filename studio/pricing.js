@@ -16,6 +16,8 @@ const DEFAULTS = Object.freeze({
   returnPct: 0.03,           // allowance for returns / reprints
   promoPct: 0,               // average discount applied to sales
   adCostPerSale: 0,          // advertising cost per sale
+  supplierExtraPerUnit: 0,   // extra supplier charges per unit (e.g. extra print areas, personalization, surcharges)
+  costBufferPct: 0,          // safety buffer on the supplier cost for unannounced price changes
   shippingMode: "free",      // "free" (you absorb shipping) or "customer_paid"
   customerShippingCharge: null, // when customer_paid: null = charge the supplier's first-item rate
   shippingRegion: "US",
@@ -55,8 +57,14 @@ function shippingCharge(settings, shippingFirst) {
     : num(shippingFirst));
 }
 
+// Supplier cost including the extra-charge allowance and safety buffer.
+function effectiveCost(cost, settings) {
+  return num(cost) * (1 + settings.costBufferPct) + settings.supplierExtraPerUnit;
+}
+
 // Full profit breakdown at a given retail price.
-function evaluate(price, { cost, shippingFirst, shippingAdditional }, settings) {
+function evaluate(price, { cost: rawCost, shippingFirst, shippingAdditional }, settings) {
+  const cost = effectiveCost(rawCost, settings);
   const p = num(price);
   const discounted = p * (1 - settings.promoPct);
   const charge = shippingCharge(settings, shippingFirst);
@@ -76,7 +84,8 @@ function evaluate(price, { cost, shippingFirst, shippingAdditional }, settings) 
     shippingCharged: charge,
     revenue: round2(revenue),
     costs: {
-      product: round2(num(cost)),
+      product: round2(num(rawCost)),
+      supplierExtras: round2(cost - num(rawCost)),
       shipping: round2(shipping),
       paymentFees: round2(fees),
       returnAllowance: round2(returns),
@@ -91,7 +100,8 @@ function evaluate(price, { cost, shippingFirst, shippingAdditional }, settings) 
 }
 
 // Price that achieves the target margin, solved exactly, then rounded up to the ending.
-function suggestPrice({ cost, shippingFirst, shippingAdditional }, settings) {
+function suggestPrice({ cost: rawCost, shippingFirst, shippingAdditional }, settings) {
+  const cost = effectiveCost(rawCost, settings);
   const m = settings.targetMargin;
   const d = settings.promoPct;
   const shipping = num(shippingFirst);
@@ -103,7 +113,7 @@ function suggestPrice({ cost, shippingFirst, shippingAdditional }, settings) {
   const discounted = (fixedCosts - charge * keep) / denominator;
   const exact = Math.max(0.01, discounted / (1 - d));
   const price = roundUpToEnding(exact, settings.priceEnding);
-  return { ok: true, exactPrice: round2(exact), price, breakdown: evaluate(price, { cost, shippingFirst, shippingAdditional }, settings) };
+  return { ok: true, exactPrice: round2(exact), price, breakdown: evaluate(price, { cost: rawCost, shippingFirst, shippingAdditional }, settings) };
 }
 
-module.exports = { DEFAULTS, resolveSettings, roundUpToEnding, evaluate, suggestPrice };
+module.exports = { effectiveCost, DEFAULTS, resolveSettings, roundUpToEnding, evaluate, suggestPrice };

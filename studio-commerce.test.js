@@ -74,6 +74,7 @@ test("listing uses supplier facts only, strips size-guide styling and flags stag
 test("pricing → cost verification → listing → approval-gated Shopify DRAFT, updated (not duplicated) on rerun", async (context) => {
   const log = [];
   const shopifyProducts = [];
+  const bulkCostUpdates = [];
   const env = {
     STUDIO_PASSWORD_HASH: auth.hashPassword("pw-123456789012"), STUDIO_SESSION_SECRET: crypto.randomBytes(32).toString("base64url"),
     YOYCOL_ACCESS_KEY: "test-access", YOYCOL_SECRET_KEY: "test-secret",
@@ -104,6 +105,10 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
       const { query, variables } = JSON.parse(init.body);
       if (/collections\(first/.test(query)) return Response.json({ data: { collections: { nodes: [] } } });
       if (/collectionCreate/.test(query)) return Response.json({ data: { collectionCreate: { collection: { id: "gid://shopify/Collection/5", title: variables.collection.title }, userErrors: [] } } });
+      if (/productVariantsBulkUpdate/.test(query)) {
+        bulkCostUpdates.push(variables);
+        return Response.json({ data: { productVariantsBulkUpdate: { productVariants: variables.variants.map((v) => ({ id: v.id, sku: "ICP000001-WHITE-U", inventoryItem: { unitCost: { amount: v.inventoryItem.cost, currencyCode: "USD" } } })), userErrors: [] } } });
+      }
       if (/productSet/.test(query)) {
         const input = variables.input;
         assert.equal(input.status, "DRAFT");
@@ -182,10 +187,56 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
   assert.equal(sent.files.length, 1);
   assert.equal(sent.productType, "Handbags");
 
+  // Cost-only sync: touches variant cost only, never productSet or media.
+  const productSetCallsBefore = log.filter((e) => /productSet/.test(e.body || "")).length;
+  const costSync = await call(`/customized/${customized.id}/shopify-cost`, "POST", { confirm: true });
+  assert.equal(costSync.status, 200);
+  assert.equal(costSync.updated[0].inventoryItem.unitCost.amount, "12.68");
+  assert.equal(bulkCostUpdates.length, 1);
+  assert.equal(log.filter((e) => /productSet/.test(e.body || "")).length, productSetCallsBefore);
+
   // Rerun updates the same Shopify product instead of creating a duplicate.
   const again = await call(`/customized/${customized.id}/shopify-draft`, "POST", { confirm: true });
   assert.equal(again.status, 200);
   assert.equal(again.updated, true);
   assert.equal(shopifyProducts.length, 1);
   assert.ok(log.every((e) => !/publishablePublish|ACTIVE/.test(e.body || "")));
+});
+
+test("extra supplier charges and cost buffer are included in price and profit", () => {
+  const item = { cost: 10, shippingFirst: 5, shippingAdditional: 3 };
+  const plain = pricing.evaluate(40, item, pricing.resolveSettings({}));
+  const guarded = pricing.evaluate(40, item, pricing.resolveSettings({ supplierExtraPerUnit: 1.5, costBufferPct: 0.05 }));
+  assert.equal(guarded.costs.product, 10);
+  assert.equal(guarded.costs.supplierExtras, 2);
+  assert.equal(Math.round((plain.profit - guarded.profit) * 100) / 100, 2);
+  assert.ok(pricing.suggestPrice(item, pricing.resolveSettings({ supplierExtraPerUnit: 1.5 })).price > pricing.suggestPrice(item, pricing.resolveSettings({})).price);
+});
+
+test("trusted salesPrice is verified until the supplier price changes; a change needs re-confirmation", async () => {
+  const env = { STUDIO_DB_MEMORY: "1", STUDIO_DB_INSTANCE: crypto.randomUUID() };
+  const repo = createRepo(await getDatabase(env));
+  const { pricingContext } = require("./studio/commerce");
+  const product = await repo.upsertSupplierProduct("yoycol", { id: 1, spuCode: "S1", name: "Tote", group: "Accessories", subcategory: "Bags & totes", placements: [] });
+  const variant = { id: 11, skuCode: "SKU-1", color: "White", size: "U", currency: "USD" };
+  await repo.upsertVariants(product.id, [{ ...variant, price: 12.68 }]);
+  const customized = await repo.createCustomized({ name: "Tote", supplierProductId: product.id });
+  const [row] = await repo.listVariantsWithCosts(product.id);
+  await repo.recordShippingCosts(row.id, { region: "US", level: "Standard Shipping", first: 17.2, additional: 13.94 });
+  const ctx = async () => (await pricingContext({}, async () => { throw new Error("no network"); }, repo, await repo.getCustomized(customized.id))).rows[0];
+
+  assert.equal((await ctx()).costVerified, false);
+  await repo.setSetting("salesprice_verified", true);
+  assert.equal((await ctx()).costVerified, true);
+  assert.equal((await ctx()).costHow, "trusted salesPrice (no price change)");
+
+  await repo.upsertVariants(product.id, [{ ...variant, price: 13.5 }]);
+  const changed = await ctx();
+  assert.equal(changed.costVerified, false);
+  assert.deepEqual([changed.priceChange.from, changed.priceChange.to], [12.68, 13.5]);
+
+  await repo.verifySupplierCosts(product.id, "Re-confirmed new price");
+  const reconfirmed = await ctx();
+  assert.equal(reconfirmed.costVerified, true);
+  assert.equal(reconfirmed.priceChange, null);
 });

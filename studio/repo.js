@@ -332,6 +332,15 @@ function createRepo(db) {
     await logApproval("supplier_product", supplierProductId, "verify_costs", "approved", note);
     return rows.length;
   }
+  // Supplier-API base cost history (newest first) for change detection.
+  async function supplierCostHistory(supplierProductId) {
+    return q(
+      `SELECT pc.supplier_variant_id, pc.amount, pc.verified, pc.verified_note, pc.recorded_at
+       FROM product_costs pc JOIN supplier_variants v ON v.id = pc.supplier_variant_id
+       WHERE v.supplier_product_id = $1 AND pc.cost_type = 'base' AND pc.source = 'supplier_api'
+       ORDER BY pc.recorded_at DESC, pc.id DESC`, [supplierProductId]);
+  }
+
   async function savePricing(customizedId, pricing) {
     await q("UPDATE customized_products SET pricing = $2::jsonb, updated_at = now() WHERE id = $1", [customizedId, json(pricing)]);
   }
@@ -379,7 +388,7 @@ function createRepo(db) {
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
     latestCost, recordShippingCosts, shippingCostsFresh, verifySupplierCosts, savePricing, saveRetailPrices, saveListing,
-    getShopifyMappings, saveShopifyMappings,
+    getShopifyMappings, saveShopifyMappings, supplierCostHistory,
     logApproval, logUsage, usageSummary, saveResearch, listResearch, stats
   };
 }

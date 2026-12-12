@@ -24,7 +24,7 @@ function cleanSettings(input) {
     if (typeof pricing.DEFAULTS[key] === "string") out[key] = String(input[key]).slice(0, 60);
     else if (Number.isFinite(Number(input[key]))) out[key] = Number(input[key]);
   }
-  for (const key of ["targetMargin", "minMargin", "paymentPct", "returnPct", "promoPct"]) {
+  for (const key of ["targetMargin", "minMargin", "paymentPct", "returnPct", "promoPct", "costBufferPct"]) {
     if (key in out && (out[key] < 0 || out[key] > 0.95)) throw new CommerceError(400, `${key} must be between 0% and 95%.`);
   }
   return out;
@@ -32,6 +32,35 @@ function cleanSettings(input) {
 
 function categoryKeys(product) {
   return [`${product.category_group} › ${product.subcategory}`, product.category_group].filter(Boolean);
+}
+
+// Cost trust policy:
+//  - a cost is verified if the owner explicitly verified that exact supplier price, OR
+//  - salesPrice is trusted globally AND the supplier price hasn't changed since it was first seen.
+//  A price change (new amount vs. the previous supplier price) is NOT trusted until re-confirmed.
+async function costStatusMap(repo, supplierProductId) {
+  const trusted = (await repo.getSetting("salesprice_verified", false)) === true;
+  const rows = await repo.supplierCostHistory(supplierProductId);
+  const byVariant = new Map();
+  for (const row of rows) {
+    if (!byVariant.has(row.supplier_variant_id)) byVariant.set(row.supplier_variant_id, []);
+    byVariant.get(row.supplier_variant_id).push(row);
+  }
+  const status = new Map();
+  for (const [variantId, history] of byVariant) {
+    const [latest, previous] = history;
+    const changed = previous && Number(previous.amount) !== Number(latest.amount)
+      ? { from: Number(previous.amount), to: Number(latest.amount), at: latest.recorded_at }
+      : null;
+    const verified = Boolean(latest.verified) || (trusted && !changed);
+    status.set(String(variantId), {
+      verified,
+      how: latest.verified ? "confirmed by you" : verified ? "trusted salesPrice (no price change)" : changed ? "supplier price changed: re-confirm" : "not verified",
+      priceChange: changed && !latest.verified ? changed : null,
+      amount: Number(latest.amount)
+    });
+  }
+  return { trusted, status };
 }
 
 async function settingsFor(repo, product, customized) {
@@ -80,7 +109,7 @@ async function shippingFor(env, fetchImpl, repo, variants, settings) {
 async function pricingContext(env, fetchImpl, repo, customized) {
   const product = await repo.getSupplierProduct(customized.supplier_product_id);
   const { settings, source } = await settingsFor(repo, product, customized);
-  const salesPriceVerified = (await repo.getSetting("salesprice_verified", false)) === true;
+  const { trusted: salesPriceVerified, status: costStatus } = await costStatusMap(repo, product.id);
   const variants = (await repo.listVariantsWithCosts(product.id)).filter((variant) => variant.available !== false);
   const shipping = await shippingFor(env, fetchImpl, repo, variants, settings);
   const saved = customized.pricing?.prices || {};
@@ -93,7 +122,9 @@ async function pricingContext(env, fetchImpl, repo, customized) {
     return {
       sku: variant.sku, supplierVariantId: variant.id, color: variant.color, size: variant.size,
       cost: Number.isFinite(item.cost) ? item.cost : null,
-      costVerified: Boolean(variant.cost_verified) || salesPriceVerified,
+      costVerified: costStatus.get(String(variant.id))?.verified ?? Boolean(variant.cost_verified),
+      costHow: costStatus.get(String(variant.id))?.how || null,
+      priceChange: costStatus.get(String(variant.id))?.priceChange || null,
       costSource: variant.cost_source_field || null,
       shipping: { ...ship },
       suggested: suggestion?.ok ? suggestion.price : null,
@@ -121,13 +152,14 @@ async function listingContext(env, fetchImpl, repo, customized, prices) {
   const saved = customized.listing || {};
   const selectedIds = Array.isArray(saved.selectedMockupIds) ? saved.selectedMockupIds.map(String) : mockups.filter((m) => !m.flags.length).map((m) => String(m.id));
   const selected = mockups.filter((m) => selectedIds.includes(String(m.id)));
-  const salesPriceVerified = (await repo.getSetting("salesprice_verified", false)) === true;
+  const { status: costStatus } = await costStatusMap(repo, product.id);
   const generated = buildListing({
     customized, product,
     variants: variants.map((v) => ({ id: v.id, sku: v.sku, color: v.color, size: v.size, available: v.available })),
     design, collectionName: collection?.name || null, sizeGuideHtml, prices, selectedMockups: selected
   });
-  const costBySku = new Map(variants.map((v) => [v.sku, (v.cost_verified || salesPriceVerified) ? Number(v.base_cost) : null]));
+  // Only verified, unchanged supplier prices are ever sent to Shopify as unit cost.
+  const costBySku = new Map(variants.map((v) => [v.sku, costStatus.get(String(v.id))?.verified ? Number(v.base_cost) : null]));
   for (const variant of generated.variants) variant.verifiedCost = costBySku.get(variant.supplierSku) || null;
   const overrides = saved.overrides || {};
   const listing = {
@@ -174,6 +206,13 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
   }
 
   // ---------- cost verification for one supplier product ----------
+  const costsMatch = route.match(/^\/products\/(\d+)\/costs$/);
+  if (costsMatch && method === "GET") {
+    const { trusted, status } = await costStatusMap(repo, Number(costsMatch[1]));
+    await send(response, 200, { trusted, variants: Object.fromEntries(status) });
+    return true;
+  }
+
   const verifyMatch = route.match(/^\/products\/(\d+)\/costs\/verify$/);
   if (verifyMatch && method === "POST") {
     const body = await readJson(request);
@@ -210,7 +249,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     return true;
   }
 
-  const match = route.match(new RegExp(`^/customized/(${UUID})/(pricing|listing|shopify-draft)$`));
+  const match = route.match(new RegExp(`^/customized/(${UUID})/(pricing|listing|shopify-draft|shopify-cost)$`));
   if (!match) return false;
   const [, id, section] = match;
   const customized = await repo.getCustomized(id);
@@ -256,6 +295,29 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const prices = Object.entries(fresh.pricing?.prices || {}).map(([sku, price]) => ({ sku, price }));
     const context = await listingContext(env, fetchImpl, repo, fresh, prices);
     await send(response, 200, { ...context, mappings: await repo.getShopifyMappings(id) });
+    return true;
+  }
+
+  // Updates ONLY the "Cost per item" on an existing Shopify draft (no duplicate, no media/listing changes).
+  if (section === "shopify-cost" && method === "POST") {
+    const body = await readJson(request);
+    if (body.confirm !== true) throw new CommerceError(400, "Confirm updating the Shopify cost per item.");
+    const mappings = await repo.getShopifyMappings(id);
+    const productGid = mappings.find((row) => row.shopify_product_gid)?.shopify_product_gid;
+    if (!productGid) throw new CommerceError(400, "This product has no Shopify draft yet.");
+    const { status: costStatus } = await costStatusMap(repo, customized.supplier_product_id);
+    const variants = await repo.listVariantsWithCosts(customized.supplier_product_id);
+    const updates = [];
+    const skipped = [];
+    for (const mapping of mappings.filter((row) => row.shopify_variant_gid)) {
+      const variant = variants.find((v) => String(v.id) === String(mapping.supplier_variant_id));
+      const status = variant && costStatus.get(String(variant.id));
+      if (!variant || !status?.verified) { skipped.push({ variant: mapping.shopify_variant_gid, reason: status?.how || "no verified cost" }); continue; }
+      updates.push({ variantGid: mapping.shopify_variant_gid, cost: Number(variant.base_cost) });
+    }
+    const updated = updates.length ? await shopify.updateVariantCosts(env, fetchImpl, productGid, updates) : [];
+    await repo.logApproval("customized_product", id, "update_shopify_cost", "approved", null, { productGid, updates });
+    await send(response, 200, { productGid, updated, skipped });
     return true;
   }
 

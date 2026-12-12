@@ -588,7 +588,7 @@
           h("p", { class: "hint", text: "Off by default. Even when on, every request shows a confirmation first." })),
         h("article", { class: "card" },
           h("h2", { text: "Product costs" }),
-          h("p", { text: "Prices from Yoycol's catalog are stored as unverified costs (field: salesPrice). Profit numbers are shown with an "unverified" warning, and your unit cost isn't sent to Shopify, until you confirm (per product or for all products above) that salesPrice matches what Yoycol charges you." })),
+          h("p", { text: "Prices from Yoycol's catalog are stored as unverified costs (field: salesPrice). Profit numbers are shown with an “unverified” warning, and your unit cost isn't sent to Shopify, until you confirm (per product or for all products above) that salesPrice matches what Yoycol charges you." })),
         h("article", { class: "card" },
           h("h2", { text: "Usage this month" }),
           usage.length ? h("ul", { class: "plain-list" }, usage.map((item) => h("li", {}, h("strong", { text: `${item.provider} · ${item.operation.replace(/_/g, " ")}` }), h("div", { class: "muted small", text: `${item.calls} call${item.calls === 1 ? "" : "s"} · ${S.money(item.cost)}` })))) : h("p", { class: "muted", text: "No paid API usage yet." })),
@@ -615,7 +615,8 @@
       targetMargin: num(Math.round(defaults.targetMargin * 100), "1"), minMargin: num(Math.round(defaults.minMargin * 100), "1"),
       paymentPct: num(+(defaults.paymentPct * 100).toFixed(2)), paymentFixed: num(defaults.paymentFixed),
       returnPct: num(+(defaults.returnPct * 100).toFixed(1), "0.5"), promoPct: num(Math.round(defaults.promoPct * 100), "1"),
-      adCostPerSale: num(defaults.adCostPerSale, "0.25"), priceEnding: num(defaults.priceEnding)
+      adCostPerSale: num(defaults.adCostPerSale, "0.25"), priceEnding: num(defaults.priceEnding),
+      supplierExtraPerUnit: num(defaults.supplierExtraPerUnit, "0.25"), costBufferPct: num(+(defaults.costBufferPct * 100).toFixed(1), "0.5")
     };
     const shippingMode = h("select", {}, h("option", { value: "free", text: "Free shipping" }), h("option", { value: "customer_paid", text: "Customer pays shipping" }));
     shippingMode.value = defaults.shippingMode;
@@ -627,12 +628,13 @@
     const verified = h("input", { type: "checkbox", checked: salesPriceVerified });
     const save = h("button", { class: "btn btn-primary", type: "button", text: "Save pricing settings" });
     save.addEventListener("click", async () => {
-      if (verified.checked && !salesPriceVerified && !window.confirm("Confirm that Yoycol's catalog price (salesPrice) is what Yoycol actually charges you, for ALL products? You can instead verify products one at a time in Products.")) { verified.checked = false; return; }
+      if (verified.checked && !salesPriceVerified && !window.confirm("Trust Yoycol's salesPrice as your production cost for all products? Any later price change will be flagged and need your re-confirmation.")) { verified.checked = false; return; }
       try {
         await api("/pricing/settings", { method: "PUT", body: JSON.stringify({
           defaults: {
             targetMargin: f.targetMargin.value / 100, minMargin: f.minMargin.value / 100, paymentPct: f.paymentPct.value / 100, paymentFixed: f.paymentFixed.value,
             returnPct: f.returnPct.value / 100, promoPct: f.promoPct.value / 100, adCostPerSale: f.adCostPerSale.value, priceEnding: f.priceEnding.value,
+            supplierExtraPerUnit: f.supplierExtraPerUnit.value, costBufferPct: f.costBufferPct.value / 100,
             shippingMode: shippingMode.value, shippingLevel: shippingLevel.value, shippingRegion: "US"
           },
           categoryMargins: Object.fromEntries([...marginInputs.entries()].filter(([, input]) => input.value !== "").map(([key, input]) => [key, Number(input.value) / 100])),
@@ -652,12 +654,13 @@
           field("Payment fee %", f.paymentPct), field("Payment fee per order $", f.paymentFixed),
           field("Return allowance %", f.returnPct), field("Average promo discount %", f.promoPct),
           field("Ad cost per sale $", f.adCostPerSale), field("Price ending (.95 → $x.95)", f.priceEnding),
-          field("Shipping", shippingMode), field("Supplier shipping service (US)", shippingLevel)),
+          field("Shipping", shippingMode), field("Supplier shipping service (US)", shippingLevel),
+          field("Extra supplier charges per unit $", f.supplierExtraPerUnit), field("Supplier cost buffer %", f.costBufferPct)),
         rate ? h("p", { class: "hint", text: `Your Shopify plan is ${shop.plan.displayName}: Shopify Payments charges about ${rate[0]}% + $${rate[1].toFixed(2)} for standard US online cards (premium and international cards cost more).` }) : h("p", { class: "hint", text: "Payment fees default to Shopify Payments Basic (2.9% + $0.30). Grow 2.7%, Advanced 2.5%, Plus 2.25% (each + $0.30)." }),
         groups.length ? h("div", { class: "stack" }, h("h3", { text: "Target margin by category (%)" }),
           h("div", { class: "form-grid" }, [...marginInputs.entries()].map(([key, input]) => field(key, input)))) : null,
-        h("label", { class: "check" }, verified, " I've confirmed Yoycol's salesPrice is my actual cost for all products"),
-        h("p", { class: "hint", text: "Leave this off to keep costs marked unverified. You can also verify one product at a time from its pricing panel. Products can override margins individually." }),
+        h("label", { class: "check" }, verified, " Trust Yoycol's salesPrice as my production cost"),
+        h("p", { class: "hint", text: "When on, a product's salesPrice counts as verified until Yoycol changes that price. A changed price is flagged and stays unverified (and isn't sent to Shopify) until you re-confirm it. Extra charges and the buffer are added to every cost in price and profit calculations. Products can override margins individually." }),
         save),
       h("div", { class: "panel-card stack" },
         h("h3", { text: "Shopify drafts" }),

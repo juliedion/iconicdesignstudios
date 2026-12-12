@@ -150,6 +150,19 @@ async function ensureCollection(env, fetchImpl, title) {
   return { ...created.collectionCreate.collection, created: true };
 }
 
+// Updates only "Cost per item" (inventory item unit cost) on existing variants; needs write_products.
+async function updateVariantCosts(env, fetchImpl, productGid, updates) {
+  const data = await graphql(env, fetchImpl, `mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+    productVariantsBulkUpdate(productId: $productId, variants: $variants) {
+      productVariants { id sku inventoryItem { unitCost { amount currencyCode } } }
+      userErrors { field message }
+    }
+  }`, { productId: productGid, variants: updates.map((u) => ({ id: u.variantGid, inventoryItem: { cost: Number(u.cost).toFixed(2) } })) });
+  const result = data.productVariantsBulkUpdate;
+  if (result.userErrors?.length) throw new ShopifyAdminError(400, `Shopify: ${result.userErrors.map((e) => e.message).join("; ")}`);
+  return result.productVariants;
+}
+
 // Read-only: what Shopify actually stored for a Studio draft.
 async function draftDetails(env, fetchImpl, productGid) {
   const data = await graphql(env, fetchImpl, `query($id: ID!) {
@@ -170,4 +183,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

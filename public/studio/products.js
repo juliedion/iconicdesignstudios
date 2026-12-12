@@ -102,13 +102,14 @@
     const ads = h("input", { type: "number", min: "0", step: "0.25", value: String(s.adCostPerSale) });
     const priceInputs = new Map();
     const unverified = context.rows.some((row) => !row.costVerified);
+    const changes = context.rows.filter((row) => row.priceChange);
     const rows = context.rows.map((row) => {
       const input = h("input", { type: "number", min: "0", step: "0.01", value: row.price ?? "", placeholder: row.suggested ?? "", style: "width:92px" });
       priceInputs.set(row.sku, input);
       const ev = row.evaluation;
       return h("tr", {},
         h("td", { text: [row.color, row.size].filter(Boolean).join(" / ") || row.sku }),
-        h("td", { class: "num" }, money(row.cost), " ", row.costVerified ? h("span", { class: "status approved", text: "verified" }) : h("span", { class: "status needs_review", text: "unverified" })),
+        h("td", { class: "num", title: row.costHow || "" }, money(row.cost), " ", row.costVerified ? h("span", { class: "status approved", text: "verified" }) : h("span", { class: "status needs_review", text: row.priceChange ? "price changed" : "unverified" })),
         h("td", { class: "num", text: row.shipping?.first !== null && row.shipping?.first !== undefined ? `${money(row.shipping.first)} / ${money(row.shipping.additional)}` : "—", title: row.shipping?.level || "" }),
         h("td", { class: "num", text: row.suggested ? money(row.suggested) : "—", title: row.suggestionError || "" }),
         h("td", {}, input),
@@ -139,7 +140,9 @@
       } catch (error) { toast(error.message, true); }
     });
     fill(box, 
-      unverified ? h("p", { class: "warn", text: "Costs come from Yoycol's salesPrice and are NOT verified yet. Compare them with your Yoycol account before relying on these profit numbers." }) : h("p", { class: "ok-note", text: "Costs verified against your supplier account." }),
+      changes.length ? h("p", { class: "warn", text: `Yoycol's price changed for ${changes.length} variant${changes.length === 1 ? "" : "s"} (e.g. ${money(changes[0].priceChange.from)} → ${money(changes[0].priceChange.to)}). Re-check your prices, then confirm the new cost.` }) : null,
+      unverified && !changes.length ? h("p", { class: "warn", text: "Costs come from Yoycol's salesPrice and are NOT verified yet. Compare them with your Yoycol account before relying on these profit numbers." }) : null,
+      !unverified ? h("p", { class: "ok-note", text: `Costs verified (${context.rows[0]?.costHow || "confirmed"}).${s.supplierExtraPerUnit || s.costBufferPct ? ` Includes ${money(s.supplierExtraPerUnit)} extra charges and a ${pct(s.costBufferPct)} buffer per unit.` : ""}` }) : null,
       h("p", { class: "hint", text: `Target margin source: ${context.source.product?.targetMargin !== undefined ? "this product" : context.source.category ? `category (${context.source.category.key})` : "global default"}. Shipping: ${context.rows[0]?.shipping?.level || s.shippingLevel} to ${s.shippingRegion}, from Yoycol's live quote. Payment fees: ${pct(s.paymentPct)} + ${money(s.paymentFixed)}.` }),
       h("div", { class: "form-grid" }, field("Target margin %", marginInput), field("Shipping", shippingMode), field("Average promo discount %", promo), field("Return allowance %", returns), field("Ad cost per sale $", ads)),
       h("div", { class: "table-wrap" }, h("table", {},
@@ -251,7 +254,17 @@
       h("p", { class: "hint", text: "Creates or updates a DRAFT product (hidden from customers) with the listing, variants, SKUs, prices, images and collection above. Publishing stays manual in Shopify." }),
       mapping ? h("p", { class: "ok-note" }, "Draft exists in Shopify. ", adminUrl ? h("a", { href: adminUrl, target: "_blank", rel: "noopener", text: "Open in Shopify admin ↗" }) : null) : null,
       blockers.length ? h("ul", { class: "plain-list" }, blockers.map((b) => h("li", { class: "warn", text: b }))) : null,
-      button, out);
+      button,
+      mapping ? h("button", { class: "btn", type: "button", onclick: async () => {
+        if (!window.confirm("Update only the \u201cCost per item\u201d on the existing Shopify draft? Verified costs only; the listing, images and status stay unchanged.")) return;
+        try {
+          const result = await api(`/customized/${id}/shopify-cost`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+          fill(out, h("p", { class: result.updated.length ? "ok-note" : "warn", text: result.updated.length
+            ? `Shopify cost per item updated: ${result.updated.map((v) => `${v.sku} ${money(v.inventoryItem?.unitCost?.amount)}`).join(", ")}${result.skipped.length ? ` (${result.skipped.length} skipped: not verified)` : ""}.`
+            : `Nothing updated: ${result.skipped.map((x) => x.reason).join("; ")}` }));
+        } catch (error) { fill(out, h("p", { class: "warn", text: error.message })); }
+      }, text: "Update Shopify cost per item" }) : null,
+      out);
   }
 
   S.registerView("products", renderList);
