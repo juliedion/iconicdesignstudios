@@ -260,3 +260,12 @@ test("Studio data API rejects cross-site writes and requires sign-in", async (co
   const crossSite = await fetch(`${origin}/api/studio/designs`, { method: "POST", headers: { Cookie: cookie, Origin: "https://evil.example", "Content-Type": "application/json" }, body: JSON.stringify({ name: "x", kind: "artwork" }) });
   assert.equal(crossSite.status, 403);
 });
+
+test("signed-link rewriting copies payloads and never mutates frozen objects", async () => {
+  const storage = require("./studio/storage");
+  const frozen = Object.freeze({ rate: 0.029, nested: Object.freeze({ label: "x" }), list: Object.freeze([1, "a"]) });
+  const payload = { defaults: frozen, when: new Date(0) };
+  const out = await storage.signUrlsDeep({}, payload, 1000);
+  assert.deepEqual(out, { defaults: { rate: 0.029, nested: { label: "x" }, list: [1, "a"] }, when: new Date(0) });
+  assert.notEqual(out.defaults, frozen);
+});

@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const auth = require("./auth");
 const { createYoycolClient, readCredentials, YoycolError } = require("./yoycol");
 const { getCatalog, summarizeVariants, normalizeProduct } = require("./catalog");
@@ -217,15 +218,22 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
   throw new StudioError(404, "Studio route not found.");
 }
 
+function studioRouteLabel(url) {
+  return url.pathname.startsWith("/api/studio/") ? url.pathname : `/api/studio/${url.searchParams.get("path") || ""}`;
+}
+
 async function handleStudioRequest(request, response, url, env, fetchImpl) {
   try {
     await handleStudioApi(request, response, url, env, fetchImpl);
   } catch (error) {
     const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
-    if (status >= 500) console.error("Studio request failed:", error.message);
+    // Unexpected errors get a reference ID that matches the full details in the Vercel runtime logs.
+    const requestId = status === 500 ? crypto.randomUUID().slice(0, 8) : null;
+    if (status >= 500) console.error(`Studio request failed [${requestId || status}] ${request.method} ${url.pathname}${url.search}:`, error?.stack || error);
     if (!response.headersSent) {
       send(response, status, {
-        error: status === 500 ? "Unexpected server error." : error.message,
+        error: status === 500 ? `Unexpected server error while handling ${request.method} ${studioRouteLabel(url)} (reference ${requestId}). Details are in the Vercel runtime logs.` : error.message,
+        ...(requestId ? { requestId } : {}),
         ...(error instanceof YoycolError && error.code ? { yoycolCode: error.code } : {})
       });
     } else {

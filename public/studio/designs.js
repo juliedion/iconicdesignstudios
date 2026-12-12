@@ -561,7 +561,7 @@
     root.replaceChildren(h("div", { class: "loading", text: "Loading settings…" }));
     try {
       const services = await S.refreshServices();
-      const { yoycolTemplatesAllowed } = await api("/settings");
+      const { yoycolTemplatesAllowed } = await api("/settings").catch(() => ({ yoycolTemplatesAllowed: false }));
       const toggle = h("input", { type: "checkbox", checked: yoycolTemplatesAllowed });
       toggle.addEventListener("change", async () => {
         if (toggle.checked && !window.confirm("Allow the Studio to create designs (product templates) in your live Yoycol account? Each one still asks for confirmation. This never creates orders or charges.")) {
@@ -578,7 +578,8 @@
         }
       });
       const usage = services.usage || [];
-      const pricingCard = await pricingSettingsCard();
+      // Each card loads independently so one failing service can't blank the page.
+      const pricingCard = await pricingSettingsCard().catch((error) => h("div", { class: "panel-card stack" }, h("h3", { text: "Pricing & Shopify" }), h("p", { class: "warn", text: `This section couldn't load: ${error.message}` })));
       root.replaceChildren(pricingCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
@@ -605,7 +606,10 @@
 
   // ---------- Pricing & Shopify settings ----------
   async function pricingSettingsCard() {
-    const [{ defaults, categoryMargins, salesPriceVerified }, shopifyStatus] = await Promise.all([api("/pricing/settings"), api("/shopify/status")]);
+    const [pricingResult, shopifyResult] = await Promise.allSettled([api("/pricing/settings"), api("/shopify/status")]);
+    if (pricingResult.status === "rejected") throw new Error(`Pricing settings: ${pricingResult.reason.message}`);
+    const { defaults, categoryMargins, salesPriceVerified } = pricingResult.value;
+    const shopifyStatus = shopifyResult.status === "fulfilled" ? shopifyResult.value : { configured: true, connected: false, error: shopifyResult.reason.message };
     const num = (value, step = "0.01") => h("input", { type: "number", step, value: String(value) });
     const f = {
       targetMargin: num(Math.round(defaults.targetMargin * 100), "1"), minMargin: num(Math.round(defaults.minMargin * 100), "1"),
@@ -665,7 +669,11 @@
               h("li", { text: "Give it Admin API access: read_products, write_products, read_files, write_files. Release a version and install it on your store." }),
               h("li", { text: "Copy the Client ID and Client secret into Vercel as SHOPIFY_ADMIN_CLIENT_ID and SHOPIFY_ADMIN_CLIENT_SECRET, then redeploy." })))
           : shopifyStatus.connected
-            ? h("p", { class: "ok-note", text: `Connected to ${shop.name} (${shop.myshopifyDomain}), plan: ${shop.plan?.displayName || "unknown"}. The Studio only creates drafts.` })
+            ? h("div", { class: "stack" },
+              h("p", { class: "ok-note", text: `Connected to ${shop.name} (${shop.myshopifyDomain}) through ${shopifyStatus.app || "your app"}, plan: ${shop.plan?.displayName || "unknown"}. The Studio only creates drafts.` }),
+              shopifyStatus.missingScopes?.length
+                ? h("p", { class: "warn", text: `Missing access: ${shopifyStatus.missingScopes.join(", ")}. Add them to the app version, release it and approve the update in Shopify.` })
+                : h("p", { class: "hint", text: `Granted access: ${(shopifyStatus.grantedScopes || []).join(", ")}` }))
             : h("p", { class: "warn", text: `Credentials found but connection failed: ${shopifyStatus.error}` })));
   }
 

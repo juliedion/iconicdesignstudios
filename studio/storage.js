@@ -137,15 +137,15 @@ async function signedReadUrl(env, url, { ttlMs = 60 * 60 * 1000 } = {}) {
   return presignedUrl;
 }
 
-// Replaces private Blob URLs in API rows (in place) with short-lived signed links.
+// Returns a COPY of an API payload with private Blob URLs replaced by short-lived signed links.
+// Never mutates the input (payloads can contain frozen constants or shared cached objects).
 async function signUrlsDeep(env, value, ttlMs) {
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) value[i] = await signUrlsDeep(env, value[i], ttlMs);
-    return value;
-  }
+  if (Array.isArray(value)) return Promise.all(value.map((item) => signUrlsDeep(env, item, ttlMs)));
+  if (value instanceof Date) return value;
   if (value && typeof value === "object") {
-    for (const key of Object.keys(value)) value[key] = await signUrlsDeep(env, value[key], ttlMs);
-    return value;
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = await signUrlsDeep(env, item, ttlMs);
+    return out;
   }
   return typeof value === "string" && isPrivateBlobUrl(value) ? signedReadUrl(env, value, { ttlMs }) : value;
 }
