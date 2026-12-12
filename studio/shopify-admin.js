@@ -73,9 +73,28 @@ async function graphql(env, fetchImpl, query, variables = {}) {
   return payload.data;
 }
 
+const REQUIRED_SCOPES = ["read_products", "write_products", "write_files"];
+
 async function shopInfo(env, fetchImpl) {
   const data = await graphql(env, fetchImpl, "query { shop { name myshopifyDomain currencyCode plan { displayName } } }");
   return data.shop;
+}
+
+// Verifies the connection end to end: token issuance, granted scopes (as installed, not as requested) and shop access.
+async function connectionCheck(env, fetchImpl) {
+  const data = await graphql(env, fetchImpl, `query {
+    shop { name myshopifyDomain currencyCode plan { displayName } }
+    currentAppInstallation { app { title } accessScopes { handle } }
+  }`);
+  const granted = (data.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle);
+  // write_* implies read_* for the same resource.
+  const has = (scope) => granted.includes(scope) || (scope.startsWith("read_") && granted.includes(scope.replace("read_", "write_")));
+  return {
+    shop: data.shop,
+    app: data.currentAppInstallation?.app?.title || null,
+    grantedScopes: granted,
+    missingScopes: REQUIRED_SCOPES.filter((scope) => !has(scope))
+  };
 }
 
 const PRODUCT_SET = `mutation StudioProductSet($input: ProductSetInput!, $identifier: ProductSetIdentifiers) {
@@ -132,4 +151,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

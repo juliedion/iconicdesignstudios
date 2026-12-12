@@ -186,12 +186,16 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
   // ---------- Shopify connection ----------
   if (route === "/shopify/status" && method === "GET") {
     const config = shopify.adminConfig(env);
-    if (!config.configured) { await send(response, 200, { configured: false, domain: config.domain || null }); return true; }
+    // Names only (never values), to diagnose missing or misnamed variables.
+    const present = {
+      SHOPIFY_STORE_DOMAIN: Boolean(config.domain), SHOPIFY_ADMIN_CLIENT_ID: Boolean(config.clientId), SHOPIFY_ADMIN_CLIENT_SECRET: Boolean(config.clientSecret)
+    };
+    if (!config.configured) { await send(response, 200, { configured: false, domain: config.domain || null, present }); return true; }
     try {
-      const shop = await shopify.shopInfo(env, fetchImpl);
-      await send(response, 200, { configured: true, connected: true, shop });
+      const check = await shopify.connectionCheck(env, fetchImpl);
+      await send(response, 200, { configured: true, connected: true, present, requiredScopes: shopify.REQUIRED_SCOPES, ...check });
     } catch (error) {
-      await send(response, 200, { configured: true, connected: false, error: error.message });
+      await send(response, 200, { configured: true, connected: false, present, error: error.message });
     }
     return true;
   }

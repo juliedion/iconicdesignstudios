@@ -112,7 +112,8 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
         return Response.json({ data: { productSet: { product: { id, handle: "tote", status: "DRAFT", title: input.title,
           variants: { nodes: input.variants.map((v, i) => ({ id: `gid://shopify/ProductVariant/${i + 1}`, sku: v.sku, price: v.price, selectedOptions: [] })) } }, userErrors: [] } } });
       }
-      if (/shop \{/.test(query)) return Response.json({ data: { shop: { name: "Iconic", myshopifyDomain: "iconic-test.myshopify.com", currencyCode: "USD", plan: { displayName: "Basic" } } } });
+      if (/shop \{/.test(query)) return Response.json({ data: { shop: { name: "Iconic", myshopifyDomain: "iconic-test.myshopify.com", currencyCode: "USD", plan: { displayName: "Basic" } },
+        currentAppInstallation: { app: { title: "Iconic Studio" }, accessScopes: [{ handle: "write_products" }, { handle: "write_files" }] } } });
     }
     throw new Error(`Unexpected fetch ${url}`);
   };
@@ -126,6 +127,13 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
     const r = await fetch(`${origin}/api/studio${p}`, { method, headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, ...(await r.json()) };
   };
+
+  // Connection check: token issued, scopes verified as granted (write_products implies read_products).
+  const status = await call("/shopify/status");
+  assert.equal(status.connected, true);
+  assert.equal(status.app, "Iconic Studio");
+  assert.deepEqual(status.missingScopes, []);
+  assert.deepEqual(status.present, { SHOPIFY_STORE_DOMAIN: true, SHOPIFY_ADMIN_CLIENT_ID: true, SHOPIFY_ADMIN_CLIENT_SECRET: true });
 
   // Product, design, collection, customized product with supplier mockups (as after a Yoycol template).
   const supplierProductId = (await call("/selections", "POST", { productId: "3091" })).selections[0].id;
