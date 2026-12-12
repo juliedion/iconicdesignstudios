@@ -150,10 +150,24 @@ async function ensureCollection(env, fetchImpl, title) {
   return { ...created.collectionCreate.collection, created: true };
 }
 
+// Read-only: what Shopify actually stored for a Studio draft.
+async function draftDetails(env, fetchImpl, productGid) {
+  const data = await graphql(env, fetchImpl, `query($id: ID!) {
+    product(id: $id) {
+      id title handle status productType vendor tags onlineStoreUrl publishedAt
+      seo { title description }
+      media(first: 20) { nodes { mediaContentType status alt } }
+      collections(first: 10) { nodes { title } }
+      variants(first: 100) { nodes { sku price inventoryPolicy inventoryItem { tracked unitCost { amount } } } }
+    }
+  }`, { id: productGid });
+  return data.product;
+}
+
 function adminProductUrl(env, productGid) {
   const { domain } = adminConfig(env);
   const id = String(productGid).split("/").pop();
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

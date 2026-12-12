@@ -259,6 +259,14 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     return true;
   }
 
+  if (section === "shopify-draft" && method === "GET") {
+    const mapping = (await repo.getShopifyMappings(id)).find((row) => row.shopify_product_gid);
+    if (!mapping) { await send(response, 200, { exists: false }); return true; }
+    const product = await shopify.draftDetails(env, fetchImpl, mapping.shopify_product_gid);
+    await send(response, 200, { exists: Boolean(product), product, adminUrl: shopify.adminProductUrl(env, mapping.shopify_product_gid) });
+    return true;
+  }
+
   if (section === "shopify-draft" && method === "POST") {
     const body = await readJson(request);
     if (body.confirm !== true) throw new CommerceError(400, "Confirm creating a Shopify draft.");
