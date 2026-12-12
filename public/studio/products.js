@@ -7,7 +7,7 @@
   const { h, api, toast, money } = S;
   const $ = (selector) => document.querySelector(selector);
   // replaceChildren() would print "null" for skipped optional sections; filter them out.
-  const fill = (el, ...nodes) => fill(el, ...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
+  const fill = (el, ...nodes) => el.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
   const pct = (value) => (value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`);
   const STATUS = { draft: "Draft", print_files_ready: "Print files ready", mockup_requested: "Mockups requested", mockup_ready: "Mockups ready", mockup_failed: "Mockup failed", archived: "Archived" };
 
