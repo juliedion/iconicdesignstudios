@@ -10,8 +10,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Raleway:wght@400;500;600&family=Poppins:wght@300;400;500&family=Yellowtail&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=33" />
-    <script src="/app.js?v=6" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=34" />
+    <script src="/app.js?v=7" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#shop">Skip to products</a>
@@ -138,6 +138,7 @@
           <div class="category-list" id="category-list" role="group" aria-label="Filter by category">
             <button class="category-button is-active" data-category="All" type="button">All goods</button>
           </div>
+          <div class="style-list" id="style-list" role="group" aria-label="Filter by style" hidden></div>
           <label class="sort-control">Sort by
             <select id="sort-select" aria-label="Sort products">
               <option value="featured">Featured</option>
@@ -147,6 +148,11 @@
             </select>
           </label>
         </div>
+        <ul class="assurance shirts-only" aria-label="Before you order">
+          <li><a href="#fit"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg>Find your fit</a></li>
+          <li><a href="#how-it-works"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg>Printed after you order</a></li>
+          <li><a href="#care"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg>Care tips</a></li>
+        </ul>
         <div class="product-grid" id="product-grid" aria-live="polite"></div>
         <div class="empty-state" id="empty-state" hidden>
           <p class="empty-mark">Nothing here yet.</p>
@@ -155,6 +161,45 @@
         </div>
       </section>
       </div>
+
+      <section class="shirts-guide shirts-only" aria-label="Tees and hoodies guide">
+        <div class="guide-inner">
+          <div class="how-it-works" id="how-it-works">
+            <p class="script">how it works</p>
+            <h2>Made just for you, in three steps</h2>
+            <ol class="steps">
+              <li><span class="step-number">1</span><h3>Pick your design</h3><p>Browse tees, hoodies and crewnecks and choose the design you love.</p></li>
+              <li><span class="step-number">2</span><h3>Make it yours</h3><p>Choose your size and color, and add names, dates or initials where a product offers personalization.</p></li>
+              <li><span class="step-number">3</span><h3>We make it for you</h3><p>Your piece is printed after you order, then packed and shipped to your door.</p></li>
+            </ol>
+          </div>
+          <div class="guide-columns">
+            <div class="guide-card" id="fit">
+              <p class="script">find your fit</p>
+              <h3>Measure a shirt you already love</h3>
+              <ol>
+                <li>Lay it flat and smooth it out.</li>
+                <li><strong>Chest:</strong> measure straight across, about 1 inch below the armpits.</li>
+                <li><strong>Length:</strong> measure from the top of the shoulder down to the bottom hem.</li>
+                <li>Compare your numbers with the measurements listed for the product you’re choosing.</li>
+              </ol>
+              <p class="guide-note">Love a roomy, oversized look? Go up one or two sizes.</p>
+            </div>
+            <div class="guide-card" id="care">
+              <p class="script">care tips</p>
+              <h3>Keep your print looking new</h3>
+              <ul>
+                <li>Turn it inside out before washing.</li>
+                <li>Wash cold with similar colors.</li>
+                <li>Tumble dry low or hang to dry.</li>
+                <li>Never iron directly over the design.</li>
+                <li>Skip bleach.</li>
+              </ul>
+              <p class="guide-note">Always check the care label on your garment, too.</p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div class="stripe" aria-hidden="true"></div>
       <section class="promises" aria-label="Why shop with us">

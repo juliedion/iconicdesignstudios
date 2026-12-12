@@ -103,6 +103,36 @@ body.is-collection [data-home] { display: none; }
 .collection-art img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 8px solid #fff; background: var(--sky); }
 body.is-collection .shop-section { padding-top: 80px; }
 
+/* Tees & hoodies extras */
+.shirts-only { display: none !important; }
+body.collection-shirts .shirts-only { display: block !important; }
+body.collection-shirts ul.assurance { display: flex !important; }
+.style-list { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; order: 1; }
+.style-button { min-height: 36px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--navy); font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+.style-button:hover { border-bottom-color: var(--blush); }
+.style-button.is-active { border-bottom-color: var(--pink); color: var(--pink-deep); }
+.sort-control { order: 2; }
+.assurance { list-style: none; margin: 0 0 32px; padding: 16px 20px; flex-wrap: wrap; justify-content: center; gap: 8px 40px; background: #fff; }
+.assurance a { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--navy); text-decoration: none; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+.assurance a:hover { color: var(--pink-deep); }
+.assurance svg { width: 12px; height: 12px; fill: var(--pink); }
+.shirts-guide { background: var(--cream); }
+.guide-inner { max-width: var(--max); margin: 0 auto; padding: 112px 24px; }
+.how-it-works { text-align: center; scroll-margin-top: 120px; }
+.how-it-works h2 { margin: 0 0 48px; font-family: var(--serif); font-weight: 500; font-size: clamp(34px, 4vw, 46px); line-height: 1.1; color: var(--navy); }
+.steps { list-style: none; margin: 0 0 96px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
+.steps li { padding: 32px 28px; background: #fff; outline: 1px solid rgba(27,63,102,.15); outline-offset: -8px; }
+.step-number { display: inline-grid; place-items: center; width: 44px; height: 44px; margin-bottom: 16px; border-radius: 50%; background: var(--pink); color: #fff; font-family: var(--serif); font-weight: 500; font-size: 22px; }
+.steps h3, .guide-card h3 { margin: 0 0 8px; font-family: var(--label); font-weight: 600; font-size: 15px; letter-spacing: .14em; text-transform: uppercase; color: var(--navy); }
+.steps p { margin: 0; font-size: 15px; line-height: 1.7; color: #3A4756; }
+.guide-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.guide-card { padding: 40px 36px; background: var(--sky); scroll-margin-top: 120px; }
+.guide-card:last-child { background: #F6E9EE; }
+.guide-card .script { margin-bottom: 6px; font-size: 28px; }
+.guide-card ol, .guide-card ul { margin: 16px 0 20px; padding-left: 20px; font-size: 15px; line-height: 1.8; color: #3A4756; }
+.guide-card strong { font-weight: 500; color: var(--navy); }
+.guide-note { margin: 0; font-size: 14px; font-style: italic; color: var(--slate); }
+
 /* Categories */
 .categories { max-width: var(--max); margin: 0 auto; padding: 128px 24px; }
 .section-heading.centered { text-align: center; margin-bottom: 64px; }
@@ -279,6 +309,11 @@ body.is-collection .shop-section { padding-top: 80px; }
   .personalize-inner > img { min-height: 300px; }
   .personalize-copy { padding: 56px 24px; }
   .shop-toolbar { flex-direction: column; align-items: stretch; }
+  .steps, .guide-columns { grid-template-columns: 1fr; }
+  .steps { margin-bottom: 56px; }
+  .guide-inner { padding: 72px 16px; }
+  .guide-card { padding: 28px 22px; }
+  .assurance { justify-content: flex-start; }
   .product-grid { gap: 14px; }
   .product-card { padding: 6px 6px 14px; }
   .product-title { font-size: 14px; }

@@ -5,6 +5,7 @@ const state = {
   collections: [],
   category: "All",
   search: "",
+  style: "all",
   sort: "featured",
   cart: [],
   shopifyCartId: sessionStorage.getItem(remoteCartKey) || "",
@@ -20,6 +21,7 @@ const elements = {
   search: document.querySelector("#search-input"),
   sort: document.querySelector("#sort-select"),
   categoryList: document.querySelector("#category-list"),
+  styleList: document.querySelector("#style-list"),
   cartCount: document.querySelector("#cart-count"),
   drawerCount: document.querySelector("#drawer-count"),
   drawer: document.querySelector("#cart-drawer"),
@@ -54,6 +56,19 @@ const CATEGORIES = [
   { slug: "cutting-boards", name: "Cutting boards", note: "For the kitchen", image: "/images/cutting-boards.jpg", alt: "Wooden cutting boards with lemons", intro: "Cutting and serving boards for the kitchen, engraved to make a gift they'll keep.", pattern: /\b(cutting[- ]boards?|charcuterie( boards?)?|serving boards?)\b/ },
   { slug: "planners", name: "Planners & notepads", note: "Paper goods", image: "/images/planners.jpg", alt: "Open pink planner on a desk", intro: "Planners and notepads that make getting organized a little prettier.", pattern: /\b(planners?|notepads?|note ?pads?|notebooks?|journals?|stationery)\b/ }
 ];
+
+// Garment styles within Shirts. Checked in order, so "hoodie tee" counts as a hoodie.
+const SHIRT_STYLES = [
+  { slug: "hoodies", name: "Hoodies", pattern: /\b(hoodies?|hooded)\b/ },
+  { slug: "crewnecks", name: "Crewnecks", pattern: /\b(crew ?necks?|sweatshirts?)\b/ },
+  { slug: "tanks", name: "Tanks", pattern: /\b(tanks?|tank tops?)\b/ },
+  { slug: "tees", name: "Tees", pattern: /\b(t-?shirts?|tees?|shirts?)\b/ }
+];
+
+function getShirtStyle(product) {
+  const text = `${product.productType || ""} ${product.title || ""}`.toLowerCase();
+  return SHIRT_STYLES.find((style) => style.pattern.test(text))?.slug || "";
+}
 
 const ALL_COLLECTION = { slug: "all", name: "Shop all", note: "Everything we make", image: "/images/personalized.jpg", alt: "Pink notebook with an inspiring quote", intro: "Every shirt, tumbler, sign and gift in the studio, all made to order and ready to personalize." };
 
@@ -109,6 +124,7 @@ function normalizeShopifyProduct(product) {
     description: product.description,
     category: category?.name || collections[0]?.title || product.productType || "",
     categorySlug: category?.slug || "",
+    shirtStyle: category?.slug === "shirts" ? getShirtStyle({ productType: product.productType, title: product.title }) : "",
     collections,
     productType: product.productType,
     image: product.featuredImage?.url || product.images?.nodes?.[0]?.url || featuredVariant?.image || "",
@@ -202,8 +218,9 @@ function getVisibleProducts() {
     const matchesCategory = state.category === "All"
       || state.category === "all"
       || product.categorySlug === state.category;
+    const matchesStyle = state.category !== "shirts" || state.style === "all" || product.shirtStyle === state.style;
     const matchesSearch = !term || `${product.title} ${product.description} ${getCategory(product)}`.toLowerCase().includes(term);
-    return matchesCategory && matchesSearch;
+    return matchesCategory && matchesStyle && matchesSearch;
   });
   if (state.sort === "price-low") products.sort((a, b) => a.price - b.price);
   if (state.sort === "price-high") products.sort((a, b) => b.price - a.price);
@@ -218,6 +235,26 @@ function renderCategoryButtons() {
     <a class="category-button${category.slug === active ? " is-active" : ""}" href="${collectionPath(category.slug)}"${category.slug === active ? ' aria-current="page"' : ""}>${escapeHTML(category.name)}</a>`).join("");
 }
 
+function renderStyleButtons() {
+  if (state.category !== "shirts") return;
+  elements.styleList.hidden = false;
+  const displayOrder = ["tees", "hoodies", "crewnecks", "tanks"];
+  const styles = [{ slug: "all", name: "All styles" }, ...displayOrder.map((slug) => SHIRT_STYLES.find((style) => style.slug === slug))];
+  elements.styleList.innerHTML = styles.map((style) => `
+    <button class="style-button${style.slug === state.style ? " is-active" : ""}" type="button" data-style="${style.slug}" aria-pressed="${style.slug === state.style}">${escapeHTML(style.name)}</button>`).join("");
+}
+
+function chooseStyle(slug) {
+  state.style = SHIRT_STYLES.some((style) => style.slug === slug) ? slug : "all";
+  const url = new URL(location.href);
+  if (state.style === "all") url.searchParams.delete("style");
+  else url.searchParams.set("style", state.style);
+  state.listPath = `${url.pathname}${url.search}`;
+  if (!location.pathname.startsWith("/products/")) history.replaceState(history.state, "", state.listPath);
+  renderStyleButtons();
+  renderProducts();
+}
+
 function renderCollectionPage() {
   const collection = getRouteCollection();
   document.body.classList.toggle("is-collection", Boolean(collection));
@@ -226,9 +263,15 @@ function renderCollectionPage() {
     state.listPath = "/";
     return;
   }
-  if (location.pathname !== collectionPath(collection.slug)) history.replaceState({}, "", collectionPath(collection.slug));
+  if (location.pathname !== collectionPath(collection.slug)) history.replaceState({}, "", collectionPath(collection.slug) + location.search);
   state.category = collection.slug;
   state.listPath = collectionPath(collection.slug);
+  document.body.classList.add(`collection-${collection.slug}`);
+  if (collection.slug === "shirts") {
+    const requested = new URLSearchParams(location.search).get("style");
+    state.style = SHIRT_STYLES.some((style) => style.slug === requested) ? requested : "all";
+    if (state.style !== "all") state.listPath += `?style=${state.style}`;
+  }
   document.title = `${collection.name} — Iconic Design Studios`;
   document.querySelector("#collection-crumb").textContent = collection.name;
   document.querySelector("#collection-note").textContent = collection.note;
@@ -442,6 +485,10 @@ function checkout() {
 function bindEvents() {
   elements.search.addEventListener("input", (event) => { state.search = event.target.value; renderProducts(); });
   elements.sort.addEventListener("change", (event) => { state.sort = event.target.value; renderProducts(); });
+  elements.styleList.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-style]");
+    if (button) chooseStyle(button.dataset.style);
+  });
   elements.grid.addEventListener("click", (event) => {
     const button = event.target.closest("[data-open-product]");
     if (button) openProduct(button.dataset.openProduct);
@@ -485,6 +532,7 @@ async function initialize() {
   document.querySelector("#year").textContent = new Date().getFullYear();
   renderCollectionPage();
   renderCategoryButtons();
+  renderStyleButtons();
   bindEvents();
   try {
     const status = await apiRequest("/api/status");
