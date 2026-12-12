@@ -33,14 +33,16 @@ function describeProduct(product) {
 }
 
 function marketPrompt(product) {
+  const included = /pillow/i.test(product.name || "") ? " The Studio's item is a printed pillow COVER only (no insert)." : "";
   return [
-    `Find current US retail prices for products comparable to: "${describeProduct(product)}".`,
-    "Look at independent boutiques, Etsy shops and gift retailers selling custom or designer-printed versions (not blank wholesale, not bulk/promotional pricing, not digital downloads or printable files).",
-    "Only include the same kind of item (for example a pillow cover without an insert is not comparable to a pillow with an insert); say in notes what is included.",
-    "Return 6 to 12 real listings you can cite. Never invent listings or prices; if you find fewer, return fewer.",
+    `Find current US retail prices for products comparable to: "${describeProduct(product)}".${included}`,
+    "Cover all four channels where possible: Etsy shops, Amazon, independent boutiques, and established retailers (department or gift stores).",
+    "Only custom or designer-printed versions (not blank wholesale, not bulk/promotional pricing, not digital downloads or printable files).",
+    "Only include the same kind of item (for example a pillow cover without an insert is not comparable to a pillow with an insert).",
+    "Return 8 to 14 real listings you can cite. Never invent listings, prices or shipping costs; use null when a value isn't stated.",
     "Return ONLY a JSON object inside a ```json code block:",
-    `{"comps":[{"title":"","retailer":"","price":0.00,"url":"https://...","notes":"size/material if stated"}],"notes":"one sentence on the price range and what drives it"}`,
-    "Prices in USD, item price only (exclude shipping)."
+    `{"comps":[{"title":"","retailer":"","channel":"etsy|amazon|boutique|retailer","price":0.00,"shipping":0.00,"personalization":"none|name/monogram|custom design|...","material":"","quality":"construction or quality notes if stated","url":"https://...","notes":"size and what is included"}],"notes":"two sentences on the price range and what drives it (shipping, personalization, materials, quality)"}`,
+    "price = item price in USD; shipping = US shipping charge in USD for one item (0 if free shipping is stated, null if unknown)."
   ].join("\n");
 }
 
@@ -74,17 +76,36 @@ function summarize(rawComps) {
     // Digital downloads (PNG/SVG designs, printables, templates) aren't physical competitors.
     if (DIGITAL.test(`${c.title || ""} ${c.notes || ""}`)) continue;
     seen.add(url);
-    comps.push({ title: String(c.title || "").slice(0, 140), retailer: String(c.retailer || "").slice(0, 60), price: Math.round(price * 100) / 100, url: url.slice(0, 500), notes: String(c.notes || "").slice(0, 140) });
+    const shipping = c.shipping === null || c.shipping === undefined || c.shipping === "" || !Number.isFinite(Number(c.shipping)) ? null : Math.max(0, Math.min(100, Number(c.shipping)));
+    const round = (v) => Math.round(v * 100) / 100;
+    comps.push({
+      title: String(c.title || "").slice(0, 140), retailer: String(c.retailer || "").slice(0, 60),
+      channel: ["etsy", "amazon", "boutique", "retailer"].includes(String(c.channel || "").toLowerCase()) ? String(c.channel).toLowerCase() : null,
+      price: round(price), shipping: shipping === null ? null : round(shipping),
+      // Your prices include free shipping, so competitors are compared on what the customer pays in total.
+      delivered: round(price + (shipping ?? 0)),
+      personalization: String(c.personalization || "").slice(0, 80), material: String(c.material || "").slice(0, 80), quality: String(c.quality || "").slice(0, 140),
+      url: url.slice(0, 500), notes: String(c.notes || "").slice(0, 160)
+    });
   }
-  const prices = comps.map((c) => c.price).sort((a, b) => a - b);
+  // Older research has no delivered price; fall back to the item price.
+  const value = (c) => (Number.isFinite(c.delivered) ? c.delivered : c.price);
+  const prices = comps.map(value).sort((a, b) => a - b);
   const q1 = quantile(prices, 0.25);
   const q3 = quantile(prices, 0.75);
   const iqr = q3 - q1;
-  const kept = prices.length >= 4 ? comps.filter((c) => c.price >= q1 - 1.5 * iqr && c.price <= q3 + 1.5 * iqr) : comps;
-  const keptPrices = kept.map((c) => c.price).sort((a, b) => a - b);
+  const kept = prices.length >= 4 ? comps.filter((c) => value(c) >= q1 - 1.5 * iqr && value(c) <= q3 + 1.5 * iqr) : comps;
+  const keptPrices = kept.map(value).sort((a, b) => a - b);
+  const byChannel = {};
+  for (const c of kept) if (c.channel) (byChannel[c.channel] ||= []).push(value(c));
   return {
     comps: comps.map((c) => ({ ...c, outlier: !kept.includes(c) })),
-    summary: keptPrices.length ? { count: keptPrices.length, min: keptPrices[0], low: quantile(keptPrices, 0.25), median: quantile(keptPrices, 0.5), high: quantile(keptPrices, 0.75), max: keptPrices[keptPrices.length - 1] } : { count: 0 }
+    summary: keptPrices.length ? {
+      count: keptPrices.length, min: keptPrices[0], low: quantile(keptPrices, 0.25), median: quantile(keptPrices, 0.5), high: quantile(keptPrices, 0.75), max: keptPrices[keptPrices.length - 1],
+      basis: kept.some((c) => c.shipping !== null && c.shipping !== undefined) ? "delivered price (item + shipping)" : "item price",
+      withShipping: kept.filter((c) => c.shipping !== null && c.shipping !== undefined).length,
+      channels: Object.fromEntries(Object.entries(byChannel).map(([k, v]) => [k, { count: v.length, median: quantile(v.sort((a, b) => a - b), 0.5) }]))
+    } : { count: 0 }
   };
 }
 

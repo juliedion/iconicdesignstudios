@@ -321,3 +321,18 @@ test("market pricing rounds to the nearest ending and ignores digital downloads"
   assert.equal(comps.length, 3);
   assert.equal(summary.median, 31);
 });
+
+test("market comparison uses the delivered price (item + shipping) and reports channels", () => {
+  const { summary, comps } = market.summarize([
+    { title: "A", channel: "etsy", price: 20, shipping: 6, url: "https://a.example/1" },
+    { title: "B", channel: "amazon", price: 24, shipping: 0, url: "https://b.example/1" },
+    { title: "C", channel: "Boutique", price: 30, shipping: null, url: "https://c.example/1" },
+    { title: "D", channel: "mall", price: 28, shipping: "4.5", url: "https://d.example/1" }
+  ]);
+  assert.deepEqual(comps.map((c) => c.delivered), [26, 24, 30, 32.5]);
+  assert.equal(comps[3].channel, null);
+  assert.equal(summary.basis, "delivered price (item + shipping)");
+  assert.equal(summary.withShipping, 3);
+  assert.equal(summary.median, 28);
+  assert.deepEqual(Object.keys(summary.channels).sort(), ["amazon", "boutique", "etsy"]);
+});
