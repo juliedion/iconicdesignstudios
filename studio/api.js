@@ -176,6 +176,50 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   const db = await getDatabase(env);
   const repo = createRepo(db);
 
+  // Live end-to-end checks of every integration. Read-only: nothing is created or saved.
+  if (method === "GET" && route === "/services/check") {
+    const timed = async (fn) => {
+      const started = Date.now();
+      try { return { ok: true, ms: Date.now() - started, ...(await fn()), ms: Date.now() - started }; }
+      catch (error) { return { ok: false, ms: Date.now() - started, error: error.message }; }
+    };
+    const checks = {
+      database: await timed(async () => ({ detail: (await db.query("SELECT count(*)::int AS n FROM designs"))[0].n + " designs" })),
+      storage: await timed(async () => {
+        if (storage.storageMode(env) !== "blob") return { detail: `mode: ${storage.storageMode(env)}` };
+        const asset = (await db.query("SELECT url FROM assets ORDER BY created_at DESC LIMIT 1"))[0];
+        if (!asset) return { detail: "connected (no files yet)" };
+        const signed = await storage.signedReadUrl(env, asset.url, { ttlMs: 60000 });
+        const res = await fetchImpl(signed, { method: "HEAD", signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(`Signed file link returned HTTP ${res.status}`);
+        return { detail: "signed private file link works over HTTPS" };
+      }),
+      yoycol: await timed(async () => {
+        const client = createYoycolClient({ ...yoycolCredentials(env), fetchImpl });
+        return { detail: `${(await client.listShippingLevels()).length} shipping levels` };
+      }),
+      shopify: await timed(async () => {
+        const check = await shopifyAdmin.connectionCheck(env, fetchImpl);
+        if (check.missingScopes.length) throw new Error(`Missing scopes: ${check.missingScopes.join(", ")}`);
+        return { detail: `${check.shop.myshopifyDomain} via ${check.app}${check.embedded ? " — WARNING: app is embedded; turn embedding off" : ", not embedded"}`, embedded: check.embedded };
+      }),
+      perplexity: await timed(async () => {
+        const key = String(env.PERPLEXITY_API_KEY || "").trim();
+        if (!key) throw new Error("PERPLEXITY_API_KEY not set");
+        const res = await fetchImpl("https://api.perplexity.ai/v1/agent", {
+          method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ preset: "fast", stream: false, input: [{ type: "message", role: "user", content: "Reply with the single word OK. Do not search the web." }] }),
+          signal: AbortSignal.timeout(60000)
+        });
+        if (!res.ok) throw new Error(`Perplexity HTTP ${res.status}`);
+        return { detail: "API key accepted" };
+      }),
+      ideogram: { ok: Boolean(ideogram.readKey(env)), detail: ideogram.readKey(env) ? "key present (not called: generation costs money)" : "not connected" }
+    };
+    await send(response, 200, { checkedAt: new Date().toISOString(), checks });
+    return true;
+  }
+
   if (method === "GET" && route === "/status") {
     await send(response, 200, await serviceStatus(env, repo));
     return true;

@@ -86,7 +86,7 @@ async function shopInfo(env, fetchImpl) {
 async function connectionCheck(env, fetchImpl) {
   const data = await graphql(env, fetchImpl, `query {
     shop { name myshopifyDomain currencyCode plan { displayName } }
-    currentAppInstallation { app { title } accessScopes { handle } }
+    currentAppInstallation { launchUrl app { title embedded } accessScopes { handle } }
   }`);
   const granted = (data.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle);
   // write_* implies read_* for the same resource.
@@ -94,6 +94,9 @@ async function connectionCheck(env, fetchImpl) {
   return {
     shop: data.shop,
     app: data.currentAppInstallation?.app?.title || null,
+    // The Studio is hosted on Vercel and refuses to be framed, so the app must NOT be embedded in Shopify admin.
+    embedded: data.currentAppInstallation?.app?.embedded ?? null,
+    launchUrl: data.currentAppInstallation?.launchUrl || null,
     grantedScopes: granted,
     missingScopes: REQUIRED_SCOPES.filter((scope) => !has(scope))
   };

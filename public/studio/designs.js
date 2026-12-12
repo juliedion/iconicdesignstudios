@@ -671,6 +671,7 @@
           : shopifyStatus.connected
             ? h("div", { class: "stack" },
               h("p", { class: "ok-note", text: `Connected to ${shop.name} (${shop.myshopifyDomain}) through ${shopifyStatus.app || "your app"}, plan: ${shop.plan?.displayName || "unknown"}. The Studio only creates drafts.` }),
+              shopifyStatus.embedded ? h("p", { class: "warn", text: "This app is set to be embedded in Shopify admin. Turn embedding off in the Dev Dashboard (the Studio is hosted on Vercel and can't load inside Shopify)." }) : null,
               shopifyStatus.missingScopes?.length
                 ? h("p", { class: "warn", text: `Missing access: ${shopifyStatus.missingScopes.join(", ")}. Add them to the app version, release it and approve the update in Shopify.` })
                 : h("p", { class: "hint", text: `Granted access: ${(shopifyStatus.grantedScopes || []).join(", ")}` }))
