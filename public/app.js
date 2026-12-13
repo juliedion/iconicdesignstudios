@@ -1,4 +1,25 @@
-const remoteCartKey = "iconic-design-shop-shopify-cart";
+const remoteCartKey = "iconic-design-studios-shopify-cart";
+const SITE_ORIGIN = "https://www.iconicdesignstudios.com";
+
+// One HTML file serves every route, so each page's canonical URL is set here, always on the www domain.
+function syncCanonicalUrl() {
+  let link = document.querySelector('link[rel="canonical"]');
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "canonical";
+    document.head.append(link);
+  }
+  link.href = SITE_ORIGIN + location.pathname;
+}
+for (const method of ["pushState", "replaceState"]) {
+  const original = history[method].bind(history);
+  history[method] = (...args) => {
+    original(...args);
+    syncCanonicalUrl();
+  };
+}
+window.addEventListener("popstate", syncCanonicalUrl);
+syncCanonicalUrl();
 let isShopifyConfigured = false;
 const state = {
   products: [],
