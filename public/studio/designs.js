@@ -692,7 +692,7 @@
       // Each card loads independently so one failing service can't blank the page.
       const providersCard = await aiProvidersCard().catch((error) => h("div", { class: "panel-card" }, h("p", { class: "warn", text: `AI providers couldn't load: ${error.message}` })));
       const pricingCard = await pricingSettingsCard().catch((error) => h("div", { class: "panel-card stack" }, h("h3", { text: "Pricing & Shopify" }), h("p", { class: "warn", text: `This section couldn't load: ${error.message}` })));
-      root.replaceChildren(pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
+      root.replaceChildren(shopifyConnectionCard(), pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
           h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
@@ -739,6 +739,61 @@
       h("h3", { text: "AI image providers (optional)" }),
       h("p", { class: "hint", text: "Everything else in the Studio works without these. To connect one: add its key in Vercel → Environment Variables (IDEOGRAM_API_KEY, RECRAFT_API_KEY or BFL_API_KEY), redeploy, then switch it on here. Every generation shows its price first." }),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Provider", "Key", "Enabled", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))));
+  }
+
+  // ---------- Shopify connection diagnostics ----------
+  function shopifyConnectionCard() {
+    const fill = (node, ...children) => node.replaceChildren(...children.flat().filter((n) => n !== null && n !== undefined && n !== false));
+    const out = h("div", { class: "stack" });
+    const STATUS = {
+      ok: ["ok-note", "Connected. All permissions the Studio uses are granted."],
+      missing_permissions: ["warn", "Connected, but some permissions are missing (see below)."],
+      store_mismatch: ["bad", "Shopify answered as a different store than the one configured in Vercel."],
+      error: ["bad", "The connection check failed."],
+      not_configured: ["warn", "Shopify Admin access isn't set up."]
+    };
+    const list = (items) => items && items.length ? items.join(", ") : "none";
+    const show = (d) => {
+      const [cls, text] = STATUS[d.status] || ["warn", d.status];
+      const facts = h("dl", { class: "facts" },
+        h("dt", { text: "Store" }), h("dd", { text: d.store ? `${d.storeName || ""} (${d.store})${d.storeMatches === false ? ` · configured: ${d.configuredStore}` : ""}` : d.configuredStore || "—" }),
+        h("dt", { text: "App" }), h("dd", { text: d.app ? `${d.app}${d.appHandle ? ` (${d.appHandle})` : ""}` : "—" }),
+        h("dt", { text: "API version" }), h("dd", { text: d.apiVersion || "—" }),
+        h("dt", { text: "Connection" }), h("dd", { text: d.connected ? `Connected${d.latencyMs != null ? ` · ${d.latencyMs} ms` : ""}${d.refreshed ? " · fresh token" : ""}` : `Not connected${d.error ? `: ${d.error}` : ""}` }),
+        h("dt", { text: "Checked" }), h("dd", { text: S.when(d.checkedAt) }),
+        h("dt", { text: "Last successful check" }), h("dd", { text: d.lastSuccess ? `${S.when(d.lastSuccess.at)}${d.lastSuccess.store ? ` · ${d.lastSuccess.store}` : ""}` : "never" }));
+      const perms = d.permissions ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Permission", "Used for", "Installation", "Fresh token"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, d.permissions.map((p) => h("tr", {},
+          h("td", { text: p.scope }), h("td", { text: p.purpose }),
+          h("td", { text: p.granted ? `granted${p.note ? ` (${p.note})` : ""}` : "missing" }),
+          h("td", { text: p.onToken == null ? "not reported" : p.onToken ? "yes" : "no" })))))) : null;
+      fill(out,
+        h("p", { class: cls, text }),
+        facts,
+        d.connected ? h("ul", { class: "plain-list" },
+          h("li", { class: "small", text: `Granted to this store's installation: ${list(d.installationScopes)}` }),
+          h("li", { class: "small", text: `Carried by a freshly issued token: ${d.tokenScopes?.length ? d.tokenScopes.join(", ") : "(Shopify didn't report scopes)"}` }),
+          h("li", { class: "small", text: `Missing: ${list(d.missing)}` }),
+          d.onlyInstalled?.length ? h("li", { class: "small", text: `Installed but not on the token: ${d.onlyInstalled.join(", ")}` }) : null,
+          d.onlyInToken?.length ? h("li", { class: "small", text: `On the token but not installed: ${d.onlyInToken.join(", ")}` }) : null,
+          d.locationTest ? h("li", { class: "small", text: `Location access test: ${d.locationTest.message}` }) : null) : null,
+        perms,
+        d.missing?.length ? h("p", { class: "hint", text: "A permission added to an app version is granted only after the store accepts that version. In Shopify admin → Settings → Apps, open the app and approve its updated permissions, then press Refresh connection." }) : null);
+    };
+    const load = async (refresh) => {
+      button.disabled = true;
+      out.prepend(h("p", { class: "loading", text: refresh ? "Requesting a fresh token from Shopify…" : "Checking Shopify…" }));
+      try { show(await api("/shopify/diagnostics", refresh ? { method: "POST", body: "{}" } : {})); if (refresh) toast("Shopify connection refreshed"); }
+      catch (error) { fill(out, h("p", { class: "bad", text: error.message })); }
+      finally { button.disabled = false; }
+    };
+    const button = h("button", { class: "btn", type: "button", text: "Refresh connection", onclick: () => load(true) });
+    load(false);
+    return h("div", { class: "panel-card stack" },
+      h("h3", { text: "Shopify connection" }),
+      h("p", { class: "hint", text: "Read-only. Refresh connection asks Shopify for a new access token and re-reads the app's permissions, so permission changes show up without a redeploy. No keys or tokens are shown." }),
+      button, out);
   }
 
   // ---------- Pricing & Shopify settings ----------

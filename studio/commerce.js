@@ -5,6 +5,7 @@
 const pricing = require("./pricing");
 const { buildListing, flagMockup } = require("./listing");
 const shopify = require("./shopify-admin");
+const { diagnostics } = require("./shopify-diagnostics");
 const { routeFor } = require("./fulfillment");
 const { createYoycolClient, readCredentials } = require("./yoycol");
 
@@ -224,6 +225,11 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
   }
 
   // ---------- Shopify connection ----------
+  // Diagnostics for Settings. POST forces a freshly issued token (the Refresh Connection button).
+  if (route === "/shopify/diagnostics" && (method === "GET" || method === "POST")) {
+    await send(response, 200, await diagnostics(env, fetchImpl, repo, { refresh: method === "POST" }));
+    return true;
+  }
   if (route === "/shopify/status" && method === "GET") {
     const config = shopify.adminConfig(env);
     // Names only (never values), to diagnose missing or misnamed variables.
