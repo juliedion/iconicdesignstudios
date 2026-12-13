@@ -11,7 +11,7 @@ test("File storage check uploads, reads back, deletes and confirms deletion", as
   const env = { STUDIO_FILES_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "studio-check-")) };
   const result = await checks.blobCheck(env, async () => { throw new Error("no network"); });
   assert.equal(result.ok, true, JSON.stringify(result.steps));
-  assert.deepEqual(result.steps.map((s) => s.name), ["Upload", "Read back", "Delete", "Confirm deleted"]);
+  assert.deepEqual(result.steps.map((s) => s.name), ["Store connection", "Upload", "Read back", "Delete", "Confirm deleted"]);
   const left = fs.readdirSync(env.STUDIO_FILES_DIR, { recursive: true }).filter((f) => f.endsWith(".png"));
   assert.deepEqual(left, [], "nothing is left behind");
 });
@@ -110,4 +110,143 @@ test("Production check routes need sign-in and an explicit confirmation", async 
   assert.equal(ran.ok, true);
   assert.equal(ran.access, "local");
   assert.equal((await post("/checks/shopify-images", { confirm: true }, cookie)).status, 503, "Shopify not configured here");
+});
+
+// ---- Vercel Blob (simulated store: access mode fixed at creation, like the real service) ----
+function fakeBlob(storeAccess, { failPut = null, failDel = false, cdnKeeps = false } = {}) {
+  const files = new Map();
+  const calls = { put: [], del: 0, head: 0 };
+  const host = storeAccess === "private" ? "store1.private.blob.vercel-storage.com" : "store1.public.blob.vercel-storage.com";
+  const notFound = () => Object.assign(new Error("Vercel Blob: The requested blob does not exist"), { name: "BlobNotFoundError" });
+  const sdk = {
+    async put(key, body, opts) {
+      calls.put.push(opts.access);
+      if (failPut) throw failPut;
+      if (opts.access !== storeAccess) throw Object.assign(new Error(`Vercel Blob: Cannot use ${opts.access} access on a ${storeAccess} store.`), { name: "BlobError" });
+      const url = `https://${host}/${key}`;
+      files.set(url, Buffer.from(body));
+      return { pathname: key, url };
+    },
+    async head(url) { calls.head += 1; if (!files.has(url)) throw notFound(); return { url }; },
+    async del(url) { calls.del += 1; if (failDel) throw Object.assign(new Error("Vercel Blob: Access denied, please provide a valid token for this resource."), { name: "BlobAccessError" }); if (!cdnKeeps) files.delete(url); else files.set(url, { gone: true, body: files.get(url) }); },
+    async issueSignedToken() { return "delegation"; },
+    async presignUrl(token, { pathname }) { return { presignedUrl: `https://${host}/${pathname}?signed=1` }; }
+  };
+  // Reads go through the CDN: with cdnKeeps, a deleted file is still served from cache.
+  const fetchImpl = async (url) => {
+    const key = String(url).split("?")[0];
+    const entry = files.get(key);
+    if (!entry) return new Response("not found", { status: 404 });
+    if (entry.gone) return new Response(entry.body, { status: 200, headers: { "x-vercel-cache": "HIT" } });
+    return new Response(entry, { status: 200 });
+  };
+  // head() asks the store, not the CDN.
+  const realHead = sdk.head;
+  sdk.head = async (url) => { const entry = files.get(url); if (entry?.gone) { calls.head += 1; throw notFound(); } return realHead(url); };
+  return { sdk, files, calls, fetchImpl };
+}
+
+const storage = require("./studio/storage");
+const blobEnv = { BLOB_STORE_ID: "store_secret_value_123", VERCEL: "1", VERCEL_ENV: "production" };
+
+test("Private Blob store: server uploads are stored private, read through a signed link, deleted and confirmed gone", async (context) => {
+  const fake = fakeBlob("private");
+  storage._setBlobSdkForTests(fake.sdk);
+  context.after(() => storage._setBlobSdkForTests(null));
+  const result = await checks.blobCheck(blobEnv, fake.fetchImpl);
+  assert.equal(result.ok, true, JSON.stringify(result.steps, null, 1));
+  assert.deepEqual(fake.calls.put, ["private"], "private is tried first, so nothing is ever made public by mistake");
+  assert.equal(result.access, "private");
+  assert.equal(fake.files.size, 0);
+  assert.deepEqual(result.steps.map((s) => s.name), ["Store connection", "Upload", "Read back", "Delete", "Confirm deleted", "Cached copy after delete"]);
+  assert.equal(result.connection.auth, "store ID + Vercel OIDC");
+  assert.ok(!JSON.stringify(result).includes("store_secret_value_123"), "setting values are never returned");
+});
+
+test("Public Blob store: the refused private attempt stores nothing, then public is used and remembered", async (context) => {
+  const fake = fakeBlob("public");
+  storage._setBlobSdkForTests(fake.sdk);
+  context.after(() => storage._setBlobSdkForTests(null));
+  const result = await checks.blobCheck(blobEnv, fake.fetchImpl);
+  assert.equal(result.ok, true, JSON.stringify(result.steps, null, 1));
+  assert.deepEqual(fake.calls.put, ["private", "public"]);
+  await storage.putFile(blobEnv, { kind: "selftest", body: Buffer.from("x"), contentType: "image/png" });
+  assert.deepEqual(fake.calls.put.slice(2), ["public"], "detected mode is reused");
+  assert.deepEqual(storage.blobAccessOrder({ ...blobEnv, BLOB_ACCESS: "private" }), ["private"], "BLOB_ACCESS overrides detection");
+});
+
+test("Storage check names the failing step and shows the exact error", async (context) => {
+  context.after(() => storage._setBlobSdkForTests(null));
+  const denied = Object.assign(new Error("Vercel Blob: Access denied, please provide a valid token for this resource."), { name: "BlobAccessError" });
+  let fake = fakeBlob("private", { failPut: denied });
+  storage._setBlobSdkForTests(fake.sdk);
+  let result = await checks.blobCheck(blobEnv, fake.fetchImpl);
+  assert.equal(result.ok, false);
+  assert.equal(result.failedStep, "Upload");
+  assert.match(result.error, /^BlobAccessError · Vercel Blob: Access denied/);
+  assert.deepEqual(fake.calls.put, ["private"], "only access-mode refusals are retried");
+
+  fake = fakeBlob("private", { failDel: true });
+  storage._setBlobSdkForTests(fake.sdk);
+  result = await checks.blobCheck(blobEnv, fake.fetchImpl);
+  assert.equal(result.failedStep, "Delete");
+  assert.equal(result.steps.find((s) => s.name === "Confirm deleted").ok, false, "a file that wasn't deleted is reported as still there");
+
+  fake = fakeBlob("public", { cdnKeeps: true });
+  storage._setBlobSdkForTests(fake.sdk);
+  result = await checks.blobCheck(blobEnv, fake.fetchImpl);
+  assert.equal(result.ok, true, "a cached CDN copy is a warning, not a failure");
+  const cached = result.steps.find((s) => s.name === "Cached copy after delete");
+  assert.equal(cached.warning, true);
+  assert.match(cached.detail, /cached copy was still served/);
+
+  result = await checks.blobCheck({ VERCEL: "1" }, fake.fetchImpl);
+  assert.equal(result.failedStep, "Store connection");
+});
+
+test("Sensitive files are private only: no public fallback, and BLOB_ACCESS can't make them public", async (context) => {
+  context.after(() => storage._setBlobSdkForTests(null));
+  const fake = fakeBlob("public");
+  storage._setBlobSdkForTests(fake.sdk);
+  for (const kind of ["upload", "ai", "print_file", "preview", "license_proof", "mockup_base", "customer_upload"]) {
+    await assert.rejects(storage.putFile(blobEnv, { kind, body: Buffer.from("x"), contentType: "image/png" }), (error) => error.status === 503 && /must be stored privately/.test(error.message), kind);
+    await assert.rejects(storage.putFile({ ...blobEnv, BLOB_ACCESS: "public" }, { kind, body: Buffer.from("x"), contentType: "image/png" }), /must be stored privately/, `${kind} with BLOB_ACCESS=public`);
+  }
+  assert.ok(fake.calls.put.every((access) => access === "private"), "a sensitive file is never even attempted as public");
+  assert.equal(fake.files.size, 0, "nothing was stored");
+  const thumb = await storage.putFile(blobEnv, { kind: "thumbnail", body: Buffer.from("x"), contentType: "image/png" });
+  assert.equal(thumb.access, "public", "designated non-sensitive kinds may use a public store");
+  assert.deepEqual([...storage.PUBLIC_FALLBACK_KINDS].sort(), ["mockup_render", "selftest", "thumbnail"]);
+});
+
+test("AI images and supplier photo imports now save to a private store", async (context) => {
+  context.after(() => storage._setBlobSdkForTests(null));
+  const fake = fakeBlob("private");
+  storage._setBlobSdkForTests(fake.sdk);
+  const source = async () => new Response(Buffer.from("png-bytes"), { status: 200, headers: { "content-type": "image/png" } });
+  const ai = await storage.fetchToStorage(blobEnv, { kind: "ai", url: "https://images.example/ai.png", fetchImpl: source });
+  const photo = await storage.fetchToStorage(blobEnv, { kind: "upload", url: "https://supplier.example/photo.png", maxBytes: 20 * 1024 * 1024, fetchImpl: source });
+  for (const file of [ai, photo]) {
+    assert.equal(file.access, "private");
+    assert.match(file.url, /\.private\.blob\.vercel-storage\.com\//);
+  }
+  assert.deepEqual(fake.calls.put, ["private", "private"]);
+  // Existing signed links keep working for stored private files.
+  assert.match(await storage.signedReadUrl(blobEnv, ai.url), /\?signed=1$/);
+});
+
+test("Errors and logs are scrubbed of tokens, signed links and contact details", () => {
+  const { redact } = require("./studio/redact");
+  const raw = [
+    "GET https://store1.private.blob.vercel-storage.com/studio/upload/a.png?vercel-blob-signature=abc123&expires=1",
+    "token vercel_blob_rw_ABCdef123_456XYZ failed", "shpat_0123456789abcdef", "Authorization: Bearer abc.def.ghi",
+    "client_secret=s3cr3t", '{"password":"hunter2"}', "jane.doe@example.com called 518-555-0142",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+  ].join("\n");
+  const clean = redact(raw);
+  for (const secret of ["abc123", "vercel_blob_rw_ABCdef123", "shpat_0123", "abc.def.ghi", "s3cr3t", "hunter2", "jane.doe@example.com", "518-555-0142", "sflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"]) {
+    assert.ok(!clean.includes(secret), `${secret} leaked: ${clean}`);
+  }
+  assert.match(clean, /studio\/upload\/a\.png\?\[redacted\]/, "the file path stays readable");
+  assert.equal(redact("Upgraded 2026-12-13 from version 6 to 7"), "Upgraded 2026-12-13 from version 6 to 7", "dates survive");
 });

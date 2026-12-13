@@ -58,6 +58,48 @@ function assertLocalKey(key) {
   }
 }
 
+// A Blob store's access mode (public or private) is fixed when the store is created, and server-side put()
+// must name the same mode. Browser (presigned) uploads follow the store automatically.
+// Server uploads are PRIVATE by default and never fall back to public. Only the kinds listed in
+// PUBLIC_FALLBACK_KINDS (non-sensitive, generated files) may be stored public, and only when the store
+// itself is public. A refused attempt stores nothing. BLOB_ACCESS=public|private skips detection for those
+// kinds; it can never make any other kind public.
+const PUBLIC_FALLBACK_KINDS = new Set(["selftest", "thumbnail", "mockup_render"]);
+let detectedAccess = null;
+let sdkOverride = null;
+const blobSdk = () => sdkOverride || require("@vercel/blob");
+// Tests only: swap in a fake Blob SDK and forget the detected access mode.
+function _setBlobSdkForTests(sdk) { sdkOverride = sdk; detectedAccess = null; readDelegation = null; }
+const isAccessMismatch = (error) => /access/i.test(String(error?.message)) && /(public|private)/i.test(String(error?.message)) && /store/i.test(String(error?.message));
+
+function blobAccessOrder(env, kind = null) {
+  if (kind !== null && !PUBLIC_FALLBACK_KINDS.has(kind)) return ["private"];
+  const configured = String(env.BLOB_ACCESS || "").trim().toLowerCase();
+  if (configured === "public" || configured === "private") return [configured];
+  if (detectedAccess) return [detectedAccess];
+  return ["private", "public"];
+}
+
+async function blobPut(env, kind, key, buffer, contentType) {
+  const { put } = blobSdk();
+  const order = blobAccessOrder(env, kind);
+  let lastError;
+  for (const access of order) {
+    try {
+      const result = await put(key, buffer, { access, contentType, addRandomSuffix: false, ...blobOptions(env) });
+      if (PUBLIC_FALLBACK_KINDS.has(kind)) detectedAccess = access;
+      return { ...result, access };
+    } catch (error) {
+      lastError = error;
+      if (!isAccessMismatch(error)) throw error;
+    }
+  }
+  if (order.length === 1 && order[0] === "private" && isAccessMismatch(lastError)) {
+    throw new StorageError(503, "This file must be stored privately, but the connected Blob store only accepts public files. Nothing was saved.");
+  }
+  throw lastError;
+}
+
 async function putFile(env, { kind, body, contentType }) {
   const mode = storageMode(env);
   if (mode === "none") throw new StorageError(503, "File storage isn't connected yet. Add Vercel Blob to this project (Storage → Blob), then redeploy.");
@@ -65,9 +107,8 @@ async function putFile(env, { kind, body, contentType }) {
   if (buffer.length > MAX_FILE_BYTES) throw new StorageError(413, "That file is larger than 80 MB.");
   const key = newKey(kind, contentType);
   if (mode === "blob") {
-    const { put } = require("@vercel/blob");
-    const result = await put(key, buffer, { access: "public", contentType, addRandomSuffix: false, ...blobOptions(env) });
-    return { storage: "blob", key: result.pathname, url: result.url, bytes: buffer.length, contentType };
+    const result = await blobPut(env, kind, key, buffer, contentType);
+    return { storage: "blob", key: result.pathname, url: result.url, bytes: buffer.length, contentType, access: result.access };
   }
   const filePath = path.join(localRoot(env), key);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -97,7 +138,7 @@ async function describeBlobUpload(env, url) {
     throw new StorageError(400, `Upload URL is not in Vercel Blob (${parsed.hostname}).`);
   }
   // head() runs with this project's store credentials, so it only succeeds for files in our own store.
-  const { head } = require("@vercel/blob");
+  const { head } = blobSdk();
   let info;
   try {
     info = await head(url, blobOptions(env));
@@ -122,7 +163,7 @@ let readDelegation = null;
 async function readDelegationFor(env, minRemainingMs) {
   const now = Date.now();
   if (readDelegation && readDelegation.validUntil - now > minRemainingMs) return readDelegation.token;
-  const { issueSignedToken } = require("@vercel/blob");
+  const { issueSignedToken } = blobSdk();
   const validUntil = now + Math.max(minRemainingMs * 2, 2 * 60 * 60 * 1000);
   const token = await issueSignedToken({ pathname: "*", operations: ["get"], validUntil, ...blobOptions(env) });
   readDelegation = { token, validUntil };
@@ -131,7 +172,7 @@ async function readDelegationFor(env, minRemainingMs) {
 
 async function signedReadUrl(env, url, { ttlMs = 60 * 60 * 1000 } = {}) {
   if (!isPrivateBlobUrl(url)) return url;
-  const { presignUrl } = require("@vercel/blob");
+  const { presignUrl } = blobSdk();
   const token = await readDelegationFor(env, ttlMs);
   const pathname = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
   const { presignedUrl } = await presignUrl(token, { operation: "get", pathname, access: "private", validUntil: Date.now() + ttlMs });
@@ -155,7 +196,7 @@ async function signUrlsDeep(env, value, ttlMs) {
 async function deleteFile(env, asset) {
   if (!asset) return false;
   if (asset.storage === "blob") {
-    const { del } = require("@vercel/blob");
+    const { del } = blobSdk();
     await del(asset.url, blobOptions(env));
     return true;
   }
@@ -191,5 +232,9 @@ module.exports = {
   readLocalFile,
   describeBlobUpload,
   fetchToStorage,
-  deleteFile
+  deleteFile,
+  blobSdk,
+  blobAccessOrder,
+  PUBLIC_FALLBACK_KINDS,
+  _setBlobSdkForTests
 };

@@ -5,6 +5,7 @@ const path = require("node:path");
 const { readFile } = require("node:fs/promises");
 
 const { handleStudioRequest } = require("./studio/routes");
+const { redact } = require("./studio/redact");
 
 const PUBLIC_ROOT = path.join(__dirname, "public");
 const MAX_BODY_BYTES = 64 * 1024;
@@ -361,7 +362,7 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
       response.end(request.method === "HEAD" ? undefined : content);
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500;
-      if (status >= 500) console.error("Request failed:", error.message);
+      if (status >= 500) console.error("Request failed:", redact(error.message));
       if (!response.headersSent) sendJson(response, status, { error: error.message || "Unexpected server error." });
       else response.end();
     }

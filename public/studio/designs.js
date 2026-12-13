@@ -1091,10 +1091,14 @@
   function productionChecksCard() {
     const out = h("div", { class: "stack" });
     const showSteps = (title, result) => {
-      out.replaceChildren(
-        h("p", { class: result.ok ? "ok-note" : "warn", text: `${title}: ${result.ok ? "passed" : "did not pass"}${result.access ? ` (store access: ${result.access})` : ""}` }),
-        h("ul", { class: "plain-list" }, (result.steps || []).map((s) => h("li", {}, h("strong", { text: `${s.ok ? "✓" : "✗"} ${s.name}` }), h("div", { class: "muted small", text: `${s.detail}${s.ms != null ? ` · ${s.ms} ms` : ""}` })))),
-        result.adminUrl ? h("p", {}, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "Open the draft test product in Shopify" })) : null);
+      const failed = (result.steps || []).find((s) => !s.ok);
+      out.replaceChildren(...[
+        h("p", { class: result.ok ? "ok-note" : "bad", text: `${title}: ${result.ok ? "passed" : `failed at “${failed?.name || "unknown step"}”`}${result.access ? ` (store access: ${result.access})` : ""}` }),
+        failed ? h("pre", { class: "small", style: "white-space:pre-wrap;margin:0", text: failed.detail }) : null,
+        h("ul", { class: "plain-list" }, (result.steps || []).map((s) => h("li", {},
+          h("strong", { text: `${s.warning ? "!" : s.ok ? "✓" : "✗"} ${s.name}` }),
+          h("div", { class: s.ok && !s.warning ? "muted small" : "warn small", text: `${s.detail}${s.ms != null ? ` · ${s.ms} ms` : ""}` })))),
+        result.adminUrl ? h("p", {}, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "Open the draft test product in Shopify" })) : null].filter(Boolean));
     };
     const run = async (button, path, question, title) => {
       if (!window.confirm(question)) return;
@@ -1112,7 +1116,7 @@
     };
     const blobBtn = h("button", { class: "btn btn-sm", type: "button", text: "Test file storage" });
     blobBtn.addEventListener("click", () => run(blobBtn, "/checks/blob",
-      "Upload a 70-byte test file to Vercel Blob, read it back and delete it? This uses 4 storage operations; Vercel only bills if your plan's included usage is already used up.", "File storage"));
+      "Upload a 70-byte test file to Vercel Blob, read it back and delete it? This uses about 6 storage operations (1 upload, 2 reads, 1 delete, 1 lookup, 1 link signing); Vercel only bills if your plan's included usage is already used up.", "File storage"));
     const shopBtn = h("button", { class: "btn btn-sm", type: "button", text: "Test product & variant images" });
     shopBtn.addEventListener("click", () => run(shopBtn, "/checks/shopify-images",
       "Create (or update) ONE draft test product in Shopify, \"Iconic Studio test: image check\", with two colors and one image each? It stays a draft and is never published.", "Shopify images"));

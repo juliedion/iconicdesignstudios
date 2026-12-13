@@ -9,6 +9,7 @@
 
 const storage = require("./storage");
 const shopify = require("./shopify-admin");
+const { redact } = require("./redact");
 
 const TEST_TAG = "iconic-studio-selftest";
 const TEST_TITLE = "Iconic Studio test: image check (draft, do not publish)";
@@ -23,40 +24,75 @@ class CheckError extends Error {
   }
 }
 
-async function step(steps, name, fn) {
+// The exact error, as the Blob SDK or Shopify reported it (error class, HTTP status, message, cause).
+// Credentials never appear in these messages: the SDK doesn't echo tokens, and env values are never read here.
+function describeError(error) {
+  const parts = [];
+  if (error?.name && error.name !== "Error") parts.push(error.name);
+  if (error?.status) parts.push(`HTTP ${error.status}`);
+  parts.push(String(error?.message || error));
+  if (error?.cause?.message) parts.push(`cause: ${error.cause.message}`);
+  return redact(parts.join(" · "));
+}
+
+async function step(steps, name, fn, { warnOnly = false } = {}) {
   const started = Date.now();
   try {
     const detail = await fn();
     steps.push({ name, ok: true, ms: Date.now() - started, detail: detail || "" });
     return true;
   } catch (error) {
-    steps.push({ name, ok: false, ms: Date.now() - started, detail: error.message });
+    const detail = describeError(error);
+    if (!warnOnly) console.error(`Production check step failed: ${name}: ${detail}`);
+    steps.push({ name, ok: warnOnly, warning: warnOnly || undefined, ms: Date.now() - started, detail });
     return false;
   }
 }
 
+// Which Blob settings are present, by NAME only (values are never read out or returned).
+function blobConnection(env) {
+  const present = ["BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "VERCEL_OIDC_TOKEN", "BLOB_ACCESS"].filter((name) => String(env[name] || "").trim());
+  const auth = storage.blobAuth(env);
+  return {
+    mode: storage.storageMode(env),
+    auth: auth === "token" ? "read-write token" : auth === "oidc" ? "store ID + Vercel OIDC" : "none",
+    variablesPresent: present,
+    accessOrder: storage.storageMode(env) === "blob" ? storage.blobAccessOrder(env, "selftest") : null,
+    environment: env.VERCEL_ENV || (env.VERCEL ? "vercel" : "local")
+  };
+}
+
 async function blobCheck(env, fetchImpl) {
-  const mode = storage.storageMode(env);
-  if (mode === "none") throw new CheckError(503, "File storage isn't connected.");
+  const connection = blobConnection(env);
+  const mode = connection.mode;
   const steps = [];
+  const finish = (extra = {}) => {
+    const failed = steps.find((s) => !s.ok);
+    return { ok: !failed, failedStep: failed?.name || null, error: failed?.detail || null, mode, connection, ...extra, steps };
+  };
+  await step(steps, "Store connection", async () => {
+    if (mode === "none") throw new Error("No Blob settings found in this deployment (BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID).");
+    return mode === "blob" ? `Vercel Blob via ${connection.auth} · settings present: ${connection.variablesPresent.join(", ") || "none"} · ${connection.environment}` : "local disk (development)";
+  });
+  if (mode === "none") return finish();
   let file = null;
   await step(steps, "Upload", async () => {
     file = await storage.putFile(env, { kind: "selftest", body: TEST_PNG, contentType: "image/png" });
-    return `${file.bytes} bytes → ${file.key}`;
+    return `${file.bytes} bytes → ${file.key}${file.access ? ` · stored as ${file.access}` : ""}`;
   });
-  if (!file) return { ok: false, mode, steps };
-  const access = storage.isPrivateBlobUrl(file.url) ? "private" : mode === "blob" ? "public" : "local";
+  if (!file) return finish();
+  const access = mode !== "blob" ? "local" : storage.isPrivateBlobUrl(file.url) ? "private" : "public";
+  const readOnce = async () => {
+    if (mode !== "blob") return { status: 200, body: storage.readLocalFile(file.key, env).body };
+    const res = await fetchImpl(await storage.signedReadUrl(env, file.url, { ttlMs: 60000 }), { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    const body = Buffer.from(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    return { status: res.status, body, cache: res.headers.get("x-vercel-cache") || res.headers.get("cf-cache-status") || null };
+  };
   await step(steps, "Read back", async () => {
-    let body;
-    if (mode === "blob") {
-      const res = await fetchImpl(await storage.signedReadUrl(env, file.url, { ttlMs: 60000 }), { signal: AbortSignal.timeout(15000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      body = Buffer.from(await res.arrayBuffer());
-    } else {
-      body = storage.readLocalFile(file.key, env).body;
-    }
+    const { status, body } = await readOnce();
+    if (status !== 200) throw new Error(`${access === "private" ? "signed link" : "public link"} returned HTTP ${status}`);
     if (!body.equals(TEST_PNG)) throw new Error(`content differs (${body.length} bytes)`);
-    return "content matches";
+    return `content matches (${access === "private" ? "via a 1-minute signed link" : access === "public" ? "via the public link" : "from disk"})`;
   });
   await step(steps, "Delete", async () => {
     await storage.deleteFile(env, { storage: file.storage, url: file.url, storage_key: file.key });
@@ -64,13 +100,14 @@ async function blobCheck(env, fetchImpl) {
   });
   await step(steps, "Confirm deleted", async () => {
     if (mode === "blob") {
-      const { head } = require("@vercel/blob");
+      // head() asks the store itself (not the CDN), so it's the authoritative answer.
+      const { head } = storage.blobSdk();
       const still = await head(file.url, storage.blobOptions(env)).then(() => true, (error) => {
-        if (/not.?found/i.test(`${error.name} ${error.message}`)) return false;
+        if (/not.?found|does not exist/i.test(`${error.name} ${error.message}`)) return false;
         throw error;
       });
-      if (still) throw new Error("file still exists");
-      return "no longer in the store";
+      if (still) throw new Error("the store still lists the file");
+      return "the store no longer has it";
     }
     try {
       storage.readLocalFile(file.key, env);
@@ -79,7 +116,15 @@ async function blobCheck(env, fetchImpl) {
     }
     throw new Error("file still exists");
   });
-  return { ok: steps.every((s) => s.ok), mode, access, operations: mode === "blob" ? "1 upload, 1 read, 1 delete, 1 lookup" : "local disk", steps };
+  if (mode === "blob") {
+    // Informational: a CDN can keep serving a cached copy for a while after deletion. Never fails the check.
+    await step(steps, "Cached copy after delete", async () => {
+      const { status, cache } = await readOnce();
+      if (status === 200) throw new Error(`a cached copy was still served (HTTP 200${cache ? `, cache ${cache}` : ""}); it expires on its own`);
+      return `link no longer works (HTTP ${status})`;
+    }, { warnOnly: true });
+  }
+  return finish({ access, operations: mode === "blob" ? "1 upload, 2 reads, 1 delete, 1 lookup" : "local disk" });
 }
 
 async function findTestProduct(env, fetchImpl) {
