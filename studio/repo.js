@@ -297,12 +297,14 @@ function createRepo(db) {
   // ---------- customized products ----------
   const CUSTOM_SELECT = `
     SELECT cp.*, p.name AS product_name, p.image_url AS product_image, p.external_id AS product_external_id,
-           p.product_code, p.supplier_id, p.all_over_print, d.name AS design_name, d.code AS design_code, d.kind AS design_kind,
+           p.product_code, p.supplier_id, p.all_over_print, p.source_type, sup.kind AS supplier_kind, sup.integration AS supplier_integration,
+           sup.name AS supplier_name, d.name AS design_name, d.code AS design_code, d.kind AS design_kind,
            da.url AS design_image_url,
            COALESCE((SELECT json_agg(m ORDER BY m.id) FROM mockups m WHERE m.customized_product_id = cp.id), '[]'::json) AS mockups,
            (SELECT row_to_json(t) FROM supplier_templates t WHERE t.customized_product_id = cp.id ORDER BY t.id DESC LIMIT 1) AS supplier_template
     FROM customized_products cp
     JOIN supplier_products p ON p.id = cp.supplier_product_id
+    LEFT JOIN suppliers sup ON sup.id = p.supplier_id
     LEFT JOIN designs d ON d.id = cp.design_id
     LEFT JOIN assets da ON da.id = d.asset_id`;
 
@@ -317,16 +319,21 @@ function createRepo(db) {
   async function getCustomized(id) {
     return one(q(`${CUSTOM_SELECT} WHERE cp.id = $1`, [id]));
   }
-  async function createCustomized({ name, supplierProductId, designId = null, collectionId = null, placements = [], quality = {}, fulfillment = "print_on_demand", notes = null }) {
+  async function createCustomized({ name, supplierProductId, designId = null, collectionId = null, placements = [], quality = {}, fulfillment = "print_on_demand", notes = null, decoration = null, variantFilter = {} }) {
     const row = await one(q(
-      `INSERT INTO customized_products (code, name, supplier_product_id, design_id, collection_id, placements, quality, fulfillment, notes)
-       VALUES ('ICP-' || lpad(nextval('customized_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)
+      `INSERT INTO customized_products (code, name, supplier_product_id, design_id, collection_id, placements, quality, fulfillment, notes, decoration, variant_filter)
+       VALUES ('ICP-' || lpad(nextval('customized_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10::jsonb)
        RETURNING id`,
       [String(name).slice(0, 160), supplierProductId, designId, collectionId, json(placements), json(quality),
-        FULFILLMENT.includes(fulfillment) ? fulfillment : "print_on_demand", notes]));
+        FULFILLMENT.includes(fulfillment) ? fulfillment : "print_on_demand", notes, decoration || null, json(variantFilter || {})]));
     return getCustomized(row.id);
   }
-  async function updateCustomized(id, { name, designId, collectionId, placements, quality, status, fulfillment, notes }) {
+  async function updateCustomized(id, { name, designId, collectionId, placements, quality, status, fulfillment, notes, decoration, variantFilter }) {
+    if (decoration !== undefined || variantFilter !== undefined) {
+      await q(`UPDATE customized_products SET decoration = CASE WHEN $2 THEN $3 ELSE decoration END,
+                 variant_filter = COALESCE($4::jsonb, variant_filter), updated_at = now() WHERE id = $1`,
+      [id, decoration !== undefined, decoration || null, variantFilter === undefined ? null : json(variantFilter || {})]);
+    }
     await q(
       `UPDATE customized_products SET name = COALESCE($2, name), design_id = COALESCE($3, design_id),
          collection_id = COALESCE($4, collection_id), placements = COALESCE($5::jsonb, placements),

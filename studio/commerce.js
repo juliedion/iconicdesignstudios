@@ -10,6 +10,17 @@ const { diagnostics } = require("./shopify-diagnostics");
 const assignNewDraft = (...args) => require("./fulfillment-locations").assignNewDraft(...args);
 const { routeFor } = require("./fulfillment");
 const { createYoycolClient, readCredentials } = require("./yoycol");
+const productLibrary = require("./product-library");
+
+// Library products (anything not from Yoycol's API) use the shipping estimate saved on the product.
+function libraryShipping(product, variants) {
+  const d = product.details || {};
+  const ship = d.inventoryMode === "digital" ? { amount: 0, status: "confirmed" } : d.costs?.customerShipping || null;
+  const entry = ship
+    ? { first: ship.amount, additional: ship.amount, level: ship.status === "confirmed" ? "Your shipping cost" : "Estimated shipping", estimated: ship.status !== "confirmed" }
+    : { first: null, additional: null, level: null, error: "Add an estimated customer shipping cost to this product in the Product Library." };
+  return new Map(variants.map((v) => [v.size || "_", entry]));
+}
 
 class CommerceError extends Error {
   constructor(status, message) {
@@ -114,35 +125,41 @@ async function pricingContext(env, fetchImpl, repo, customized) {
   const product = await repo.getSupplierProduct(customized.supplier_product_id);
   const { settings, source } = await settingsFor(repo, product, customized);
   const { trusted: salesPriceVerified, status: costStatus } = await costStatusMap(repo, product.id);
-  const variants = (await repo.listVariantsWithCosts(product.id)).filter((variant) => variant.available !== false);
-  const shipping = await shippingFor(env, fetchImpl, repo, variants, settings);
+  const variants = productLibrary.filterVariants((await repo.listVariantsWithCosts(product.id)).filter((variant) => variant.available !== false), customized.variant_filter);
+  const shipping = product.supplier_id === "yoycol" ? await shippingFor(env, fetchImpl, repo, variants, settings) : libraryShipping(product, variants);
+  // Decoration, materials, labor, packaging and supplier shipping saved on the base product.
+  const addOns = productLibrary.costAddOns(product.details, customized.decoration);
   const saved = customized.pricing?.prices || {};
   const rows = variants.map((variant) => {
     const ship = shipping.get(variant.size || "_") || {};
-    const item = { cost: Number(variant.base_cost), shippingFirst: ship.first, shippingAdditional: ship.additional };
+    const base = variant.base_cost === null || variant.base_cost === undefined ? NaN : Number(variant.base_cost);
+    const item = { cost: addOns.missing.length ? NaN : base + addOns.total, shippingFirst: ship.first ?? NaN, shippingAdditional: ship.additional ?? NaN };
     const ready = Number.isFinite(item.cost) && Number.isFinite(item.shippingFirst);
     const suggestion = ready ? pricing.suggestPrice(item, settings) : null;
     const price = Number.isFinite(Number(saved[variant.sku])) ? Number(saved[variant.sku]) : null;
     return {
       sku: variant.sku, supplierVariantId: variant.id, color: variant.color, size: variant.size,
       cost: Number.isFinite(item.cost) ? item.cost : null,
+      productCost: Number.isFinite(base) ? base : null,
+      addOns: addOns.parts,
       costVerified: costStatus.get(String(variant.id))?.verified ?? Boolean(variant.cost_verified),
       costHow: costStatus.get(String(variant.id))?.how || null,
       priceChange: costStatus.get(String(variant.id))?.priceChange || null,
       costSource: variant.cost_source_field || null,
       shipping: { ...ship },
       suggested: suggestion?.ok ? suggestion.price : null,
-      suggestionError: suggestion && !suggestion.ok ? suggestion.reason : (!ready ? "Missing cost or shipping quote." : null),
+      suggestionError: suggestion && !suggestion.ok ? suggestion.reason : (!ready ? (addOns.missing.length ? `Missing cost: ${addOns.missing.join(", ")}.` : ship.error || "Missing cost or shipping quote.") : null),
+      estimated: [...addOns.estimated, ...(ship.estimated ? ["Customer shipping"] : []), ...(Number.isFinite(base) && !(costStatus.get(String(variant.id))?.verified ?? Boolean(variant.cost_verified)) ? ["Product cost"] : [])],
       price,
       evaluation: price !== null && ready ? pricing.evaluate(price, item, settings) : suggestion?.breakdown || null
     };
   });
-  return { product, settings, source, salesPriceVerified, rows };
+  return { product, settings, source, salesPriceVerified, rows, decoration: customized.decoration || null, addOns };
 }
 
 async function listingContext(env, fetchImpl, repo, customized, prices) {
   const product = await repo.getSupplierProduct(customized.supplier_product_id);
-  const variants = await repo.listVariantsWithCosts(product.id);
+  const variants = productLibrary.filterVariants(await repo.listVariantsWithCosts(product.id), customized.variant_filter);
   const design = customized.design_id ? await repo.getDesign(customized.design_id) : null;
   const collection = customized.collection_id ? await repo.getCollection(customized.collection_id) : null;
   let sizeGuideHtml = null;
@@ -163,7 +180,7 @@ async function listingContext(env, fetchImpl, repo, customized, prices) {
     design, collectionName: collection?.name || null, sizeGuideHtml, prices, selectedMockups: selected
   });
   // Only verified, unchanged supplier prices are ever sent to Shopify as unit cost.
-  const costBySku = new Map(variants.map((v) => [v.sku, costStatus.get(String(v.id))?.verified ? Number(v.base_cost) : null]));
+  const costBySku = new Map(variants.map((v) => [v.sku, (costStatus.get(String(v.id))?.verified ?? Boolean(v.cost_verified)) && v.base_cost !== null ? Number(v.base_cost) : null]));
   for (const variant of generated.variants) variant.verifiedCost = costBySku.get(variant.supplierSku) || null;
   const overrides = saved.overrides || {};
   const listing = {
@@ -321,7 +338,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     for (const mapping of mappings.filter((row) => row.shopify_variant_gid)) {
       const variant = variants.find((v) => String(v.id) === String(mapping.supplier_variant_id));
       const status = variant && costStatus.get(String(variant.id));
-      if (!variant || !status?.verified) { skipped.push({ variant: mapping.shopify_variant_gid, reason: status?.how || "no verified cost" }); continue; }
+      if (!variant || !(status?.verified ?? (variant.cost_verified && variant.base_cost !== null))) { skipped.push({ variant: mapping.shopify_variant_gid, reason: status?.how || "no verified cost" }); continue; }
       updates.push({ variantGid: mapping.shopify_variant_gid, cost: Number(variant.base_cost) });
     }
     const updated = updates.length ? await shopify.updateVariantCosts(env, fetchImpl, productGid, updates) : [];
@@ -347,7 +364,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     {
       const { licenseCheck } = require("./design-library");
       const designIds = [...new Set([customized.design_id, ...(customized.placements || []).filter((p) => p.mode !== "none").map((p) => p.designId)].filter(Boolean))];
-      const pod = customized.supplier_id === "yoycol" || customized.fulfillment === "print_on_demand";
+      const pod = customized.supplier_kind === "print_on_demand" || customized.fulfillment === "print_on_demand";
       for (const designId of designIds) {
         const design = await repo.getDesign(designId);
         const rights = design ? licenseCheck(design, { pod }) : null;
@@ -368,7 +385,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
     await repo.markWorkflowDraft(id);
     // Stock the draft at its provider's Shopify location and put it in that provider's shipping profile.
-    const fulfillmentAssignment = await assignNewDraft(env, fetchImpl, repo, { code: customized.code, name: customized.name, supplier_id: customized.supplier_id, fulfillment: customized.fulfillment, productGid: product.id });
+    const fulfillmentAssignment = await assignNewDraft(env, fetchImpl, repo, { code: customized.code, name: customized.name, supplier_id: customized.supplier_id, supplier_kind: customized.supplier_kind, fulfillment: customized.fulfillment, productGid: product.id });
     await send(response, existing ? 200 : 201, { product, updated: Boolean(existing), adminUrl: shopify.adminProductUrl(env, product.id), fulfillmentAssignment });
     return true;
   }

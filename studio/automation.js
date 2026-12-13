@@ -23,7 +23,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 // Studio products that have Shopify drafts, with their variant mappings.
 async function studioShopifyProducts(db) {
   return db.query(
-    `SELECT cp.id, cp.code, cp.name, cp.fulfillment, p.supplier_id,
+    `SELECT cp.id, cp.code, cp.name, cp.fulfillment, p.supplier_id, (SELECT kind FROM suppliers s WHERE s.id = p.supplier_id) AS supplier_kind,
             (SELECT shopify_product_gid FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_product_gid IS NOT NULL LIMIT 1) AS "productGid",
             COALESCE((SELECT array_agg(sm.shopify_variant_gid) FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_variant_gid IS NOT NULL), '{}') AS "variantGids"
      FROM customized_products cp JOIN supplier_products p ON p.id = cp.supplier_product_id

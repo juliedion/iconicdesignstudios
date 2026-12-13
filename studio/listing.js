@@ -76,29 +76,45 @@ function buildListing({ customized, product, variants, design, collectionName, s
   const colors = [...new Set(available.map((v) => v.color).filter(Boolean))];
   const sizes = [...new Set(available.map((v) => v.size).filter(Boolean))];
   const missing = [];
+  // Library products carry their own facts (entered by you or imported from the supplier's catalog).
+  const lib = product.details || {};
+  const mode = lib.inventoryMode || (product.supplier_id === "yoycol" ? "print_on_demand" : null);
+  const madeToOrder = ["print_on_demand", "made_to_order"].includes(mode);
 
   // ---- Description (only supplier facts + your design) ----
   const facts = [];
-  if (detail) facts.push(`Material: ${esc(detail)}`);
+  if (lib.materials) facts.push(`Material: ${esc(lib.materials)}`);
+  else if (detail) facts.push(`Material: ${esc(detail)}`);
+  const dims = lib.dimensions && ["length", "width", "height"].map((k) => lib.dimensions[k]).filter(Boolean);
+  if (dims?.length) facts.push(`Dimensions: ${dims.join(" × ")} ${lib.dimensions.unit || "in"}`);
+  if (lib.care) facts.push(`Care: ${esc(lib.care)}`);
   if (product.all_over_print) facts.push("All-over print: the design is printed edge to edge");
   if (sizes.length && !(sizes.length === 1 && /^(u|one size|os)$/i.test(sizes[0]))) facts.push(`Sizes: ${esc(sizes.join(", "))}`);
   if (colors.length > 1) facts.push(`Colors: ${esc(colors.join(", "))}`);
-  facts.push("Made to order just for you");
+  if (madeToOrder) facts.push("Made to order just for you");
+  if (mode === "digital") facts.push("Digital product: nothing is shipped");
+  if (lib.personalization?.eligible) facts.push("Can be personalized");
   const sizeTable = sanitizeSizeGuide(sizeGuideHtml);
-  if (!sizeTable) missing.push("Size guide (the supplier didn't provide one)");
-  missing.push("Care instructions (the supplier's API doesn't provide them; add your own if you know them)");
+  if (!sizeTable && sizes.length > 1) missing.push("Size guide (the supplier didn't provide one)");
+  if (!lib.care && mode !== "digital") missing.push(product.supplier_id === "yoycol" ? "Care instructions (the supplier's API doesn't provide them; add your own if you know them)" : "Care instructions (add them in the Product Library)");
+  if (!product.supplier_id || product.supplier_id !== "yoycol") {
+    if (!lib.description) missing.push("Product description (add it in the Product Library)");
+    if (mode === "stocked") missing.push("Stocked item: Shopify doesn't track your on-hand count for Studio drafts yet; check quantities before publishing");
+  }
   const intro = designName
     ? `${esc(designName)}${collectionName ? `, from our ${esc(collectionName)} collection,` : ""} on a ${esc(base.toLowerCase())}.`
     : `${esc(base)}${collectionName ? ` from our ${esc(collectionName)} collection` : ""}.`;
+  const closing = designName ? (madeToOrder ? " Designed in our studio and made to order." : " Designed in our studio.") : "";
   const descriptionHtml = [
-    `<p>${intro} Designed in our studio and made to order.</p>`,
+    `<p>${intro}${closing}</p>`,
+    lib.description ? `<p>${esc(lib.description).replace(/\n+/g, "</p><p>")}</p>` : "",
     `<ul>${facts.map((fact) => `<li>${fact}</li>`).join("")}</ul>`,
     sizeTable ? `<p><strong>Size guide (inches)</strong></p>${sizeTable}` : ""
   ].join("");
 
   // ---- SEO ----
   const seoTitle = truncate(`${title} | ${BRAND}`, 70);
-  const seoDescription = truncate(`${designName ? `${designName} ` : ""}${base.toLowerCase()}${detail ? ` in ${detail.toLowerCase()}` : ""}, designed by ${BRAND} and made to order.${collectionName ? ` Part of the ${collectionName} collection.` : ""}`, 155);
+  const seoDescription = truncate(`${designName ? `${designName} ` : ""}${base.toLowerCase()}${detail ? ` in ${detail.toLowerCase()}` : ""}${designName ? `, designed by ${BRAND}` : ` from ${BRAND}`}${madeToOrder ? " and made to order" : ""}.${collectionName ? ` Part of the ${collectionName} collection.` : ""}`, 155);
 
   // ---- Options & variants (sizes/colors from the supplier only) ----
   const options = [];
@@ -131,7 +147,8 @@ function buildListing({ customized, product, variants, design, collectionName, s
 
   const tags = [...new Set([
     ...(design?.tags || []).filter((tag) => !/^(ai|ideogram|pattern|typography)$/i.test(tag)),
-    collectionName, product.subcategory, "made to order", product.all_over_print ? "all-over print" : null
+    collectionName, product.subcategory, madeToOrder ? "made to order" : null, product.all_over_print ? "all-over print" : null,
+    lib.personalization?.eligible ? "personalized" : null, ...(lib.tags || [])
   ].filter(Boolean).map((tag) => String(tag).toLowerCase().slice(0, 40)))].slice(0, 20);
 
   return {
@@ -146,6 +163,7 @@ function buildListing({ customized, product, variants, design, collectionName, s
     options,
     variants: listingVariants,
     images,
+    requiresShipping: mode !== "digital",
     missing,
     missingPrices: listingVariants.filter((variant) => variant.price === null).map((variant) => variant.sku)
   };

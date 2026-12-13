@@ -67,7 +67,30 @@ async function reviewCustomized({ db, repo }, customized, { allowWords = [] } = 
   const designs = new Map();
   for (const id of designIds) { const d = await repo.getDesign(id); if (d) designs.set(id, d); }
 
-  if (!active.length) checks.push(check("placement", "Artwork placement", "fail", "No artwork is placed on this product."));
+  const asIs = !active.length && !customized.design_id && customized.decoration === "none";
+  if (asIs) checks.push(check("placement", "Artwork placement", "pass", "Sold as is: no artwork needed."));
+  else if (!active.length) checks.push(check("placement", "Artwork placement", "fail", "No artwork is placed on this product."));
+
+  // Library products: missing facts, estimated costs and Studio-made mockups.
+  if (product.supplier_id !== "yoycol") {
+    const { missingInfo, DECORATION_METHODS } = require("./product-library");
+    const supplier = (await db.query("SELECT * FROM suppliers WHERE id = $1", [product.supplier_id]))[0];
+    const libVariants = (await repo.listVariantsWithCosts(product.id)).filter((v) => v.available !== false);
+    const info = missingInfo(product, libVariants, supplier);
+    checks.push(info.needs.length ? check("product", "Product details", "warn", `Missing: ${info.needs.join("; ")}.`) : check("product", "Product details", "pass", "Product facts are complete."));
+    if (info.estimates.length) checks.push(check("costs", "Estimated costs", "warn", `Estimates, not confirmed: ${info.estimates.join(", ")}. Profit may differ.`));
+    if (active.length) {
+      const method = (product.details?.decorations || []).find((d) => d.method === customized.decoration);
+      if (!customized.decoration) checks.push(check("decoration", "Decoration method", "warn", "No decoration method is chosen, so its cost isn't in the price."));
+      else if (!method) checks.push(check("decoration", "Decoration method", "fail", `${DECORATION_METHODS[customized.decoration] || customized.decoration} isn't set up for this product.`));
+      else {
+        const outside = active.filter((p) => !method.areas.includes(p.placement)).map((p) => p.label || p.placement);
+        checks.push(outside.length ? check("decoration", "Decoration method", "fail", `${DECORATION_METHODS[method.method]} can't be used on: ${outside.join(", ")}.`) : check("decoration", "Decoration method", "pass", `${DECORATION_METHODS[method.method]} on ${active.map((p) => p.label || p.placement).join(", ")}.`));
+      }
+    }
+    const mockups = customized.mockups || [];
+    if (active.length && mockups.some((m) => m.view_name === "Studio preview")) checks.push(check("mockup", "Mockup", "warn", "Studio preview: a flat overlay of the print file on your product photo. Check that it looks right; it isn't a production proof."));
+  }
 
   // 1–3. Placement, cropping and resolution, per print area.
   for (const placement of active) {
@@ -75,7 +98,7 @@ async function reviewCustomized({ db, repo }, customized, { allowWords = [] } = 
     const profile = profiles.find((p) => p.placement === placement.placement);
     const design = designs.get(placement.designId);
     const label = placement.label || placement.placement;
-    if (!area) { checks.push(check("placement", `Placement · ${label}`, "fail", "This print area no longer exists on the Yoycol product.")); continue; }
+    if (!area) { checks.push(check("placement", `Placement · ${label}`, "fail", "This print area no longer exists on the product.")); continue; }
     if (placement.mode === "pattern") {
       checks.push(check("placement", `Placement · ${label}`, "pass", "Seamless pattern fills the whole print area."));
       checks.push(check("resolution", `Resolution · ${label}`, "pass", "Pattern is rendered at full print resolution (300 DPI)."));
@@ -178,7 +201,7 @@ async function reviewCustomized({ db, repo }, customized, { allowWords = [] } = 
   if (hit) checks.push(check("ip", "Intellectual property", "fail", `Possible trademark, brand or character reference: “${hit}”. Remove it before listing.`));
   else checks.push(check("ip", "Intellectual property", "pass", "No known brands, characters, teams or celebrities found in names, tags or wording."));
   // 8. Rights: each design's source and license must allow selling it on this kind of product.
-  const pod = product?.supplier_id === "yoycol" || customized.fulfillment === "print_on_demand";
+  const pod = customized.supplier_kind === "print_on_demand" || product?.supplier_id === "yoycol" || customized.fulfillment === "print_on_demand";
   for (const design of designs.values()) {
     const rights = licenseCheck(design, { pod });
     const label = `Rights · ${design.code}`;

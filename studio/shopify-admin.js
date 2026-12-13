@@ -156,7 +156,7 @@ async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, c
       optionValues: variant.optionValues,
       price: Number(variant.price).toFixed(2),
       sku: variant.sku,
-      inventoryItem: { tracked: false, ...(variant.verifiedCost ? { cost: Number(variant.verifiedCost).toFixed(2) } : {}) },
+      inventoryItem: { tracked: false, ...(listing.requiresShipping === false ? { requiresShipping: false } : {}), ...(variant.verifiedCost ? { cost: Number(variant.verifiedCost).toFixed(2) } : {}) },
       inventoryPolicy: "CONTINUE"
     })),
     ...(collectionIds.length ? { collections: collectionIds } : {}),

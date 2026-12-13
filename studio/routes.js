@@ -75,6 +75,20 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
   const method = request.method;
   const authConfig = auth.readAuthConfig(env);
 
+  // Public upgrade check: schema version and whether the last upgrade kept every record (no counts or data).
+  if (method === "GET" && route === "/health") {
+    const { getDatabase } = require("./db");
+    try {
+      const db = await getDatabase(env);
+      const rows = await db.query("SELECT key, value FROM settings WHERE key IN ('schema_version', 'migration_log')", []);
+      const value = (k) => rows.find((r) => r.key === k)?.value ?? null;
+      const log = value("migration_log");
+      return send(response, 200, { ok: true, schemaVersion: Number(value("schema_version")), lastUpgrade: log ? { from: log.from, to: log.to, at: log.at, backupTables: (log.backupTables || []).length, recordsPreserved: log.preserved === true } : null });
+    } catch (error) {
+      return send(response, 503, { ok: false, error: "Database unavailable." });
+    }
+  }
+
   if (method === "GET" && route === "/session") {
     return send(response, 200, {
       authenticated: auth.isAuthenticated(request, env),

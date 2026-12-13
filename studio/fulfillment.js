@@ -12,7 +12,7 @@ const ROUTES = {
   yoycol: { label: "Yoycol (print on demand)", automatic: false, note: "Studio prepares the Yoycol order; you review and pay it in Yoycol. Never sent to PrintKK." },
   in_house: { label: "In-house production", automatic: false, note: "You make and ship it." },
   local_delivery: { label: "Local delivery", automatic: false, note: "You deliver it locally (zones are set in Shopify admin → Shipping and delivery → Local delivery)." },
-  wholesale: { label: "Wholesale supplier", automatic: false, note: "Ordered manually from the wholesale supplier (e.g. Glass America)." }
+  wholesale: { label: "Outside supplier", automatic: false, note: "Ordered manually from the supplier (wholesale, blanks, or a print-on-demand company other than Yoycol). The Studio never places supplier orders." }
 };
 const METAFIELD = { namespace: "iconic_studio", key: "fulfillment_route" };
 const PRINTKK = /printkk|print\s*kk/i;
@@ -21,11 +21,13 @@ const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_locations", "read
 const PROFILE_NAME = "Iconic Design Studios · Free shipping (print on demand)";
 
 // Route for a customized product: supplier + fulfillment choice.
-function routeFor({ supplier_id: supplierId, fulfillment }) {
+function routeFor({ supplier_id: supplierId, supplier_kind: supplierKind, fulfillment }) {
   if (fulfillment === "in_house") return "in_house";
   if (fulfillment === "local_delivery") return "local_delivery";
   if (fulfillment === "wholesale" || supplierId === "glass-america") return "wholesale";
   if (supplierId === "yoycol") return "yoycol";
+  // Other suppliers (another print-on-demand company, wholesale, blanks) are ordered manually, like wholesale.
+  if (["print_on_demand", "wholesale", "blank_apparel"].includes(supplierKind)) return "wholesale";
   return "in_house";
 }
 

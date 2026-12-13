@@ -409,8 +409,13 @@
   }
 
   // ---------- Apply designs to products (compatibility preview → workflow with exact pairs) ----------
-  async function applyToProducts(designIds) {
-    const products = S.selections();
+  // Products come from the Universal Product Library (Yoycol selections, wholesale, blanks, in-house…).
+  // opts.productIds preselects products; opts.productOptions carries decoration and colors/sizes per product.
+  async function applyToProducts(designIds, opts = {}) {
+    let products = [];
+    try {
+      products = (await api("/library/products?limit=300")).products.map((p) => ({ supplierProductId: p.id, name: p.name, image: p.photo, supplier: p.supplier?.name || "" }));
+    } catch { products = S.selections().map((p) => ({ ...p, supplier: "Yoycol" })); }
     const drawer = $("#drawer");
     $("#drawer-eyebrow").textContent = `${designIds.length} design${designIds.length === 1 ? "" : "s"}`;
     $("#drawer-title").textContent = "Apply to products";
@@ -418,16 +423,19 @@
     drawer.hidden = false;
     const body = $("#drawer-body");
     if (!products.length) {
-      body.replaceChildren(h("div", { class: "empty" }, h("p", { text: "Select products from the Yoycol catalog first; they appear here." }), h("a", { class: "btn", href: "/studio/catalog", "data-view": "catalog", text: "Browse the catalog" })));
+      body.replaceChildren(h("div", { class: "empty" }, h("p", { text: "Add products to the Product Library first (or select Yoycol products from the catalog); they appear here." }), h("a", { class: "btn", href: "/studio/library", "data-view": "library", text: "Open the Product Library" })));
       return;
     }
-    const chosen = new Set();
+    const chosen = new Set((opts.productIds || []).map(Number));
+    const productFilter = h("input", { type: "search", placeholder: "Filter products…", "aria-label": "Filter products" });
     const picker = h("div", { class: "pick-grid" }, products.map((item) => {
-      const box = h("input", { type: "checkbox" });
-      const label = h("label", { class: "pick" }, box, S.img(item.image, item.name), h("span", { text: item.name }));
+      const box = h("input", { type: "checkbox", checked: chosen.has(item.supplierProductId) });
+      const label = h("label", { class: `pick${box.checked ? " is-checked" : ""}` }, box, item.image ? S.img(item.image, item.name) : h("span", { class: "pick-ph", "aria-hidden": "true" }), h("span", { text: item.name }), item.supplier ? h("span", { class: "small muted", text: item.supplier }) : null);
+      label.dataset.search = `${item.name} ${item.supplier}`.toLowerCase();
       box.addEventListener("change", () => { if (box.checked) chosen.add(item.supplierProductId); else chosen.delete(item.supplierProductId); label.classList.toggle("is-checked", box.checked); });
       return label;
     }));
+    productFilter.addEventListener("input", () => { const t = productFilter.value.trim().toLowerCase(); for (const el of picker.children) el.hidden = Boolean(t) && !el.dataset.search.includes(t); });
     const includeWarn = h("input", { type: "checkbox", checked: true });
     const name = h("input", { type: "text", maxlength: "120", placeholder: "e.g. Coastal licensed bundle, batch 1" });
     const coll = collectionSelect(true);
@@ -458,7 +466,7 @@
         try {
           const topic = name.value.trim() || `Library designs (${new Date().toLocaleDateString()})`;
           const ids = [...new Set(buildable.map((p) => p.productId))];
-          const { run } = await api("/workflows", { method: "POST", body: JSON.stringify({ topic, name: topic, collectionId: coll.value || undefined, supplierProductIds: ids, assignment: "pairs", pairs: buildable.map((p) => ({ designId: p.designId, productId: p.productId })) }) });
+          const { run } = await api("/workflows", { method: "POST", body: JSON.stringify({ topic, name: topic, collectionId: coll.value || undefined, supplierProductIds: ids, assignment: "pairs", pairs: buildable.map((p) => ({ designId: p.designId, productId: p.productId })), productOptions: opts.productOptions || undefined }) });
           const imported = await api(`/workflows/${run.id}/concepts/import`, { method: "POST", body: JSON.stringify({ designIds: [...new Set(buildable.map((p) => p.designId))] }) });
           const planned = await api(`/workflows/${run.id}/plan`, { method: "POST", body: "{}" });
           toast(`${planned.created} product(s) queued${imported.skipped?.length ? `; ${imported.skipped.length} design(s) skipped for rights` : ""}.`);
@@ -481,8 +489,8 @@
       includeWarn.onchange = renderMatrix;
     }
     body.replaceChildren(h("div", { class: "stack" },
-      h("p", { class: "hint", text: "Choose products from your selections. The Studio checks each design against each product's main print area (size, resolution, shape, background) and the design's license, then builds only the combinations you keep." }),
-      picker, check, out));
+      h("p", { class: "hint", text: "Choose products from your Product Library. The Studio checks each design against each product's main print area (size, resolution, shape, background), its decoration methods and the design's license, then builds only the combinations you keep." }),
+      products.length > 12 ? productFilter : null, picker, check, out));
   }
 
   // ---------- Licenses ----------

@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -326,7 +326,61 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS designs_license_idx ON designs (license_id)`,
   `UPDATE designs SET source = 'ai_generated' WHERE kind = 'ai' AND source = 'original'`,
   `ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_kind_check`,
-  `ALTER TABLE assets ADD CONSTRAINT assets_kind_check CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research', 'license_proof'))`
+  `ALTER TABLE assets ADD CONSTRAINT assets_kind_check CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research', 'license_proof'))`,
+
+  // v6: Universal Product Library. Every product source is a supplier row (Yoycol, other print-on-demand, wholesale,
+  // blank apparel, in-house, handmade, retail, digital); every base product is a supplier_products row, so pricing,
+  // collections, quality review, workflows and Shopify drafts work the same for all of them. Supplier API keys are
+  // never stored here: only non-secret account references.
+  `ALTER TABLE suppliers DROP CONSTRAINT IF EXISTS suppliers_kind_check`,
+  `ALTER TABLE suppliers ADD CONSTRAINT suppliers_kind_check CHECK (kind IN ('print_on_demand', 'wholesale', 'blank_apparel', 'in_house', 'handmade', 'retail', 'digital'))`,
+  `ALTER TABLE suppliers DROP CONSTRAINT IF EXISTS suppliers_integration_check`,
+  `ALTER TABLE suppliers ADD CONSTRAINT suppliers_integration_check CHECK (integration IN ('api', 'manual', 'local', 'catalog_file'))`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS website text`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS contact jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS account_ref text`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS terms jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS notes text`,
+  `ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`,
+  `UPDATE suppliers SET website = 'https://www.yoycol.com' WHERE id = 'yoycol' AND website IS NULL`,
+
+  `ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS in_library boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS source_type text`,
+  `ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS details jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS archived_at timestamptz`,
+  `ALTER TABLE supplier_products ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`,
+  `CREATE INDEX IF NOT EXISTS supplier_products_library_idx ON supplier_products (in_library, archived_at)`,
+  `UPDATE supplier_products SET in_library = true, source_type = COALESCE(source_type, 'print_on_demand')
+     WHERE supplier_id = 'yoycol' AND id IN (SELECT supplier_product_id FROM selected_products)`,
+  `ALTER TABLE supplier_variants ADD COLUMN IF NOT EXISTS on_hand integer`,
+  `ALTER TABLE supplier_variants ADD COLUMN IF NOT EXISTS supplier_stock integer`,
+
+  `ALTER TABLE product_costs DROP CONSTRAINT IF EXISTS product_costs_source_check`,
+  `ALTER TABLE product_costs ADD CONSTRAINT product_costs_source_check CHECK (source IN ('supplier_api', 'manual', 'invoice', 'catalog_import'))`,
+
+  // Every supplier that can provide a base product, for cost comparison. The base product's own supplier is one of them.
+  `CREATE TABLE IF NOT EXISTS product_offers (
+    id bigserial PRIMARY KEY,
+    supplier_product_id bigint NOT NULL REFERENCES supplier_products(id) ON DELETE CASCADE,
+    supplier_id text NOT NULL REFERENCES suppliers(id),
+    supplier_sku text,
+    url text,
+    unit_cost numeric(12, 2),
+    cost_verified boolean NOT NULL DEFAULT false,
+    price_breaks jsonb NOT NULL DEFAULT '[]'::jsonb,
+    min_order integer,
+    production_days jsonb NOT NULL DEFAULT '{}'::jsonb,
+    shipping_cost numeric(12, 2),
+    notes text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (supplier_product_id, supplier_id)
+  )`,
+
+  // Decoration method + chosen variants per customized product (an empty filter means every available variant).
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS decoration text`,
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS variant_filter jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `ALTER TABLE customized_products ALTER COLUMN design_id DROP NOT NULL`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

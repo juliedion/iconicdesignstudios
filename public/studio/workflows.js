@@ -225,13 +225,22 @@
       await each(pending("print_files"), (item) => runBuild(run, item, conceptByKey, note));
     }));
     const mockTargets = items.filter((item) => reached(item.stage, "print_files") && !reached(item.stage, "mockups") && !["rejected", "failed"].includes(item.stage));
-    const mockBtn = h("button", { class: "btn btn-navy", type: "button", text: `Get Yoycol mockups (${mockTargets.length})`, disabled: !mockTargets.length || !services.yoycol?.templatesAllowed || services.storage?.mode !== "blob" });
+    // Yoycol products get real Yoycol mockups; other suppliers' products get a Studio preview on their product photo.
+    const yoycolTargets = mockTargets.filter((item) => item.supplier_id === "yoycol");
+    const studioTargets = mockTargets.filter((item) => item.supplier_id !== "yoycol");
+    const yoycolReady = services.yoycol?.templatesAllowed && services.storage?.mode === "blob";
+    const mockBtn = h("button", { class: "btn btn-navy", type: "button", text: `Get mockups (${mockTargets.length})`, disabled: !(studioTargets.length || (yoycolTargets.length && yoycolReady)) });
     mockBtn.addEventListener("click", guard(async () => {
-      if (!window.confirm(`Create ${mockTargets.length} design(s) in your Yoycol account to get real mockups?\n\nFree. Nothing is published, ordered or charged.${mockTargets.length > 20 ? ` Large batches take about ${Math.ceil(mockTargets.length / 20)} minutes and can be paused.` : ""}`)) return;
-      await each(mockTargets, async (item) => {
+      const parts = [];
+      if (yoycolTargets.length && yoycolReady) parts.push(`Create ${yoycolTargets.length} design(s) in your Yoycol account to get real mockups.`);
+      if (studioTargets.length) parts.push(`Make ${studioTargets.length} Studio preview(s) on your product photos (other suppliers).`);
+      if (!window.confirm(`${parts.join("\n")}\n\nFree. Nothing is published, ordered or charged.${yoycolTargets.length > 20 ? ` Large Yoycol batches take about ${Math.ceil(yoycolTargets.length / 20)} minutes and can be paused.` : ""}`)) return;
+      await each(studioTargets, (item) => runStudioMockup(runId, item, note));
+      if (!yoycolReady) return;
+      await each(yoycolTargets, async (item) => {
         await runMockup(runId, item, note);
         // Stay well under Yoycol's limit of 30 design creations per minute.
-        if (mockTargets.length > 20) await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (yoycolTargets.length > 20) await new Promise((resolve) => setTimeout(resolve, 3000));
       });
     }));
     const priceTargets = items.filter((item) => reached(item.stage, "mockups") && !reached(item.stage, "priced") && !["rejected", "failed"].includes(item.stage));
@@ -332,7 +341,7 @@
       const retry = h("button", { class: "link-btn", type: "button", text: "Retry" });
       retry.addEventListener("click", guard(async () => {
         if (!reached(item.stage, "print_files")) await runBuild(run, item, conceptByKey, note);
-        else if (!reached(item.stage, "mockups")) await runMockup(runId, item, note);
+        else if (!reached(item.stage, "mockups")) await (item.supplier_id === "yoycol" ? runMockup(runId, item, note) : runStudioMockup(runId, item, note));
       }));
       const approve = async (status) => {
         try {
@@ -437,8 +446,12 @@
       await api(`/workflows/${run.id}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ stage: "artwork", designId: design.id, error: null, attempt: true }) });
 
       const { product } = await api(`/products/${item.supplier_product_id}`);
-      const areas = product.print_areas || [];
-      if (!areas.length) throw new Error("Yoycol lists no print areas for this product.");
+      const options = run.options?.productOptions?.[product.id] || {};
+      // Library products: only the areas the chosen (or first) decoration method can print on.
+      const method = product.supplier_id === "yoycol" ? null
+        : (product.details?.decorations || []).find((d) => d.method === options.decoration) || (product.details?.decorations || []).find((d) => d.method !== "none" && d.areas.length);
+      const areas = (product.print_areas || []).filter((a) => !method || method.areas.includes(a.placement));
+      if (!areas.length) throw new Error(product.supplier_id === "yoycol" ? "Yoycol lists no print areas for this product." : "No print area for this product's decoration method (Product Library → Decoration).");
       const image = design.kind === "pattern" ? null : await T.loadImage(design.image_url);
       const primary = primaryArea(areas);
       const placements = areas.map((area) => {
@@ -454,7 +467,7 @@
       }
       let customizedId = item.customized_id;
       if (!customizedId) {
-        const created = await api("/customized", { method: "POST", body: JSON.stringify({ name: `${concept.name} ${shortName(product.name)}`, supplierProductId: product.id, designId: design.id, collectionId: run.collection_id, placements }) });
+        const created = await api("/customized", { method: "POST", body: JSON.stringify({ name: `${concept.name} ${shortName(product.name)}`, supplierProductId: product.id, designId: design.id, collectionId: run.collection_id, placements, decoration: method?.method || undefined, variantFilter: options.variantFilter || undefined }) });
         customizedId = created.product.id;
       }
       await api(`/workflows/${run.id}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ stage: "placed", customizedId, designId: design.id }) });
@@ -479,6 +492,32 @@
     } catch (error) {
       note(`${label}: ${error.message}`, "warn");
       await api(`/workflows/${run.id}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ error: error.message, attempt: true }) }).catch(() => {});
+    }
+  }
+
+  // Studio preview for non-Yoycol products: each print file drawn into its marked area on the product photo.
+  // A flat overlay (no fabric folds or perspective); the Mockup Generator (Phase 3) will replace it.
+  async function runStudioMockup(runId, item, note) {
+    const label = shortName(item.product_name);
+    try {
+      note(`${label}: making a Studio preview…`);
+      const { product } = await api(`/products/${item.supplier_product_id}`);
+      const { product: customized } = await api(`/customized/${item.customized_id}`);
+      const mock = product.details?.mockup || {};
+      const photoUrl = mock.photo || product.details?.photos?.[0]?.url || product.image_url;
+      if (!photoUrl) throw new Error("Add a product photo in the Product Library first.");
+      const active = (customized.placements || []).filter((p) => p.mode !== "none" && p.printFile?.url);
+      const missing = active.filter((p) => !mock.zones?.[p.placement]).map((p) => p.label || p.placement);
+      if (missing.length) throw new Error(`Mark where ${missing.join(", ")} sits on the product photo (Product Library → Mockup area).`);
+      const canvas = await window.StudioProductLibrary.composeMockup(photoUrl, active.map((p) => ({ url: p.printFile.url, zone: mock.zones[p.placement] })));
+      const blob = await T.canvasToBlob(canvas, "image/jpeg", 0.9);
+      const asset = await S.uploadFile(blob, { kind: "mockup", filename: `${item.id}-studio-preview`, width: canvas.width, height: canvas.height, hasAlpha: false, meta: { workflowItem: item.id, studioPreview: true } });
+      await api(`/library/customized/${item.customized_id}/mockups`, { method: "POST", body: JSON.stringify({ mockups: [{ assetId: asset.id, viewName: "Studio preview" }] }) });
+      await api(`/workflows/${runId}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ stage: "mockups", error: null, attempt: true }) });
+      note(`${label}: Studio preview ready`, "ok-note");
+    } catch (error) {
+      note(`${label}: ${error.message}`, "warn");
+      await api(`/workflows/${runId}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ error: error.message }) }).catch(() => {});
     }
   }
 

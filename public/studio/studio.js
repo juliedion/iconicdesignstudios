@@ -8,6 +8,8 @@ const SELECTIONS_KEY = "iconic.studio.selections.v1";
 const VIEWS = {
   overview: { path: "/studio", title: "Overview" },
   launch: { path: "/studio/launch", title: "Launch readiness" },
+  library: { path: "/studio/library", title: "Product Library" },
+  suppliers: { path: "/studio/suppliers", title: "Suppliers" },
   catalog: { path: "/studio/catalog", title: "Yoycol catalog" },
   selections: { path: "/studio/selections", title: "Selections" },
   designs: { path: "/studio/designs", title: "Design Studio" },
@@ -755,7 +757,9 @@ async function initialize() {
 // Shared helpers for the Design Studio and Customizer scripts.
 window.Studio = {
   api, h, svg, img, money, when, toast, state, showView, openProduct, refreshServices,
-  registerView: (name, handler) => { VIEW_HANDLERS[name] = handler; },
+  // A view script can finish loading after the app already opened its view (cached scripts load in a different
+  // order); render it right away in that case instead of leaving the view blank.
+  registerView: (name, handler) => { VIEW_HANDLERS[name] = handler; if (state.view === name && !$("#app-view").hidden) handler(); },
   selections: () => state.selections,
   async uploadFile(blob, { kind, filename = "file", width, height, hasAlpha, meta } = {}) {
     const services = state.services?.storage ? state.services : await refreshServices();

@@ -103,7 +103,7 @@ function createWorkflowRepo(db) {
          concepts = COALESCE($4::jsonb, concepts), options = COALESCE($5::jsonb, options), updated_at = now() WHERE id = $1 RETURNING *`,
       [id, fields.status || null, fields.researchReportId || null, fields.concepts ? json(fields.concepts) : null, fields.options ? json(fields.options) : null])),
     listItems: (runId) => q(
-      `SELECT i.*, p.name AS product_name, p.image_url AS product_image, p.external_id AS product_external_id, p.all_over_print,
+      `SELECT i.*, p.name AS product_name, p.image_url AS product_image, p.external_id AS product_external_id, p.all_over_print, p.supplier_id,
               d.name AS design_name, d.code AS design_code, cp.code AS customized_code, cp.status AS customized_status,
               cp.approval_status, cp.pricing AS customized_pricing, cp.quality_review,
               COALESCE((SELECT json_agg(m ORDER BY m.id) FROM mockups m WHERE m.customized_product_id = cp.id), '[]'::json) AS mockups,
@@ -169,9 +169,17 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
         .filter((p) => /^[0-9a-f-]{36}$/.test(p.designId) && productIds.includes(p.productId)).slice(0, 2000) : [];
       if (body.assignment === "pairs" && !pairs.length) throw new WorkflowError(400, "No compatible design and product pairs to build.");
       const assignment = pairs.length ? "pairs" : bulk.batchSize ? "batch" : body.assignment === "all" ? "all" : "one_each";
+      // Per product: decoration method and which colors / sizes to sell (Universal Product Library).
+      const productOptions = {};
+      for (const [key, value] of Object.entries(body.productOptions || {}).slice(0, 100)) {
+        const id = Number(key);
+        if (!productIds.includes(id)) continue;
+        const { DECORATION_METHODS, cleanVariantFilter } = require("./product-library");
+        productOptions[id] = { decoration: DECORATION_METHODS[value?.decoration] ? value.decoration : null, variantFilter: cleanVariantFilter(value?.variantFilter) };
+      }
       const run = await wf.createRun({
         name, category: body.category ? String(body.category).slice(0, 120) : null, topic,
-        options: { productIds, mix, assignment, ...bulk, ...(pairs.length ? { pairs } : {}) }, collectionId: collection.id
+        options: { productIds, mix, assignment, ...bulk, ...(pairs.length ? { pairs } : {}), ...(Object.keys(productOptions).length ? { productOptions } : {}) }, collectionId: collection.id
       });
       await send(response, 201, { run });
       return true;

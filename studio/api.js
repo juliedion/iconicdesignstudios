@@ -19,6 +19,8 @@ const designLibrary = require("./design-library");
 const { profilesForProduct } = require("./placements");
 const shopifyAdmin = require("./shopify-admin");
 const { sanitizeIdentity } = require("./identity");
+const productLibrary = require("./product-library");
+const { handleProductLibraryApi } = require("./product-library-api");
 
 const MAX_JSON_BYTES = 256 * 1024;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -42,8 +44,8 @@ async function readBody(request, limit = MAX_JSON_BYTES) {
   return Buffer.concat(chunks);
 }
 
-async function readJson(request) {
-  const raw = await readBody(request);
+async function readJson(request, limit = MAX_JSON_BYTES) {
+  const raw = await readBody(request, Math.min(limit, 3 * 1024 * 1024));
   if (!Buffer.isBuffer(raw)) return raw;
   if (!raw.length) return {};
   try {
@@ -230,6 +232,15 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     return true;
   }
 
+  // Upgrade log and current row counts (owner only).
+  if (method === "GET" && route === "/database/status") {
+    const { PROTECTED_TABLES } = require("./db");
+    const counts = {};
+    for (const table of PROTECTED_TABLES) counts[table] = Number((await db.query(`SELECT count(*)::int AS n FROM ${table}`, []))[0].n);
+    await send(response, 200, { schemaVersion: await repo.getSetting("schema_version", null), migration: await repo.getSetting("migration_log", null), counts });
+    return true;
+  }
+
   if (method === "GET" && route === "/status") {
     await send(response, 200, await serviceStatus(env, repo));
     return true;
@@ -250,7 +261,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   // ---------- assets ----------
   if (method === "POST" && route === "/assets") {
     const body = await readJson(request);
-    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview", "license_proof"].includes(body.kind) ? body.kind : null;
+    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview", "license_proof", "mockup"].includes(body.kind) ? body.kind : null;
     if (!kind) throw new ApiError(400, "Invalid asset type.");
     let file;
     if (storage.storageMode(env) === "blob") file = await storage.describeBlobUpload(env, body.url);
@@ -295,7 +306,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   if (productMatch && method === "GET") {
     let product = await repo.getSupplierProduct(Number(productMatch[1]));
     if (!product) throw new ApiError(404, "Product not found.");
-    if (url.searchParams.get("refresh") === "1" || !product.print_areas?.length) {
+    if (product.supplier_id === "yoycol" && (url.searchParams.get("refresh") === "1" || !product.print_areas?.length)) {
       product = await syncYoycolProduct(env, fetchImpl, repo, product.external_id);
     }
     // Placement profiles (verified / measured / default zones) travel with the product so every
@@ -305,6 +316,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   }
 
   if (await handleLibraryApi({ request, route, url, db, repo, send, readJson, response })) return true;
+  if (await handleProductLibraryApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response })) return true;
 
   // ---------- designs ----------
   if (route === "/designs") {
@@ -444,10 +456,19 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       const product = await repo.getSupplierProduct(Number(body.supplierProductId));
       if (!product) throw new ApiError(404, "Choose a product from your selections first.");
       const placements = sanitizePlacements(body.placements || []);
+      const supplier = (await db.query("SELECT * FROM suppliers WHERE id = $1", [product.supplier_id]))[0];
+      let decoration = productLibrary.DECORATION_METHODS[body.decoration] ? body.decoration : null;
+      // Library products: default to the first decoration method that covers every placed area.
+      if (!decoration && product.supplier_id !== "yoycol") {
+        const used = placements.filter((p) => p.mode !== "none").map((p) => p.placement);
+        const method = (product.details?.decorations || []).find((d) => (used.length ? d.method !== "none" && used.every((a) => d.areas.includes(a)) : d.method === "none"));
+        decoration = method?.method || null;
+      }
       const customized = await repo.createCustomized({
         name: String(body.name || `${product.name}`).trim(), supplierProductId: product.id, designId: body.designId || null,
-        collectionId: body.collectionId || null, placements, quality: body.quality || {}, fulfillment: body.fulfillment,
-        notes: body.notes || null
+        collectionId: body.collectionId || null, placements, quality: body.quality || {},
+        fulfillment: body.fulfillment || productLibrary.fulfillmentFor(supplier, product.details),
+        notes: body.notes || null, decoration, variantFilter: productLibrary.cleanVariantFilter(body.variantFilter)
       });
       const ready = placements.some((item) => item.mode !== "none") && placements.filter((item) => item.mode !== "none").every((item) => item.printFile);
       await send(response, 201, { product: ready ? await repo.updateCustomized(customized.id, { status: "print_files_ready" }) : customized });
@@ -468,7 +489,10 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
         const active = placements.filter((item) => item.mode !== "none");
         status = status || (active.length && active.every((item) => item.printFile) ? "print_files_ready" : "draft");
       }
-      await send(response, 200, { product: await repo.updateCustomized(id, { ...body, placements, status }) });
+      const extra = {};
+      if ("decoration" in body) extra.decoration = productLibrary.DECORATION_METHODS[body.decoration] ? body.decoration : null;
+      if ("variantFilter" in body) extra.variantFilter = productLibrary.cleanVariantFilter(body.variantFilter);
+      await send(response, 200, { product: await repo.updateCustomized(id, { name: body.name, designId: body.designId, collectionId: body.collectionId, quality: body.quality, fulfillment: body.fulfillment, notes: body.notes, ...extra, placements, status }) });
       return true;
     }
     if (action === "/approval" && method === "POST") {

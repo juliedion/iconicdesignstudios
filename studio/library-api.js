@@ -194,13 +194,20 @@ async function handleLibraryApi({ request, route, url, db, repo, send, readJson,
     const products = [];
     for (const id of [...new Set((body.productIds || []).map(Number).filter(Number.isFinite))].slice(0, 100)) {
       const product = await repo.getSupplierProduct(id);
-      if (product) products.push({ product, profiles: await profilesForProduct(db, product) });
+      if (!product) continue;
+      product.supplier_kind = (await db.query("SELECT kind FROM suppliers WHERE id = $1", [product.supplier_id]))[0]?.kind || null;
+      products.push({ product, profiles: await profilesForProduct(db, product) });
     }
     if (!designList.length || !products.length) throw fail(400, "Choose at least one design and one product.");
     const pairs = [];
     for (const design of designList) {
       for (const { product, profiles } of products) {
         const result = lib.fit(design, product, profiles);
+        // Library products need a decoration method that can print on the area the design goes on.
+        if (product.supplier_id !== "yoycol") {
+          const methods = (product.details?.decorations || []).filter((d) => d.method !== "none" && d.areas.length);
+          if (!methods.length) { result.status = "block"; result.reasons.unshift("No decoration method is set up for this product (Product Library → Decoration)."); }
+        }
         pairs.push({ designId: design.id, designCode: design.code, designName: design.name, productId: product.id, productName: product.name, ...result });
       }
     }
