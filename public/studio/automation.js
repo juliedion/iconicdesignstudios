@@ -287,23 +287,57 @@
         return h("tr", {}, h("td", { text: `${p.code} ${p.name}` }), h("td", {}, select), h("td", { class: "small muted", text: data.routes[p.route]?.note || "" }));
       }))));
 
+    // Local delivery: the Studio's copy of Shopify's settings, used to explain and test routing. Shopify decides at checkout.
     const ld = data.localDelivery || {};
     const ldEnabled = h("input", { type: "checkbox", checked: Boolean(ld.enabled) });
+    const ldMode = h("select", {}, h("option", { value: "radius", text: "Distance (delivery radius)" }), h("option", { value: "zip", text: "ZIP codes" }));
+    ldMode.value = ld.mode || "radius";
+    const ldState = h("input", { type: "text", maxlength: "2", value: ld.homeState || "NY", style: "width:5em" });
+    const ldNotes = h("input", { type: "text", maxlength: "300", value: ld.notes || "" });
+    // Not saved yet: pre-fill the zones you described for Shop location so saving them is one click.
+    const zonesStart = ld.stored && ld.zones?.length ? ld.zones : [{ name: "Zone 1", upToMiles: 6, fee: 5, minOrder: 20 }, { name: "Zone 2", upToMiles: 15, fee: 20, minOrder: 20 }];
+    const zoneBody = h("tbody");
+    const zoneInput = (value, attrs = {}) => h("input", { type: "number", min: "0", step: "0.01", value: String(value ?? ""), style: "width:7em", ...attrs });
+    const addZoneRow = (zone = {}) => {
+      const row = h("tr", {});
+      const name = h("input", { type: "text", maxlength: "40", value: zone.name || `Zone ${zoneBody.children.length + 1}`, style: "width:8em" });
+      const upTo = zoneInput(zone.upToMiles, { step: "0.1" });
+      const fee = zoneInput(zone.fee);
+      const min = zoneInput(zone.minOrder);
+      const drop = h("button", { class: "btn", type: "button", text: "Delete zone", onclick: () => zoneBody.removeChild(row) });
+      row.append(h("td", {}, name), h("td", {}, upTo), h("td", {}, fee), h("td", {}, min), h("td", {}, drop));
+      row.read = () => ({ name: name.value, upToMiles: upTo.value, fee: fee.value, minOrder: min.value });
+      zoneBody.append(row);
+    };
+    zonesStart.forEach(addZoneRow);
+    const addZone = h("button", { class: "btn", type: "button", text: "Add zone", onclick: () => addZoneRow() });
     const ldZips = h("textarea", { rows: "3", placeholder: "ZIP codes you deliver to, e.g. 12345, 12346" });
     ldZips.value = (ld.zips || []).join(", ");
-    const ldFee = h("input", { type: "number", min: "0", step: "0.01", value: String(ld.fee ?? 0) });
-    const ldNotes = h("input", { type: "text", maxlength: "300", value: ld.notes || "" });
-    const ldSave = h("button", { class: "btn", type: "button", text: "Save local delivery", onclick: async () => {
+    const ldZipFee = zoneInput(ld.zipFee ?? 0);
+    const ldZipMin = zoneInput(ld.zipMinOrder ?? 0);
+    const radiusBox = h("div", { class: "stack" },
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Zone", "Up to (miles)", "Delivery fee $", "Minimum order $", ""].map((t) => h("th", { text: t })))), zoneBody)),
+      addZone,
+      h("p", { class: "hint", text: "Each zone starts where the previous one ends (e.g. Zone 2 covers 6–15 miles). Distance-based delivery only reaches addresses in the same state as Shop location." }));
+    const zipBox = h("div", { class: "form-grid" }, field("ZIP codes", ldZips), field("Delivery fee ($)", ldZipFee), field("Minimum order ($)", ldZipMin));
+    const syncMode = () => { radiusBox.hidden = ldMode.value !== "radius"; zipBox.hidden = ldMode.value !== "zip"; };
+    ldMode.addEventListener("change", syncMode);
+    syncMode();
+    const ldSave = h("button", { class: "btn btn-primary", type: "button", text: "Save local delivery", onclick: async () => {
       try {
-        const { localDelivery } = await api("/fulfillment/local-delivery", { method: "PUT", body: JSON.stringify({ enabled: ldEnabled.checked, zips: ldZips.value, fee: ldFee.value, notes: ldNotes.value }) });
-        ldZips.value = localDelivery.zips.join(", ");
-        toast(`Saved ${localDelivery.zips.length} ZIP codes.`);
+        const body = { enabled: ldEnabled.checked, mode: ldMode.value, homeState: ldState.value, notes: ldNotes.value,
+          zones: [...zoneBody.children].map((row) => row.read()), zips: ldZips.value, zipFee: ldZipFee.value, zipMinOrder: ldZipMin.value };
+        const { localDelivery } = await api("/fulfillment/local-delivery", { method: "PUT", body: JSON.stringify(body) });
+        toast(localDelivery.mode === "radius" ? `Saved ${localDelivery.zones.length} delivery zone(s).` : `Saved ${localDelivery.zips.length} ZIP codes.`);
       } catch (error) { toast(error.message, true); }
     } });
 
     const simLines = h("textarea", { rows: "4", placeholder: "One SKU per line, e.g.\nICP000002-WHITE-U\nICP000005-WHITE-20OZ" });
     const simMethod = h("select", {}, ["Free shipping", "Local delivery"].map((m) => h("option", { value: m, text: m })));
     const simZip = h("input", { type: "text", maxlength: "5", placeholder: "ZIP" });
+    const simMiles = h("input", { type: "number", min: "0", step: "0.1", placeholder: "miles" });
+    const simState = h("input", { type: "text", maxlength: "2", placeholder: "NY" });
+    const simSubtotal = h("input", { type: "number", min: "0", step: "0.01", placeholder: "$" });
     const simOut = h("div", { class: "stack" });
     const simulate = h("button", { class: "btn btn-primary", type: "button", text: "Test routing", onclick: async () => {
       try {
@@ -311,8 +345,11 @@
           const [sku, service] = line.split("@").map((x) => x.trim());
           return { sku, fulfillmentService: service || null };
         });
-        const r = await api("/fulfillment/simulate", { method: "POST", body: JSON.stringify({ lines, shippingMethod: simMethod.value, zip: simZip.value }) });
+        const r = await api("/fulfillment/simulate", { method: "POST", body: JSON.stringify({ lines, shippingMethod: simMethod.value, zip: simZip.value, distanceMiles: simMiles.value, state: simState.value, subtotal: simSubtotal.value }) });
+        const ldr = r.localDelivery;
         fill(simOut, r.warnings.map((w) => h("p", { class: "warn", text: w })),
+          ldr ? h("p", { class: ldr.eligible ? "ok-note" : "hint", text: ldr.eligible ? `Local delivery available: ${ldr.zone ? `${ldr.zone} (${ldr.zoneLabel}), ` : ""}$${ldr.fee.toFixed(2)} fee${ldr.minOrder ? `, $${ldr.minOrder.toFixed(2)} minimum` : ""}.` : `Local delivery not offered for this cart.${ldr.shipping?.length ? ` Instead: ${ldr.shipping.join(" ")}` : ""}` }) : null,
+          ldr ? h("p", { class: "hint", text: ldr.sourceOfTruth }) : null,
           h("ul", { class: "plain-list" }, r.lines.map((l) => h("li", { class: "small" }, chip(l.ok ? "pass" : "fail", l.route), ` ${l.sku || l.variantId}${l.code ? ` (${l.code})` : ""} · ${l.detail}`))));
       } catch (error) { toast(error.message, true); }
     } });
@@ -373,13 +410,15 @@
         } }) : null),
       await locationCards(),
       h("div", { class: "panel-card stack" }, h("h3", { text: "Local delivery" }),
-        h("label", { class: "field check-field" }, ldEnabled, h("span", { text: "I offer local delivery" })),
-        h("div", { class: "form-grid" }, field("ZIP codes", ldZips), field("Delivery fee ($)", ldFee), field("Notes", ldNotes)),
-        h("p", { class: "hint", text: "Shopify's local delivery zones can only be set in Shopify admin → Settings → Shipping and delivery → Local delivery (there's no API for them). Use the same ZIP codes and fee there; the Studio uses this list to route and test orders." }),
+        h("p", { class: "hint", text: "Shopify decides who gets local delivery and what it costs, from Shopify admin → Settings → Shipping and delivery → Local delivery (there's no API for it, and the Studio never changes it). Keep this copy matching Shopify so the Studio can explain and test orders. Print-on-demand items never qualify, and a cart that mixes them with in-house items ships instead." }),
+        ld.stored ? null : h("p", { class: "warn", text: "Not saved yet. The zones below are pre-filled from your Shopify settings: check them and press Save." }),
+        h("label", { class: "field check-field" }, ldEnabled, h("span", { text: "I offer local delivery from Shop location" })),
+        h("div", { class: "form-grid" }, field("Delivery by", ldMode), field("Shop location state", ldState), field("Notes", ldNotes)),
+        radiusBox, zipBox,
         ldSave),
       h("div", { class: "panel-card stack" }, h("h3", { text: "Test order routing" }),
         h("p", { class: "hint", text: "Simulates where each line of an order would go. Add “@ PrintKK” after a SKU to test the PrintKK guard. No order is created." }),
-        h("div", { class: "form-grid" }, field("Order lines", simLines), field("Shipping method", simMethod), field("Customer ZIP", simZip)), simulate, simOut),
+        h("div", { class: "form-grid" }, field("Order lines", simLines), field("Shipping method", simMethod), field("Distance (miles)", simMiles), field("Customer state", simState), field("Order subtotal ($)", simSubtotal), field("Customer ZIP", simZip)), simulate, simOut),
       h("div", { class: "panel-card stack" }, h("h3", { text: "Shopify shipping check" }), runAudit, auditOut),
       h("div", { class: "panel-card stack" }, h("h3", { text: "Free-shipping profile for Studio products" }),
         h("p", { class: "hint", text: "Your prices include shipping, so Studio print-on-demand products should ship free. This creates a separate Shopify shipping profile just for them; your other products are untouched. It needs the Shopify shipping permission and your confirmation." }),

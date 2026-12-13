@@ -9,6 +9,7 @@ const { reviewCustomized } = require("./quality");
 const market = require("./market");
 const fulfillment = require("./fulfillment");
 const locations = require("./fulfillment-locations");
+const localDeliveryRules = require("./local-delivery");
 const shopifyAdmin = require("./shopify-admin");
 const { pricingContext } = require("./commerce");
 const { identityConcepts, sanitizeIdentity } = require("./identity");
@@ -143,7 +144,7 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
     await send(response, 200, {
       routes: fulfillment.ROUTES,
       products: products.map((p) => ({ ...p, route: fulfillment.routeFor(p) })),
-      localDelivery: await repo.getSetting("local_delivery", { enabled: false, zips: [], fee: 0, notes: "" })
+      localDelivery: { ...localDeliveryRules.normalize(await repo.getSetting(localDeliveryRules.SETTING, null)), stored: Boolean(await repo.getSetting(localDeliveryRules.SETTING, null)) }
     });
     return true;
   }
@@ -157,10 +158,9 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
     return true;
   }
   if (route === "/fulfillment/local-delivery" && method === "PUT") {
-    const body = await readJson(request);
-    const zips = [...new Set((Array.isArray(body.zips) ? body.zips : String(body.zips || "").split(/[\s,]+/)).map((z) => String(z).trim()).filter((z) => /^\d{5}$/.test(z)))].slice(0, 300);
-    const value = { enabled: body.enabled === true, zips, fee: Math.max(0, Math.min(100, Number(body.fee) || 0)), notes: String(body.notes || "").slice(0, 300) };
-    await repo.setSetting("local_delivery", value);
+    // The Studio's mirror of Shopify's local delivery settings (Shopify itself is never changed).
+    const value = localDeliveryRules.sanitize(await readJson(request));
+    await repo.setSetting(localDeliveryRules.SETTING, value);
     await send(response, 200, { localDelivery: value });
     return true;
   }
@@ -171,12 +171,17 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
       fulfillmentService: l.fulfillmentService ? String(l.fulfillmentService).slice(0, 80) : null
     }));
     if (!lines.length) throw fail(400, "Add at least one order line.");
-    const localDelivery = await repo.getSetting("local_delivery", { enabled: false, zips: [] });
-    const zip = String(body.zip || "").trim();
+    const config = localDeliveryRules.normalize(await repo.getSetting(localDeliveryRules.SETTING, null));
     const shippingMethod = String(body.shippingMethod || "");
     const routed = fulfillment.routeOrder(lines, await studioShopifyProducts(db), { shippingMethod });
-    const localOk = !/local/i.test(shippingMethod) || (localDelivery.enabled && localDelivery.zips.includes(zip));
-    await send(response, 200, { lines: routed, localDeliveryAllowed: localOk, warnings: localOk ? [] : [`Local delivery isn't offered to ${zip || "this address"}.`] });
+    const wantsLocal = /local/i.test(shippingMethod);
+    const localDelivery = localDeliveryRules.evaluate(config, {
+      lines: routed, zip: String(body.zip || "").trim(), state: String(body.state || "").slice(0, 2),
+      distanceMiles: body.distanceMiles === undefined || body.distanceMiles === "" ? null : Number(body.distanceMiles),
+      subtotal: body.subtotal === undefined || body.subtotal === "" ? null : Number(body.subtotal)
+    });
+    const localOk = !wantsLocal || localDelivery.eligible;
+    await send(response, 200, { lines: routed, localDelivery, localDeliveryAllowed: localOk, warnings: localOk ? [] : localDelivery.reasons });
     return true;
   }
   if (route === "/fulfillment/tag-drafts" && method === "POST") {

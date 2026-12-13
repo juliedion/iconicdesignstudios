@@ -30,7 +30,7 @@ function routeFor({ supplier_id: supplierId, fulfillment }) {
 }
 
 // Simulates routing for order lines. Lines are matched by Shopify variant ID or by Studio SKU.
-// A local-delivery shipping method sends Yoycol items through in-house handoff, never to another POD app.
+// Yoycol (print on demand) items are never locally delivered; local-delivery eligibility is checked in local-delivery.js.
 function routeOrder(lines, products, { shippingMethod = "" } = {}) {
   const byVariant = new Map();
   for (const product of products) for (const gid of product.variantGids || []) byVariant.set(gid, product);
@@ -45,7 +45,7 @@ function routeOrder(lines, products, { shippingMethod = "" } = {}) {
     }
     const route = routeFor(product);
     const detail = [ROUTES[route].note];
-    if (route === "yoycol" && local) detail.push("Local delivery chosen: Yoycol ships to you (or the customer) and you hand-deliver.");
+    if (route === "yoycol" && local) detail.push("Not eligible for local delivery: print-on-demand items ship directly, so an order containing one ships instead.");
     if (line.fulfillmentService && PRINTKK.test(line.fulfillmentService)) {
       return { ...line, route, ok: false, code: product.code, detail: `Conflict: Shopify assigned this line to ${line.fulfillmentService}. Studio products must not go to PrintKK; reassign it before fulfilling.` };
     }
