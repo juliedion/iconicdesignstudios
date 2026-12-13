@@ -59,6 +59,8 @@ function estimateBatch({ batchSize, audiences, productCount, mix, research }) {
   };
 }
 
+const { licenseCheck } = require("./design-library");
+
 class WorkflowError extends Error {
   constructor(status, message) {
     super(message);
@@ -161,10 +163,15 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
       const existing = body.collectionId ? await repo.getCollection(String(body.collectionId)) : null;
       if (body.collectionId && !existing) throw new WorkflowError(404, "Collection not found.");
       const collection = existing || await repo.createCollection({ name, description: `Workflow: ${topic}` });
-      const assignment = bulk.batchSize ? "batch" : body.assignment === "all" ? "all" : "one_each";
+      // Explicit design × product pairs (from the Design Library's compatibility preview).
+      const pairs = Array.isArray(body.pairs) ? body.pairs
+        .map((p) => ({ designId: String(p.designId || ""), productId: Number(p.productId) }))
+        .filter((p) => /^[0-9a-f-]{36}$/.test(p.designId) && productIds.includes(p.productId)).slice(0, 2000) : [];
+      if (body.assignment === "pairs" && !pairs.length) throw new WorkflowError(400, "No compatible design and product pairs to build.");
+      const assignment = pairs.length ? "pairs" : bulk.batchSize ? "batch" : body.assignment === "all" ? "all" : "one_each";
       const run = await wf.createRun({
         name, category: body.category ? String(body.category).slice(0, 120) : null, topic,
-        options: { productIds, mix, assignment, ...bulk }, collectionId: collection.id
+        options: { productIds, mix, assignment, ...bulk, ...(pairs.length ? { pairs } : {}) }, collectionId: collection.id
       });
       await send(response, 201, { run });
       return true;
@@ -180,9 +187,13 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const current = run.concepts || [];
     const keys = new Set(current.map((c) => c.key));
     const added = [];
+    const skipped = [];
     for (const id of (Array.isArray(body.designIds) ? body.designIds : []).slice(0, 200)) {
       const design = await repo.getDesign(String(id));
       if (!design || design.status === "archived" || design.status === "rejected") continue;
+      // Workflow products are print-on-demand: skip designs whose license doesn't allow it.
+      const rights = licenseCheck(design, { pod: true });
+      if (rights.status === "block") { skipped.push({ code: design.code, reason: rights.reasons[0] }); continue; }
       const key = `lib-${design.code}`;
       if (keys.has(key)) continue;
       keys.add(key);
@@ -199,7 +210,7 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
         added.push({ ...concept, key, rationale: "From the collection's visual identity.", trademarkRisk: "low", include: true, source: "identity" });
       }
     }
-    await send(response, 200, { added: added.length, run: await wf.updateRun(run.id, { status: "concepts_ready", concepts: [...current, ...added] }) });
+    await send(response, 200, { added: added.length, skipped, run: await wf.updateRun(run.id, { status: "concepts_ready", concepts: [...current, ...added] }) });
     return true;
   }
 
@@ -302,6 +313,15 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
           if (product) { pairs.push([queue.concept, product]); progress = true; }
         }
       }
+    } else if (run.options?.assignment === "pairs") {
+      // Exactly the pairs you chose in the Design Library (already checked for fit and rights).
+      const conceptByDesign = new Map(included.filter((c) => c.designId).map((c) => [c.designId, c]));
+      const productById = new Map(products.map((p) => [Number(p.id), p]));
+      for (const pair of run.options.pairs || []) {
+        const concept = conceptByDesign.get(pair.designId);
+        const product = productById.get(Number(pair.productId));
+        if (concept && product) pairs.push([concept, product]);
+      }
     } else if (run.options?.assignment === "all") {
       for (const concept of included) for (const product of products) if (compatible(concept, product)) pairs.push([concept, product]);
     } else {
@@ -318,7 +338,7 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     await send(response, 200, {
       created, target,
       shortBy: target ? Math.max(0, target - (await wf.listItems(runId)).length) : 0,
-      skippedIncompatible: run.options?.assignment === "batch" ? 0 : products.length * (run.options?.assignment === "all" ? included.length : 1) - pairs.length,
+      skippedIncompatible: run.options?.assignment === "batch" ? 0 : run.options?.assignment === "pairs" ? (run.options.pairs || []).length - pairs.length : products.length * (run.options?.assignment === "all" ? included.length : 1) - pairs.length,
       items: await wf.listItems(runId)
     });
     return true;

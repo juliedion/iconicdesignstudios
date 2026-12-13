@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -296,7 +296,37 @@ const STATEMENTS = [
   `ALTER TABLE designs ADD COLUMN IF NOT EXISTS visual_hash text`,
   `CREATE INDEX IF NOT EXISTS designs_content_hash_idx ON designs (content_hash)`,
   `ALTER TABLE design_collections ADD COLUMN IF NOT EXISTS identity jsonb NOT NULL DEFAULT '{}'::jsonb`,
-  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS quality_review jsonb NOT NULL DEFAULT '{}'::jsonb`
+  `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS quality_review jsonb NOT NULL DEFAULT '{}'::jsonb`,
+
+  // Design Library: licenses (one record can cover many designs, e.g. a purchased bundle), design source,
+  // suggested/confirmed attributes, and proof-of-purchase files.
+  `CREATE TABLE IF NOT EXISTS design_licenses (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    source text NOT NULL DEFAULT 'licensed' CHECK (source IN ('licensed', 'public_domain', 'ai_generated')),
+    vendor text,
+    license_type text,
+    url text,
+    order_ref text,
+    commercial_use boolean NOT NULL DEFAULT false,
+    pod_allowed boolean NOT NULL DEFAULT false,
+    max_units integer,
+    units_sold integer NOT NULL DEFAULT 0,
+    purchased_at date,
+    expires_at date,
+    attribution text,
+    proof_asset_id uuid REFERENCES assets(id) ON DELETE SET NULL,
+    notes text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `ALTER TABLE designs ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'original' CHECK (source IN ('original', 'licensed', 'public_domain', 'ai_generated'))`,
+  `ALTER TABLE designs ADD COLUMN IF NOT EXISTS license_id uuid REFERENCES design_licenses(id) ON DELETE SET NULL`,
+  `ALTER TABLE designs ADD COLUMN IF NOT EXISTS attributes jsonb NOT NULL DEFAULT '{}'::jsonb`,
+  `CREATE INDEX IF NOT EXISTS designs_license_idx ON designs (license_id)`,
+  `UPDATE designs SET source = 'ai_generated' WHERE kind = 'ai' AND source = 'original'`,
+  `ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_kind_check`,
+  `ALTER TABLE assets ADD CONSTRAINT assets_kind_check CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research', 'license_proof'))`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

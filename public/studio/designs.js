@@ -8,7 +8,7 @@
   const { h, api, toast } = S;
   const $ = (selector) => document.querySelector(selector);
 
-  const local = { tab: "library", designs: [], collections: [], filters: { q: "", kind: "", status: "" } };
+  const local = { tab: "library", designs: [], collections: [], licenses: [], filters: { q: "", kind: "", status: "", source: "", license: "", collection: "" } };
   const STATUS_LABEL = { draft: "Draft", needs_review: "Needs review", approved: "Approved", rejected: "Rejected", archived: "Archived" };
   const KIND_LABEL = { artwork: "Uploaded artwork", typography: "Typography", pattern: "Pattern", ai: "AI artwork" };
   const AI_STYLES = {
@@ -78,7 +78,7 @@
   }
 
   // Saves a design once: an identical file already in the library is returned instead of re-uploaded.
-  async function saveDesign({ name, kind, blob, filename, width, height, hasAlpha, spec, tags, collectionId, svgBlob, status, image, allowDuplicate = false }) {
+  async function saveDesign({ name, kind, blob, filename, width, height, hasAlpha, spec, tags, collectionId, svgBlob, status, image, allowDuplicate = false, source, licenseId, attributes }) {
     const { contentHash, visualHash } = await fingerprints(blob, image);
     if (!allowDuplicate) {
       const { exact } = await api("/designs/duplicates", { method: "POST", body: JSON.stringify({ contentHashes: [contentHash] }) });
@@ -94,7 +94,7 @@
     if (svgBlob) svgAsset = await S.uploadFile(svgBlob, { kind: "pattern_svg", filename: `${filename}-tile`, meta: { source: kind } });
     const { design } = await api("/designs", {
       method: "POST",
-      body: JSON.stringify({ name, kind, assetId: asset.id, svgAssetId: svgAsset?.id, spec: spec || {}, tags: tags || [], collectionId: collectionId || null, status: status || "draft", contentHash, visualHash, allowDuplicate })
+      body: JSON.stringify({ name, kind, assetId: asset.id, svgAssetId: svgAsset?.id, spec: spec || {}, tags: tags || [], collectionId: collectionId || null, status: status || "draft", contentHash, visualHash, allowDuplicate, source, licenseId, attributes })
     });
     return design;
   }
@@ -131,73 +131,176 @@
     document.querySelectorAll("#design-tabs .tab").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.tab === tab)));
     const panel = $("#design-panel");
     panel.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
-    const render = { library: renderLibrary, upload: renderUpload, pattern: renderPatternMaker, typography: renderTypography, ai: renderAi, research: renderResearch }[tab];
+    const render = { library: renderLibrary, upload: renderUpload, licenses: renderLicenses, pattern: renderPatternMaker, typography: renderTypography, ai: renderAi, research: renderResearch }[tab];
     Promise.resolve(render(panel)).catch((error) => panel.replaceChildren(h("div", { class: "empty", text: error.message })));
   }
 
   // ---------- Library ----------
+  const SOURCE_LABEL = { original: "Original", licensed: "Licensed", public_domain: "Public domain", ai_generated: "AI-generated" };
+  const ATTRIBUTE_LABEL = { themes: "Themes", recipients: "Recipients", interests: "Interests", occasions: "Occasions" };
+  const RIGHTS_CLASS = { ok: "approved", warn: "needs_review", block: "rejected" };
+  const selected = new Set();
+  // replaceChildren() would print "null" for skipped optional parts, so drop them first.
+  const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+
+  async function loadLicenses() {
+    local.licenses = (await api("/licenses")).licenses;
+    return local.licenses;
+  }
+  function licenseSelect(value = "", { none = "No license" } = {}) {
+    const select = h("select", {}, h("option", { value: "", text: none }), (local.licenses || []).map((l) => h("option", { value: l.id, text: l.name })));
+    select.value = value || "";
+    return select;
+  }
+  function sourceSelect(value = "original") {
+    const select = h("select", {}, Object.entries(SOURCE_LABEL).map(([v, t]) => h("option", { value: v, text: t })));
+    select.value = value;
+    return select;
+  }
+  const splitList = (value) => String(value || "").split(",").map((v) => v.trim()).filter(Boolean);
+
   async function renderLibrary(panel) {
-    await loadCollections();
-    const search = h("input", { type: "search", placeholder: "Search designs…", value: local.filters.q });
+    await Promise.all([loadCollections(), loadLicenses()]);
+    const f = local.filters;
+    const search = h("input", { type: "search", placeholder: "Search names, codes, tags, wording and themes…", value: f.q || "" });
     const kind = h("select", {}, h("option", { value: "", text: "All types" }), Object.entries(KIND_LABEL).map(([value, label]) => h("option", { value, text: label })));
     const status = h("select", {}, h("option", { value: "", text: "All statuses" }), Object.entries(STATUS_LABEL).map(([value, label]) => h("option", { value, text: label })));
+    const source = h("select", {}, h("option", { value: "", text: "All sources" }), Object.entries(SOURCE_LABEL).map(([value, label]) => h("option", { value, text: label })), h("option", { value: "unlicensed", text: "Licensed, no license recorded" }));
+    const license = licenseSelect(f.license, { none: "All licenses" });
     const collection = h("select", {}, h("option", { value: "", text: "All collections" }), local.collections.map((c) => h("option", { value: c.id, text: c.name })));
-    kind.value = local.filters.kind;
-    status.value = local.filters.status;
+    kind.value = f.kind || "";
+    status.value = f.status || "";
+    source.value = f.source || "";
+    collection.value = f.collection || "";
     const grid = h("div", { class: "design-grid" });
     const count = h("p", { class: "result-count" });
     const PAGE = 120;
     const more = h("button", { class: "btn", type: "button", text: "Load more", hidden: true });
+    const bar = h("div", { class: "bulk-bar", hidden: true });
     let total = 0;
     const query = (offset) => {
       const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
       if (local.filters.q) params.set("q", local.filters.q);
       if (local.filters.kind) params.set("kind", local.filters.kind);
       if (local.filters.status) params.set("status", local.filters.status);
-      if (collection.value) params.set("collection", collection.value);
+      if (local.filters.source === "unlicensed") params.set("unlicensed", "1");
+      else if (local.filters.source) params.set("source", local.filters.source);
+      if (local.filters.license) params.set("license", local.filters.license);
+      if (local.filters.collection) params.set("collection", local.filters.collection);
       return api(`/designs?${params}`);
     };
     const showCount = (hasMore) => {
-      const filtered = local.filters.q || local.filters.kind || local.filters.status || collection.value;
+      const filtered = ["q", "kind", "status", "source", "license", "collection"].some((k) => local.filters[k]);
       count.textContent = `${local.designs.length}${hasMore ? "+" : ""} ${local.designs.length === 1 ? "design" : "designs"}${filtered ? " match" : ""} · ${total} in your library`;
       more.hidden = !hasMore;
     };
+    const card = (design) => designCard(design, { selectable: true, onToggle: renderBar });
     async function refresh() {
-      local.filters = { q: search.value.trim(), kind: kind.value, status: status.value };
+      local.filters = { q: search.value.trim(), kind: kind.value, status: status.value, source: source.value, license: license.value, collection: collection.value };
       const result = await query(0);
       local.designs = result.designs;
       total = result.total;
       showCount(result.hasMore);
+      renderBar();
       if (!local.designs.length) {
-        grid.replaceChildren(h("div", { class: "empty" }, h("p", { text: total ? "No designs match. Search looks at names, codes, tags and wording." : "No designs yet. Upload artwork or create a pattern, typography or AI design to start your library." })));
+        grid.replaceChildren(h("div", { class: "empty" }, h("p", { text: total ? "No designs match these filters." : "No designs yet. Upload artwork or a ZIP, or create a pattern, typography or AI design to start your library." })));
         return;
       }
-      grid.replaceChildren(...local.designs.map(designCard));
+      grid.replaceChildren(...local.designs.map(card));
     }
     more.addEventListener("click", async () => {
       more.disabled = true;
       const result = await query(local.designs.length);
       local.designs.push(...result.designs);
-      grid.append(...result.designs.map(designCard));
+      grid.append(...result.designs.map(card));
       showCount(result.hasMore);
       more.disabled = false;
     });
+
+    // ---- bulk actions on the selected designs ----
+    function renderBar() {
+      bar.hidden = selected.size === 0;
+      if (!selected.size) return;
+      const action = h("select", { "aria-label": "Bulk action" },
+        h("optgroup", { label: "Review" }, [["approve", "Approve"], ["needs_review", "Mark needs review"], ["reject", "Reject"], ["archive", "Archive"]].map(([v, t]) => h("option", { value: v, text: t }))),
+        h("optgroup", { label: "Edit" }, [["add_tags", "Add tags"], ["remove_tags", "Remove tags"], ["set_source", "Set source"], ["set_license", "Set license"], ["set_attributes", "Add themes, recipients…"], ["apply_suggestions", "Apply suggestions"], ["add_to_collection", "Add to collection"], ["remove_from_collection", "Remove from collection"]].map(([v, t]) => h("option", { value: v, text: t }))),
+        h("optgroup", { label: "Products" }, h("option", { value: "apply_products", text: "Apply to products…" })));
+      const slot = h("span", { class: "bulk-slot" });
+      const controls = {};
+      const showControls = () => {
+        const a = action.value;
+        const nodes = [];
+        if (["add_tags", "remove_tags"].includes(a)) nodes.push(controls.tags = h("input", { type: "text", placeholder: "coastal, monogram" }));
+        if (a === "set_source") nodes.push(controls.source = sourceSelect("licensed"));
+        if (a === "set_license") nodes.push(controls.license = licenseSelect("", { none: "Remove license" }));
+        if (a === "set_attributes") {
+          controls.attrKey = h("select", {}, Object.entries(ATTRIBUTE_LABEL).map(([v, t]) => h("option", { value: v, text: t })));
+          controls.attrValues = h("input", { type: "text", placeholder: "Mom, Teacher" });
+          nodes.push(controls.attrKey, controls.attrValues);
+        }
+        if (a === "apply_suggestions") nodes.push(h("label", { class: "check" }, controls.withCollections = h("input", { type: "checkbox" }), " also add to the best-matching collection"));
+        if (["add_to_collection", "remove_from_collection"].includes(a)) nodes.push(controls.collection = collectionSelect(false));
+        if (["approve", "reject", "needs_review"].includes(a)) nodes.push(controls.note = h("input", { type: "text", placeholder: "Note (optional)" }));
+        slot.replaceChildren(...nodes);
+      };
+      action.addEventListener("change", showControls);
+      showControls();
+      const run = h("button", { class: "btn btn-primary", type: "button", text: "Apply" });
+      run.addEventListener("click", async () => {
+        const a = action.value;
+        const ids = [...selected];
+        if (a === "apply_products") { applyToProducts(ids); return; }
+        const body = { ids };
+        if (["approve", "reject", "needs_review", "archive"].includes(a)) Object.assign(body, { action: "set_status", status: { approve: "approved", reject: "rejected", needs_review: "needs_review", archive: "archived" }[a], note: controls.note?.value || "" });
+        else Object.assign(body, { action: a });
+        if (controls.tags && ["add_tags", "remove_tags"].includes(a)) { body.tags = splitList(controls.tags.value); if (!body.tags.length) { toast("Enter at least one tag.", true); return; } }
+        if (a === "set_source") body.source = controls.source.value;
+        if (a === "set_license") body.licenseId = controls.license.value || null;
+        if (a === "set_attributes") { body.attributes = { [controls.attrKey.value]: splitList(controls.attrValues.value) }; body.mode = "add"; }
+        if (a === "apply_suggestions") body.collections = controls.withCollections.checked;
+        if (["add_to_collection", "remove_from_collection"].includes(a)) body.collectionId = controls.collection.value;
+        if (["approve", "reject", "archive"].includes(a) && !window.confirm(`${action.selectedOptions[0].text} ${ids.length} design(s)?`)) return;
+        run.disabled = true;
+        try {
+          const r = await api("/designs/bulk", { method: "POST", body: JSON.stringify(body) });
+          toast(`${r.updated} updated${r.failed.length ? `, ${r.failed.length} not: ${r.failed.slice(0, 3).map((x) => `${x.code || ""} ${x.error}`).join(" · ")}${r.failed.length > 3 ? " …" : ""}` : ""}.`, r.failed.length > 0);
+          await refresh();
+        } catch (error) { toast(error.message, true); }
+        run.disabled = false;
+      });
+      bar.replaceChildren(
+        h("strong", { text: `${selected.size} selected` }),
+        h("button", { class: "link-btn", type: "button", text: "Select all shown", onclick: () => { local.designs.forEach((d) => selected.add(d.id)); grid.querySelectorAll(".design-card").forEach((c) => c.classList.add("is-selected")); grid.querySelectorAll(".design-card input").forEach((i) => { i.checked = true; }); renderBar(); } }),
+        h("button", { class: "link-btn", type: "button", text: "Clear", onclick: () => { selected.clear(); refresh(); } }),
+        action, slot, run);
+    }
+
     let timer;
     search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(refresh, 200); });
-    for (const select of [kind, status, collection]) select.addEventListener("change", refresh);
-    search.placeholder = "Search names, codes, tags and wording…";
-    panel.replaceChildren(h("div", { class: "lib-toolbar" }, h("label", { class: "search" }, search), kind, status, collection), count, grid, more);
+    for (const select of [kind, status, source, license, collection]) select.addEventListener("change", refresh);
+    panel.replaceChildren(h("div", { class: "lib-toolbar" }, h("label", { class: "search" }, search), kind, status, source, license, collection), count, bar, grid, more);
     await refresh();
   }
 
-  function designCard(design) {
+  function designCard(design, { selectable = false, onToggle } = {}) {
     const isPattern = design.kind === "pattern";
-    return h("button", { type: "button", class: "design-card", onclick: () => openDesign(design.id) },
+    const rights = design.licenseCheck;
+    const a = design.analysis || {};
+    const open = h("button", { type: "button", class: "design-open", onclick: () => openDesign(design.id), "aria-label": `Open ${design.code} ${design.name}` },
       h("div", { class: `thumb ${isPattern ? "cover" : "checker"}` }, S.img(design.image_url, design.name)),
       h("div", { class: "meta" },
-        h("span", { class: "product-cat", text: `${design.code} · ${KIND_LABEL[design.kind] || design.kind}` }),
+        h("span", { class: "product-cat", text: `${design.code} · ${SOURCE_LABEL[design.source] || KIND_LABEL[design.kind] || design.kind}` }),
         h("span", { class: "name", text: design.name }),
-        statusChip(design.status)));
+        h("span", { class: "small muted", text: [a.orientation, a.tier && a.tier !== "vector" && a.tier !== "pattern" ? `${a.printInches?.width}×${a.printInches?.height} in @300` : a.tier].filter(Boolean).join(" · ") }),
+        h("span", { class: "row", style: "gap:4px;flex-wrap:wrap" }, statusChip(design.status),
+          rights && rights.status !== "ok" ? h("span", { class: `status ${RIGHTS_CLASS[rights.status]}`, title: rights.reasons.join(" "), text: rights.status === "block" ? "Rights issue" : "Rights note" }) : null)));
+    const node = h("div", { class: `design-card${selected.has(design.id) ? " is-selected" : ""}` }, open);
+    if (selectable) {
+      const box = h("input", { type: "checkbox", class: "design-select", "aria-label": `Select ${design.code}`, checked: selected.has(design.id) });
+      box.addEventListener("change", () => { if (box.checked) selected.add(design.id); else selected.delete(design.id); node.classList.toggle("is-selected", box.checked); onToggle?.(); });
+      node.prepend(box);
+    }
+    return node;
   }
 
   async function openDesign(id) {
@@ -207,12 +310,11 @@
     $("#drawer-body").replaceChildren(h("div", { class: "loading", text: "Loading design…" }));
     $("#overlay").hidden = false;
     drawer.hidden = false;
-    const { design } = await api(`/designs/${id}`);
-    await loadCollections();
-    renderDesignDetail(design);
+    const [{ design, suggestions }] = await Promise.all([api(`/designs/${id}`), loadCollections(), loadLicenses()]);
+    renderDesignDetail(design, suggestions);
   }
 
-  function renderDesignDetail(design) {
+  function renderDesignDetail(design, suggestions = null) {
     $("#drawer-eyebrow").textContent = `${design.code} · ${KIND_LABEL[design.kind] || design.kind}`;
     $("#drawer-title").textContent = design.name;
     const preview = h("div", { class: "preview-box" });
@@ -226,27 +328,50 @@
     const name = h("input", { type: "text", value: design.name, maxlength: "120" });
     const tags = h("input", { type: "text", value: (design.tags || []).join(", "), placeholder: "preppy, coastal, gift" });
     const note = h("input", { type: "text", placeholder: "Optional review note" });
+    const source = sourceSelect(design.source || "original");
+    const license = licenseSelect(design.license_id);
+    const attrs = Object.fromEntries(Object.keys(ATTRIBUTE_LABEL).map((key) => [key, h("input", { type: "text", value: (design.attributes?.[key] || []).join(", "), placeholder: "comma separated" })]));
     const addTo = collectionSelect(false);
     const reload = async (promise, message) => {
       try {
         const result = await promise;
         if (message) toast(message);
-        renderDesignDetail(result.design || design);
+        const fresh = await api(`/designs/${design.id}`);
+        renderDesignDetail(fresh.design, fresh.suggestions);
         if (local.tab === "library") renderLibrary($("#design-panel"));
+        return result;
       } catch (error) {
         toast(error.message, true);
+        return null;
       }
     };
+    const a = design.analysis || {};
+    const rights = design.licenseCheck || { status: "ok", reasons: [] };
     const facts = h("dl", { class: "facts" },
       h("dt", { text: "Status" }), h("dd", {}, statusChip(design.status)),
-      h("dt", { text: "Size" }), h("dd", { text: design.image_width ? `${design.image_width} × ${design.image_height} px` : "—" }),
+      h("dt", { text: "Size" }), h("dd", { text: design.image_width ? `${design.image_width} × ${design.image_height} px · ${a.orientation || ""}` : "—" }),
+      a.printInches ? h("dt", { text: "Print size" }) : null, a.printInches ? h("dd", { text: a.vector ? "Any size (vector)" : `${a.printInches.width} × ${a.printInches.height} in at 300 DPI` }) : null,
       h("dt", { text: "Background" }), h("dd", { text: design.image_has_alpha === true ? "Transparent" : design.image_has_alpha === false ? "Solid" : "—" }),
+      h("dt", { text: "Print quality" }), h("dd", { text: (a.notes || []).join(" ") || "—" }),
+      h("dt", { text: "Rights" }), h("dd", {}, h("span", { class: `status ${RIGHTS_CLASS[rights.status]}`, text: { ok: "OK", warn: "Check", block: "Blocked" }[rights.status] }), " ", h("span", { class: "small", text: rights.reasons.join(" ") })),
       h("dt", { text: "Collections" }), h("dd", { text: (design.collections || []).map((c) => c.name).join(", ") || "None" }),
       h("dt", { text: "Created" }), h("dd", { text: S.when(design.created_at) }),
       design.review_note ? h("dt", { text: "Review note" }) : null, design.review_note ? h("dd", { text: design.review_note }) : null);
+    // Suggestions: click a chip to add it, or add them all.
+    const suggestionBox = (() => {
+      if (!suggestions) return null;
+      const chips = [];
+      for (const key of Object.keys(ATTRIBUTE_LABEL)) for (const value of suggestions[key] || []) chips.push(h("button", { type: "button", class: "chip pink", text: `+ ${value}`, title: ATTRIBUTE_LABEL[key], onclick: () => { attrs[key].value = [...splitList(attrs[key].value), value].join(", "); } }));
+      for (const c of suggestions.collections || []) chips.push(h("button", { type: "button", class: "chip navy", text: `+ ${c.name}`, title: `Collection (shares: ${c.shared.join(", ")})`, onclick: () => reload(api(`/collections/${c.id}/designs`, { method: "POST", body: JSON.stringify({ designId: design.id }) }), `Added to ${c.name}`) }));
+      return chips.length ? h("div", { class: "stack" }, h("span", { class: "small muted", text: "Suggested from the name, tags and wording (click to add):" }), h("div", { class: "row", style: "flex-wrap:wrap;gap:6px" }, chips)) : null;
+    })();
     const downloads = h("div", { class: "actions" },
       design.image_url ? h("a", { class: "btn", href: design.image_url, download: `${design.code}.png`, target: "_blank", rel: "noopener", text: "Download PNG" }) : null,
       design.svg_url ? h("a", { class: "btn", href: design.svg_url, download: `${design.code}-tile.svg`, target: "_blank", rel: "noopener", text: "Download SVG tile" }) : null);
+    const save = () => reload(api(`/designs/${design.id}`, { method: "PUT", body: JSON.stringify({
+      name: name.value.trim(), tags: splitList(tags.value), source: source.value, licenseId: license.value || null,
+      attributes: Object.fromEntries(Object.entries(attrs).map(([k, input]) => [k, splitList(input.value)]))
+    }) }), "Saved");
     $("#drawer-body").replaceChildren(
       h("div", { class: "split" },
         h("div", { class: "stack" }, preview, bgToggle(preview)),
@@ -259,12 +384,16 @@
           field("Review note", note),
           field("Name", name),
           field("Tags", tags),
-          h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}`, { method: "PUT", body: JSON.stringify({ name: name.value.trim(), tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) }) }), "Saved"), text: "Save details" }),
-          local.collections.length ? h("div", { class: "actions" }, addTo, h("button", { class: "btn", type: "button", onclick: () => reload(api(`/collections/${addTo.value}/designs`, { method: "POST", body: JSON.stringify({ designId: design.id }) }).then(() => api(`/designs/${design.id}`)), "Added to collection"), text: "Add to collection" })) : h("p", { class: "hint", text: "Create a collection in Collections to group designs." }),
+          h("div", { class: "form-grid" }, field("Source", source), field("License", license)),
+          h("div", { class: "form-grid" }, Object.entries(attrs).map(([key, input]) => field(ATTRIBUTE_LABEL[key], input))),
+          suggestionBox,
+          h("button", { class: "btn", type: "button", onclick: save, text: "Save details" }),
+          local.collections.length ? h("div", { class: "actions" }, addTo, h("button", { class: "btn", type: "button", onclick: () => reload(api(`/collections/${addTo.value}/designs`, { method: "POST", body: JSON.stringify({ designId: design.id }) }), "Added to collection"), text: "Add to collection" })) : h("p", { class: "hint", text: "Create a collection in Collections to group designs." }),
           h("div", { class: "actions" },
             h("button", { class: "btn", type: "button", onclick: () => reload(api(`/designs/${design.id}/duplicate`, { method: "POST", body: "{}" }), "Duplicated as a new draft"), text: "Duplicate" }),
             (design.kind === "pattern" && design.spec?.patternType) || design.kind === "typography" ? h("button", { class: "btn", type: "button", onclick: () => editAsNew(design), text: "Edit as new" }) : null,
-            h("button", { class: "btn btn-navy", type: "button", onclick: () => { S.state.customizeDesignId = design.id; closeDrawer(); S.showView("customize"); }, text: "Use on products" })),
+            h("button", { class: "btn btn-navy", type: "button", onclick: () => { closeDrawer(); applyToProducts([design.id]); }, text: "Apply to products…" }),
+            h("button", { class: "btn", type: "button", onclick: () => { S.state.customizeDesignId = design.id; closeDrawer(); S.showView("customize"); }, text: "Open in Customizer" })),
           downloads)));
   }
 
@@ -279,17 +408,184 @@
     showTab(design.kind === "typography" ? "typography" : "pattern");
   }
 
-  // ---------- Upload ----------
-  function renderUpload(panel) {
-    const MAX_FILES = 1000;
+  // ---------- Apply designs to products (compatibility preview → workflow with exact pairs) ----------
+  async function applyToProducts(designIds) {
+    const products = S.selections();
+    const drawer = $("#drawer");
+    $("#drawer-eyebrow").textContent = `${designIds.length} design${designIds.length === 1 ? "" : "s"}`;
+    $("#drawer-title").textContent = "Apply to products";
+    $("#overlay").hidden = false;
+    drawer.hidden = false;
+    const body = $("#drawer-body");
+    if (!products.length) {
+      body.replaceChildren(h("div", { class: "empty" }, h("p", { text: "Select products from the Yoycol catalog first; they appear here." }), h("a", { class: "btn", href: "/studio/catalog", "data-view": "catalog", text: "Browse the catalog" })));
+      return;
+    }
+    const chosen = new Set();
+    const picker = h("div", { class: "pick-grid" }, products.map((item) => {
+      const box = h("input", { type: "checkbox" });
+      const label = h("label", { class: "pick" }, box, S.img(item.image, item.name), h("span", { text: item.name }));
+      box.addEventListener("change", () => { if (box.checked) chosen.add(item.supplierProductId); else chosen.delete(item.supplierProductId); label.classList.toggle("is-checked", box.checked); });
+      return label;
+    }));
+    const includeWarn = h("input", { type: "checkbox", checked: true });
+    const name = h("input", { type: "text", maxlength: "120", placeholder: "e.g. Coastal licensed bundle, batch 1" });
+    const coll = collectionSelect(true);
+    const out = h("div", { class: "stack" });
+    let lastCheck = null;
+    const check = h("button", { class: "btn btn-primary", type: "button", text: "Check compatibility" });
+    check.addEventListener("click", async () => {
+      if (!chosen.size) { toast("Choose at least one product.", true); return; }
+      check.disabled = true;
+      out.replaceChildren(h("p", { class: "loading", text: "Checking print areas, resolution and rights…" }));
+      try {
+        lastCheck = await api("/designs/compatibility", { method: "POST", body: JSON.stringify({ designIds, productIds: [...chosen] }) });
+        renderMatrix();
+      } catch (error) { out.replaceChildren(h("p", { class: "warn", text: error.message })); }
+      check.disabled = false;
+    });
+    const icon = { ok: "✓", warn: "!", block: "✕" };
+    function renderMatrix() {
+      const { pairs, summary } = lastCheck;
+      const productIds = [...new Set(pairs.map((p) => p.productId))];
+      const designRows = [...new Map(pairs.map((p) => [p.designId, p])).values()];
+      const cell = (designId, productId) => pairs.find((p) => p.designId === designId && p.productId === productId);
+      const buildable = pairs.filter((p) => p.status === "ok" || (includeWarn.checked && p.status === "warn"));
+      const build = h("button", { class: "btn btn-navy", type: "button", text: `Build ${buildable.length} product${buildable.length === 1 ? "" : "s"} in a workflow`, disabled: !buildable.length });
+      build.addEventListener("click", async () => {
+        if (!window.confirm(`Create a workflow with ${buildable.length} product(s)?\n\nFree: it places each design on its product. Mockups, prices, approval and Shopify drafts are later steps you run and approve. Nothing is published or ordered.`)) return;
+        build.disabled = true;
+        try {
+          const topic = name.value.trim() || `Library designs (${new Date().toLocaleDateString()})`;
+          const ids = [...new Set(buildable.map((p) => p.productId))];
+          const { run } = await api("/workflows", { method: "POST", body: JSON.stringify({ topic, name: topic, collectionId: coll.value || undefined, supplierProductIds: ids, assignment: "pairs", pairs: buildable.map((p) => ({ designId: p.designId, productId: p.productId })) }) });
+          const imported = await api(`/workflows/${run.id}/concepts/import`, { method: "POST", body: JSON.stringify({ designIds: [...new Set(buildable.map((p) => p.designId))] }) });
+          const planned = await api(`/workflows/${run.id}/plan`, { method: "POST", body: "{}" });
+          toast(`${planned.created} product(s) queued${imported.skipped?.length ? `; ${imported.skipped.length} design(s) skipped for rights` : ""}.`);
+          selected.clear();
+          closeDrawer();
+          S.showView("workflows");
+          setTimeout(() => window.StudioWorkflows?.renderRun(run.id), 50);
+        } catch (error) { toast(error.message, true); build.disabled = false; }
+      });
+      put(out,
+        h("p", { class: summary.block ? "warn" : "ok-note", text: `${summary.ok} fit · ${summary.warn} with notes · ${summary.block} can't be made. Hover a cell for details.` }),
+        h("div", { class: "table-wrap" }, h("table", { class: "data-table compat" },
+          h("thead", {}, h("tr", {}, h("th", { text: "Design" }), productIds.map((id) => h("th", { text: (pairs.find((p) => p.productId === id)?.productName || "").split("|")[0].trim() })))),
+          h("tbody", {}, designRows.map((d) => h("tr", {}, h("th", { text: `${d.designCode} ${d.designName}` }),
+            productIds.map((pid) => { const c = cell(d.designId, pid); return h("td", { class: `compat-${c.status}`, title: c.reasons.join(" "), text: icon[c.status] }); })))))),
+        h("label", { class: "check" }, includeWarn, " Include combinations with notes (for example ≈200 DPI)"),
+        h("div", { class: "form-grid" }, field("Workflow name", name), field("Collection (optional)", coll)),
+        build,
+        summary.block ? h("details", {}, h("summary", { text: "Why some can't be made" }), h("ul", {}, pairs.filter((p) => p.status === "block").slice(0, 50).map((p) => h("li", { class: "small", text: `${p.designCode} on ${p.productName.split("|")[0].trim()}: ${p.reasons[0]}` })))) : null);
+      includeWarn.onchange = renderMatrix;
+    }
+    body.replaceChildren(h("div", { class: "stack" },
+      h("p", { class: "hint", text: "Choose products from your selections. The Studio checks each design against each product's main print area (size, resolution, shape, background) and the design's license, then builds only the combinations you keep." }),
+      picker, check, out));
+  }
+
+  // ---------- Licenses ----------
+  async function renderLicenses(panel) {
+    await loadLicenses();
+    const formBox = h("div", { class: "panel-card stack" });
+    const list = h("div", { class: "stack" });
+    function form(existing = null) {
+      const v = existing || {};
+      const input = (key, attrs = {}) => h("input", { type: "text", value: v[key] ?? "", ...attrs });
+      const fields = {
+        name: input("name", { maxlength: "160", placeholder: "e.g. Coastal Bundle 2026 (Creative Market)" }),
+        source: h("select", {}, [["licensed", "Commercially licensed"], ["public_domain", "Public domain"], ["ai_generated", "AI-generated (provider terms)"]].map(([val, t]) => h("option", { value: val, text: t }))),
+        vendor: input("vendor", { placeholder: "Shop, marketplace or artist" }),
+        licenseType: input("license_type", { placeholder: "e.g. Extended commercial, POD license" }),
+        url: input("url", { placeholder: "License or product page link" }),
+        orderRef: input("order_ref", { placeholder: "Order or invoice number" }),
+        commercialUse: h("input", { type: "checkbox", checked: Boolean(v.commercial_use) }),
+        podAllowed: h("input", { type: "checkbox", checked: Boolean(v.pod_allowed) }),
+        maxUnits: h("input", { type: "number", min: "0", value: v.max_units ?? "", placeholder: "Unlimited" }),
+        unitsSold: h("input", { type: "number", min: "0", value: v.units_sold ?? 0 }),
+        purchasedAt: h("input", { type: "date", value: v.purchased_at ? String(v.purchased_at).slice(0, 10) : "" }),
+        expiresAt: h("input", { type: "date", value: v.expires_at ? String(v.expires_at).slice(0, 10) : "" }),
+        attribution: input("attribution", { placeholder: "Required credit line, if any" }),
+        notes: input("notes", { placeholder: "Other restrictions (e.g. no digital resale, max 500 units)" })
+      };
+      fields.source.value = v.source || "licensed";
+      const proof = h("input", { type: "file", accept: "application/pdf,image/png,image/jpeg,image/webp" });
+      const save = h("button", { class: "btn btn-primary", type: "button", text: existing ? "Save license" : "Add license" });
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        try {
+          let proofAssetId = null;
+          if (proof.files[0]) proofAssetId = (await S.uploadFile(proof.files[0], { kind: "license_proof", filename: proof.files[0].name, meta: { license: fields.name.value } })).id;
+          const payload = {
+            name: fields.name.value, source: fields.source.value, vendor: fields.vendor.value, licenseType: fields.licenseType.value, url: fields.url.value, orderRef: fields.orderRef.value,
+            commercialUse: fields.commercialUse.checked, podAllowed: fields.podAllowed.checked, maxUnits: fields.maxUnits.value, unitsSold: fields.unitsSold.value,
+            purchasedAt: fields.purchasedAt.value, expiresAt: fields.expiresAt.value, attribution: fields.attribution.value, notes: fields.notes.value, proofAssetId
+          };
+          await api(existing ? `/licenses/${existing.id}` : "/licenses", { method: existing ? "PUT" : "POST", body: JSON.stringify(payload) });
+          toast(existing ? "License saved." : "License added.");
+          renderLicenses(panel);
+        } catch (error) { toast(error.message, true); save.disabled = false; }
+      });
+      put(formBox,
+        h("h3", { text: existing ? `Edit: ${existing.name}` : "Add a license" }),
+        h("div", { class: "form-grid" }, field("Name", fields.name), field("Type", fields.source), field("From", fields.vendor), field("License type", fields.licenseType), field("Link", fields.url), field("Order number", fields.orderRef)),
+        h("label", { class: "check" }, fields.commercialUse, " Allows commercial use (selling products)"),
+        h("label", { class: "check" }, fields.podAllowed, " Allows print-on-demand products"),
+        h("div", { class: "form-grid" }, field("Unit limit", fields.maxUnits), field("Units sold so far", fields.unitsSold), field("Purchased", fields.purchasedAt), field("Expires", fields.expiresAt), field("Attribution", fields.attribution), field("Notes", fields.notes)),
+        field(existing?.proof_url ? "Replace proof of purchase (PDF or image)" : "Proof of purchase (PDF or image)", proof),
+        existing?.proof_url ? h("p", {}, h("a", { href: existing.proof_url, target: "_blank", rel: "noopener", text: "View saved proof ↗" })) : null,
+        h("p", { class: "hint", text: "Units sold is updated by you for now (the Studio doesn't read orders yet). Designs on an expired, over-limit or non-commercial license can't be approved or turned into products." }),
+        h("div", { class: "actions" }, save, existing ? h("button", { class: "btn", type: "button", text: "Cancel", onclick: () => form(null) }) : null));
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const state = (l) => {
+      const issues = [];
+      if (!l.commercial_use) issues.push("no commercial use");
+      if (!l.pod_allowed) issues.push("no print on demand");
+      if (l.expires_at && String(l.expires_at).slice(0, 10) < today) issues.push("expired");
+      if (l.max_units !== null && l.max_units !== undefined && l.units_sold >= l.max_units) issues.push("limit reached");
+      if (l.source === "licensed" && !l.proof_asset_id) issues.push("no proof saved");
+      return issues;
+    };
+    list.replaceChildren(...(local.licenses.length ? local.licenses.map((l) => {
+      const issues = state(l);
+      return h("div", { class: "panel-card row", style: "justify-content:space-between;align-items:flex-start;gap:12px" },
+        h("div", { class: "stack", style: "gap:4px" },
+          h("strong", { text: l.name }),
+          h("span", { class: "small muted", text: [SOURCE_LABEL[l.source], l.vendor, l.license_type, l.expires_at ? `expires ${String(l.expires_at).slice(0, 10)}` : "no expiry", l.max_units !== null && l.max_units !== undefined ? `${l.units_sold} of ${l.max_units} units` : "no unit limit"].filter(Boolean).join(" · ") }),
+          h("span", {}, issues.length ? h("span", { class: "status needs_review", text: issues.join(", ") }) : h("span", { class: "status approved", text: "OK for products" }))),
+        h("div", { class: "actions" },
+          h("button", { class: "btn", type: "button", text: `${l.design_count} design${l.design_count === 1 ? "" : "s"}`, onclick: () => { local.filters = { license: l.id }; showTab("library"); } }),
+          h("button", { class: "btn", type: "button", text: "Edit", onclick: () => { form(l); formBox.scrollIntoView({ behavior: "smooth" }); } }),
+          l.design_count ? null : h("button", { class: "btn", type: "button", text: "Delete", onclick: async () => {
+            if (!window.confirm(`Delete the license "${l.name}"?`)) return;
+            try { await api(`/licenses/${l.id}`, { method: "DELETE" }); renderLicenses(panel); } catch (error) { toast(error.message, true); }
+          } })));
+    }) : [h("p", { class: "hint", text: "No licenses yet. Add one for each bundle or purchase, then assign designs to it (in bulk from the Library, or with a spreadsheet)." })]));
+    form(null);
+    panel.replaceChildren(h("div", { class: "stack" },
+      h("p", { class: "hint", text: "Keep a record for every design you didn't create from scratch: what you bought, where, the terms and the receipt. Your own originals need no license." }),
+      list, formBox));
+  }
+
+  // ---------- Upload (files, folders, ZIPs and spreadsheets) ----------
+  async function renderUpload(panel) {
+    await loadLicenses().catch(() => { local.licenses = []; });
+    const MAX_FILES = 2000;
     const CONCURRENCY = 3;
-    const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", multiple: true, hidden: true });
-    const zone = h("div", { class: "dropzone", tabindex: "0", role: "button", "aria-label": "Choose artwork files" },
-      h("strong", { text: "Drop artwork here or click to choose: one file or hundreds" }),
-      h("span", { text: "PNG (transparent preferred), JPEG, WebP or SVG, up to 80 MB each. Identical files already in your library are skipped." }));
+    const L = window.StudioLibrary;
+    const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.zip,application/zip,.csv,.tsv,.xlsx", multiple: true, hidden: true });
+    const zone = h("div", { class: "dropzone", tabindex: "0", role: "button", "aria-label": "Choose artwork, ZIP files or a spreadsheet" },
+      h("strong", { text: "Drop artwork, ZIP files or a spreadsheet here, or click to choose" }),
+      h("span", { text: "PNG (transparent preferred), JPEG, WebP or SVG, up to 80 MB each, loose or in ZIPs. Add a CSV or Excel sheet to name, tag and license each file. Identical files already in your library are skipped." }));
     const tags = h("input", { type: "text", placeholder: "e.g. coastal, monogram, teacher gift" });
     const nameTags = h("input", { type: "checkbox", checked: true });
+    const folderTags = h("input", { type: "checkbox", checked: true });
+    const autoSuggest = h("input", { type: "checkbox", checked: true });
     const coll = collectionSelect();
+    const source = sourceSelect("original");
+    const license = licenseSelect("");
     const counter = h("p", { class: "result-count" });
     const log = h("div", { class: "stack" });
     let stop = false;
@@ -300,8 +596,25 @@
     zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
     zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classList.remove("is-over"); handle([...event.dataTransfer.files]); });
     input.addEventListener("change", () => handle([...input.files]));
+    const template = h("a", { href: URL.createObjectURL(new Blob([L.templateCsv()], { type: "text/csv" })), download: "design-import-template.csv", text: "Download a spreadsheet template" });
 
-    async function uploadOne(file, baseTags) {
+    const sourceKey = (value) => {
+      const v = String(value || "").toLowerCase().trim();
+      return { original: "original", licensed: "licensed", license: "licensed", "public domain": "public_domain", public_domain: "public_domain", ai: "ai_generated", "ai-generated": "ai_generated", ai_generated: "ai_generated" }[v] || null;
+    };
+    async function collectionIdFor(nameText) {
+      if (!nameText) return null;
+      let match = local.collections.find((c) => c.name.toLowerCase() === nameText.toLowerCase());
+      if (!match) {
+        await api("/collections", { method: "POST", body: JSON.stringify({ name: nameText }) });
+        await loadCollections();
+        match = local.collections.find((c) => c.name.toLowerCase() === nameText.toLowerCase());
+      }
+      return match?.id || null;
+    }
+
+    async function uploadOne(item, base) {
+      const file = item.file || await item.load();
       if (!["image/png", "image/jpeg", "image/webp", "image/svg+xml"].includes(file.type)) throw new Error("Unsupported file type.");
       if (file.size > 80 * 1024 * 1024) throw new Error("File is larger than 80 MB.");
       const url = URL.createObjectURL(file);
@@ -310,57 +623,107 @@
       const width = image.naturalWidth;
       const height = image.naturalHeight;
       const hasAlpha = file.type === "image/jpeg" ? false : T.hasTransparency(image);
-      const name = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 80) || "Artwork";
-      // Optional: words in the file name become tags, so "teacher-apple-badge.png" is searchable by each word.
-      const fromName = nameTags.checked ? name.toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !/^\d+$/.test(w)).slice(0, 6) : [];
-      const design = await saveDesign({ name, kind: "artwork", blob: file, filename: file.name, width, height, hasAlpha, image, tags: [...baseTags, ...fromName], collectionId: coll.value });
+      const row = item.row ? L.rowFields(item.row) : null;
+      const fileName = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 80) || "Artwork";
+      const name = row?.name || fileName;
+      const fromName = nameTags.checked ? fileName.toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !/^\d+$/.test(w)).slice(0, 6) : [];
+      const fromFolders = folderTags.checked ? L.folderTags(item.path) : [];
+      const rowLicense = row?.license ? (local.licenses || []).find((l) => l.name.toLowerCase() === row.license.toLowerCase()) : null;
+      if (row?.license && !rowLicense) throw new Error(`No license named "${row.license}". Add it in the Licenses tab first.`);
+      const designSource = sourceKey(row?.source) || (rowLicense ? rowLicense.source : null) || base.source;
+      const collectionId = row?.collection ? await collectionIdFor(row.collection) : base.collectionId;
+      const design = await saveDesign({
+        name, kind: "artwork", blob: file, filename: file.name, width, height, hasAlpha, image,
+        tags: [...base.tags, ...(row?.tags || []), ...fromFolders, ...fromName], collectionId,
+        source: designSource, licenseId: rowLicense?.id || base.licenseId || null, attributes: row?.attributes || {}
+      });
       return { design, width, height, hasAlpha };
     }
 
-    async function handle(files) {
+    // A spreadsheet on its own updates existing designs (by code): preview first, then apply.
+    async function updateExisting(rows) {
+      const preview = await api("/designs/import-rows", { method: "POST", body: JSON.stringify({ rows, dryRun: true }) });
+      const apply = h("button", { class: "btn btn-primary", type: "button", text: `Update ${preview.ok} design${preview.ok === 1 ? "" : "s"}`, disabled: !preview.ok });
+      apply.addEventListener("click", async () => {
+        apply.disabled = true;
+        try { const r = await api("/designs/import-rows", { method: "POST", body: JSON.stringify({ rows, dryRun: false }) }); toast(`${r.ok} design(s) updated.`); log.prepend(h("p", { class: "ok-note", text: `${r.ok} design(s) updated from the spreadsheet.` })); }
+        catch (error) { toast(error.message, true); apply.disabled = false; }
+      });
+      log.prepend(h("div", { class: "panel-card stack" },
+        h("strong", { text: `Spreadsheet: ${preview.ok} row(s) ready, ${preview.failed} with problems` }),
+        preview.failed ? h("ul", {}, preview.results.filter((r) => !r.ok).slice(0, 30).map((r) => h("li", { class: "small warn", text: `Row ${r.row}${r.code ? ` (${r.code})` : ""}: ${r.error}` }))) : null,
+        apply));
+    }
+
+    async function handle(dropped) {
+      if (!dropped.length) return;
+      let expanded;
+      try { expanded = await L.expand(dropped); } catch (error) { toast(error.message, true); return; }
+      const rows = [];
+      for (const sheet of expanded.sheets) {
+        try { rows.push(...await L.readSheet(sheet)); } catch (error) { toast(`${sheet.name}: ${error.message}`, true); }
+      }
+      const files = expanded.images;
+      const { unmatchedRows, codeRows } = L.matchRows(files, rows);
+      if (expanded.skipped.length) log.prepend(h("p", { class: "muted small", text: `Skipped ${expanded.skipped.length} non-image file(s): ${expanded.skipped.slice(0, 5).join(", ")}${expanded.skipped.length > 5 ? " …" : ""}` }));
+      if (unmatchedRows.length) log.prepend(h("p", { class: "warn", text: `${unmatchedRows.length} spreadsheet row(s) didn't match a file name: ${unmatchedRows.slice(0, 5).map((r) => r.file || r.filename || r.file_name || r.image).join(", ")}${unmatchedRows.length > 5 ? " …" : ""}` }));
+      if (codeRows.length) await updateExisting(codeRows).catch((error) => toast(error.message, true));
       if (!files.length) return;
-      if (files.length > MAX_FILES) { toast(`Choose up to ${MAX_FILES} files at a time.`, true); return; }
+      if (files.length > MAX_FILES) { toast(`Up to ${MAX_FILES} images at a time (this drop has ${files.length}). Split the ZIP and try again.`, true); return; }
+      await loadLicenses().catch(() => {});
       stop = false;
       stopBtn.hidden = false;
       stopBtn.disabled = false;
-      const baseTags = tags.value.split(",").map((t) => t.trim()).filter(Boolean);
+      const base = { tags: splitList(tags.value), source: source.value, licenseId: license.value || null, collectionId: coll.value || null };
+      if (base.source === "licensed" && !base.licenseId && !files.every((f) => f.row && (L.rowFields(f.row).license))) {
+        if (!window.confirm("These are marked as licensed but no license is chosen. They'll upload, but can't be approved until you assign a license. Continue?")) { stopBtn.hidden = true; return; }
+      }
       const totals = { done: 0, saved: 0, skipped: 0, failed: 0 };
+      const savedIds = [];
       const update = () => { counter.textContent = `${totals.done} of ${files.length} processed · ${totals.saved} saved · ${totals.skipped} already in library · ${totals.failed} failed`; };
       update();
       const queue = files.slice();
       const worker = async () => {
         while (queue.length && !stop) {
-          const file = queue.shift();
-          const row = h("p", { class: "progress", text: `Uploading ${file.name}…` });
+          const item = queue.shift();
+          const label = item.path || item.file?.name;
+          const row = h("p", { class: "progress", text: `Uploading ${label}…` });
           log.prepend(row);
           try {
-            const { design, width, height, hasAlpha } = await uploadOne(file, baseTags);
-            if (design.reused) { totals.skipped += 1; row.className = "muted small"; row.textContent = `${file.name}: already in your library as ${design.code}.`; }
+            const { design, width, height, hasAlpha } = await uploadOne(item, base);
+            if (design.reused) { totals.skipped += 1; row.className = "muted small"; row.textContent = `${label}: already in your library as ${design.code}.`; }
             else {
               totals.saved += 1;
+              savedIds.push(design.id);
               row.className = "ok-note";
-              row.textContent = `${design.code} saved: ${width} × ${height} px (prints up to about ${(width / 300).toFixed(1)}" wide at 300 DPI)${hasAlpha ? ", transparent" : ""}.`;
+              row.textContent = `${design.code} saved: ${width} × ${height} px (${width >= height * 1.1 ? "landscape" : height >= width * 1.1 ? "portrait" : "square"}, prints up to about ${(width / 300).toFixed(1)}" wide at 300 DPI)${hasAlpha ? ", transparent" : ""}.`;
             }
           } catch (error) {
             totals.failed += 1;
             row.className = "warn";
-            row.textContent = `${file.name}: ${error.message}`;
+            row.textContent = `${label}: ${error.message}`;
           }
           totals.done += 1;
           update();
-          // Keep the on-screen log short for very large batches.
           while (log.childElementCount > 60) log.lastElementChild.remove();
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
       stopBtn.hidden = true;
-      toast(`${totals.saved} saved, ${totals.skipped} skipped${totals.failed ? `, ${totals.failed} failed` : ""}${stop ? " (stopped)" : ""}.`, totals.failed > 0);
+      // Free, rule-based suggestions (themes, recipients, interests, occasions) for the new designs.
+      if (autoSuggest.checked && savedIds.length) {
+        for (let i = 0; i < savedIds.length; i += 500) await api("/designs/bulk", { method: "POST", body: JSON.stringify({ ids: savedIds.slice(i, i + 500), action: "apply_suggestions" }) }).catch(() => {});
+      }
+      toast(`${totals.saved} saved, ${totals.skipped} skipped${totals.failed ? `, ${totals.failed} failed` : ""}${stop ? " (stopped)" : ""}. New designs are drafts until you approve them.`, totals.failed > 0);
     }
     panel.replaceChildren(h("div", { class: "stack" },
-      h("p", { class: "hint", text: "Only upload artwork you created or have the rights to sell. Large transparent PNGs (4500 px+) give the best print quality. Your library is permanent: designs are reused across products and collections without being regenerated." }),
+      h("p", { class: "hint", text: "Only upload artwork you created, licensed for commercial use, or that is in the public domain. Large transparent PNGs (4500 px+) give the best print quality. Your library is permanent: designs are reused across products and collections." }),
       zone, input,
-      h("div", { class: "form-grid" }, field("Tags for this batch (optional)", tags), field("Add to collection", coll)),
-      h("label", { class: "field check-field" }, nameTags, h("span", { text: "Also tag each design with the words in its file name" })),
+      h("div", { class: "form-grid" }, field("Source for this batch", source), field("License for this batch", license), field("Tags for this batch (optional)", tags), field("Add to collection", coll)),
+      h("label", { class: "field check-field" }, nameTags, h("span", { text: "Tag each design with the words in its file name" })),
+      h("label", { class: "field check-field" }, folderTags, h("span", { text: "Tag designs with their folder names inside ZIPs" })),
+      h("label", { class: "field check-field" }, autoSuggest, h("span", { text: "Add suggested themes, recipients, interests and occasions" })),
+      h("p", { class: "hint" }, "Spreadsheet columns: file, name, tags, source, license, collection, themes, recipients, interests, occasions. A row's values override the batch settings. A spreadsheet with a ", h("strong", { text: "code" }), " column (and no files) updates existing designs instead. ", template, "."),
       counter, stopBtn, log));
   }
 
@@ -961,5 +1324,5 @@
   document.querySelectorAll("#design-tabs .tab").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
   S.registerView("designs", () => showTab(local.tab));
   S.registerView("settings", renderSettings);
-  window.StudioDesigns = { openDesign, designCard, loadCollections, statusChip, KIND_LABEL, saveDesign, designFromConcept };
+  window.StudioDesigns = { openDesign, designCard, applyToProducts, loadCollections, statusChip, KIND_LABEL, saveDesign, designFromConcept };
 })();

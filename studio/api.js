@@ -14,6 +14,8 @@ const { handleCommerceApi } = require("./commerce");
 const imageProviders = require("./image-providers");
 const { handleWorkflowApi } = require("./workflow");
 const { handleAutomationApi } = require("./automation");
+const { handleLibraryApi, present: presentDesign, approve: approveDesign } = require("./library-api");
+const designLibrary = require("./design-library");
 const { profilesForProduct } = require("./placements");
 const shopifyAdmin = require("./shopify-admin");
 const { sanitizeIdentity } = require("./identity");
@@ -248,7 +250,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   // ---------- assets ----------
   if (method === "POST" && route === "/assets") {
     const body = await readJson(request);
-    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview"].includes(body.kind) ? body.kind : null;
+    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview", "license_proof"].includes(body.kind) ? body.kind : null;
     if (!kind) throw new ApiError(400, "Invalid asset type.");
     let file;
     if (storage.storageMode(env) === "blob") file = await storage.describeBlobUpload(env, body.url);
@@ -302,6 +304,8 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     return true;
   }
 
+  if (await handleLibraryApi({ request, route, url, db, repo, send, readJson, response })) return true;
+
   // ---------- designs ----------
   if (route === "/designs") {
     if (method === "GET") {
@@ -309,9 +313,12 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       const designs = await repo.listDesigns({
         status: url.searchParams.get("status") || undefined, kind: url.searchParams.get("kind") || undefined,
         search: (url.searchParams.get("q") || "").slice(0, 80) || undefined, collectionId: url.searchParams.get("collection") || undefined,
-        tag: url.searchParams.get("tag") || undefined, limit, offset: Number(url.searchParams.get("offset")) || 0
+        tag: url.searchParams.get("tag") || undefined, source: url.searchParams.get("source") || undefined,
+        licenseId: url.searchParams.get("license") || undefined, unlicensed: url.searchParams.get("unlicensed") === "1",
+        attribute: (url.searchParams.get("attribute") || "").slice(0, 40) || undefined,
+        limit, offset: Number(url.searchParams.get("offset")) || 0
       });
-      await send(response, 200, { designs, hasMore: designs.length === limit, total: await repo.countDesigns() });
+      await send(response, 200, { designs: designs.map(presentDesign), hasMore: designs.length === limit, total: await repo.countDesigns() });
       return true;
     }
     if (method === "POST") {
@@ -325,10 +332,12 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       const design = await repo.createDesign({
         name: String(body.name).trim(), kind: body.kind, assetId: body.assetId || null, svgAssetId: body.svgAssetId || null,
         spec: typeof body.spec === "object" && body.spec ? body.spec : {}, tags: Array.isArray(body.tags) ? body.tags : [],
-        status: body.status === "needs_review" ? "needs_review" : "draft", contentHash: body.contentHash, visualHash: body.visualHash
+        status: body.status === "needs_review" ? "needs_review" : "draft", contentHash: body.contentHash, visualHash: body.visualHash,
+        source: body.source, licenseId: body.licenseId && (await repo.getLicense(String(body.licenseId))) ? String(body.licenseId) : null,
+        attributes: designLibrary.cleanAttributes(body.attributes || {})
       });
       if (body.collectionId) await repo.addDesignToCollection(body.collectionId, design.id);
-      await send(response, 201, { design: await repo.getDesign(design.id) });
+      await send(response, 201, { design: presentDesign(await repo.getDesign(design.id)) });
       return true;
     }
   }
@@ -343,10 +352,20 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   if (designMatch) {
     const [, id, action] = designMatch;
     if (!(await repo.getDesign(id))) throw new ApiError(404, "Design not found.");
-    if (!action && method === "GET") { await send(response, 200, { design: await repo.getDesign(id) }); return true; }
+    if (!action && method === "GET") {
+      const design = await repo.getDesign(id);
+      await send(response, 200, { design: presentDesign(design), suggestions: designLibrary.suggest(design, await repo.collectionsWithTags()) });
+      return true;
+    }
     if (!action && method === "PUT") {
       const body = await readJson(request);
-      await send(response, 200, { design: await repo.updateDesign(id, body) });
+      if (body.licenseId && !(await repo.getLicense(String(body.licenseId)))) throw new ApiError(404, "License not found.");
+      const patch = {
+        name: body.name, tags: body.tags, spec: body.spec, assetId: body.assetId, svgAssetId: body.svgAssetId, source: body.source,
+        licenseId: body.licenseId === undefined ? undefined : body.licenseId ? String(body.licenseId) : null,
+        attributes: body.attributes ? designLibrary.cleanAttributes(body.attributes) : undefined
+      };
+      await send(response, 200, { design: presentDesign(await repo.updateDesign(id, patch)) });
       return true;
     }
     if (action === "/duplicate" && method === "POST") {
@@ -356,7 +375,9 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     }
     if (action === "/status" && method === "POST") {
       const body = await readJson(request);
-      await send(response, 200, { design: await repo.setDesignStatus(id, body.status, body.note) });
+      const design = await repo.getDesign(id);
+      const updated = body.status === "approved" ? await approveDesign(repo, design, body.note) : await repo.setDesignStatus(id, body.status, body.note);
+      await send(response, 200, { design: presentDesign(updated) });
       return true;
     }
   }

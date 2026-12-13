@@ -6,6 +6,7 @@
 // These are aids, not guarantees: the owner still looks at the real mockups before approving.
 
 const { trademarkHits } = require("./concepts");
+const { licenseCheck } = require("./design-library");
 const { profilesForProduct } = require("./placements");
 
 const BASE_DPI = 300;
@@ -176,8 +177,14 @@ async function reviewCustomized({ db, repo }, customized, { allowWords = [] } = 
   const hit = trademarkHits(visible.join(" "));
   if (hit) checks.push(check("ip", "Intellectual property", "fail", `Possible trademark, brand or character reference: “${hit}”. Remove it before listing.`));
   else checks.push(check("ip", "Intellectual property", "pass", "No known brands, characters, teams or celebrities found in names, tags or wording."));
-  if ([...designs.values()].some((d) => ["artwork", "ai"].includes(d.kind))) {
-    checks.push(check("ip", "Artwork rights", "warn", "Confirm you created this artwork or hold the rights to sell it."));
+  // 8. Rights: each design's source and license must allow selling it on this kind of product.
+  const pod = product?.supplier_id === "yoycol" || customized.fulfillment === "print_on_demand";
+  for (const design of designs.values()) {
+    const rights = licenseCheck(design, { pod });
+    const label = `Rights · ${design.code}`;
+    if (rights.status === "block") checks.push(check("license", label, "fail", rights.reasons.join(" ")));
+    else if (rights.status === "warn") checks.push(check("license", label, "warn", rights.reasons.join(" ")));
+    else checks.push(check("license", label, "pass", rights.reasons.join(" ")));
   }
 
   const status = checks.some((c) => c.status === "fail") ? "fail" : checks.some((c) => c.status === "warn") ? "warn" : "pass";

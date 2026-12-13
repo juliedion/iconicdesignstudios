@@ -11,7 +11,8 @@ const ALLOWED_TYPES = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",
-  "image/svg+xml": "svg"
+  "image/svg+xml": "svg",
+  "application/pdf": "pdf"
 };
 
 class StorageError extends Error {
@@ -52,7 +53,7 @@ function newKey(kind, contentType) {
 }
 
 function assertLocalKey(key) {
-  if (!/^studio\/[a-z0-9_-]+\/\d{4}-\d{2}\/[0-9a-f-]{36}\.(png|jpg|webp|svg)$/.test(String(key))) {
+  if (!/^studio\/[a-z0-9_-]+\/\d{4}-\d{2}\/[0-9a-f-]{36}\.(png|jpg|webp|svg|pdf)$/.test(String(key))) {
     throw new StorageError(400, "Invalid file reference.");
   }
 }

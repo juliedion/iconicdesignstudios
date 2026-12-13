@@ -343,6 +343,17 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     if (body.confirm !== true) throw new CommerceError(400, "Confirm creating a Shopify draft.");
     if (!shopify.adminConfig(env).configured) throw new CommerceError(503, "Shopify Admin access isn't set up yet.");
     if (customized.approval_status !== "approved") throw new CommerceError(400, "Approve this product before creating a Shopify draft.");
+    // Rights are checked again here: a license may have expired or hit its limit since approval.
+    {
+      const { licenseCheck } = require("./design-library");
+      const designIds = [...new Set([customized.design_id, ...(customized.placements || []).filter((p) => p.mode !== "none").map((p) => p.designId)].filter(Boolean))];
+      const pod = customized.supplier_id === "yoycol" || customized.fulfillment === "print_on_demand";
+      for (const designId of designIds) {
+        const design = await repo.getDesign(designId);
+        const rights = design ? licenseCheck(design, { pod }) : null;
+        if (rights?.status === "block") throw new CommerceError(400, `${design.code}: ${rights.reasons[0]}`);
+      }
+    }
     const prices = Object.entries(customized.pricing?.prices || {}).map(([sku, price]) => ({ sku, price }));
     const { listing } = await listingContext(env, fetchImpl, repo, customized, prices);
     if (listing.missingPrices.length) throw new CommerceError(400, `Set a retail price for every variant first (${listing.missingPrices.length} missing).`);

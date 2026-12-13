@@ -52,6 +52,7 @@ const PUBLIC_FILES = new Map([
   ["/studio/automation.js", "studio/automation.js"],
   ["/studio/design-tools.js", "studio/design-tools.js"],
   ["/studio/designs.js", "studio/designs.js"],
+  ["/studio/library-tools.js", "studio/library-tools.js"],
   ["/studio/customize.js", "studio/customize.js"],
   ["/studio/vendor/blob-upload.js", "studio/vendor/blob-upload.js"],
   ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "home-living", "personalized", "rhinestone-earrings"]

@@ -4,6 +4,7 @@
 
 const DESIGN_KINDS = ["artwork", "typography", "pattern", "ai"];
 const DESIGN_STATUSES = ["draft", "needs_review", "approved", "rejected", "archived"];
+const DESIGN_SOURCES = ["original", "licensed", "public_domain", "ai_generated"];
 const FULFILLMENT = ["print_on_demand", "in_house", "local_delivery", "wholesale"];
 
 const json = (value) => JSON.stringify(value ?? null);
@@ -133,15 +134,20 @@ function createRepo(db) {
   const DESIGN_SELECT = `
     SELECT d.*, a.url AS image_url, a.width AS image_width, a.height AS image_height, a.has_alpha AS image_has_alpha,
            a.content_type AS image_type, sa.url AS svg_url,
+           (SELECT row_to_json(l) FROM design_licenses l WHERE l.id = d.license_id) AS license,
            COALESCE((SELECT json_agg(json_build_object('id', c.id, 'name', c.name)) FROM collection_designs cd
                      JOIN design_collections c ON c.id = cd.collection_id WHERE cd.design_id = d.id), '[]'::json) AS collections
     FROM designs d
     LEFT JOIN assets a ON a.id = d.asset_id
     LEFT JOIN assets sa ON sa.id = d.svg_asset_id`;
 
-  async function listDesigns({ status, kind, search, collectionId, tag, limit = 200, offset = 0 } = {}) {
+  async function listDesigns({ status, kind, search, collectionId, tag, source, licenseId, unlicensed, attribute, limit = 200, offset = 0 } = {}) {
     const where = [];
     const params = [];
+    if (source && DESIGN_SOURCES.includes(source)) { params.push(source); where.push(`d.source = $${params.length}`); }
+    if (licenseId) { params.push(licenseId); where.push(`d.license_id = $${params.length}`); }
+    if (unlicensed) where.push("d.source = 'licensed' AND d.license_id IS NULL");
+    if (attribute) { params.push(`%${String(attribute).slice(0, 40)}%`); where.push(`d.attributes::text ILIKE $${params.length}`); }
     if (status && DESIGN_STATUSES.includes(status)) { params.push(status); where.push(`d.status = $${params.length}`); }
     else where.push("d.status <> 'archived'");
     if (kind && DESIGN_KINDS.includes(kind)) { params.push(kind); where.push(`d.kind = $${params.length}`); }
@@ -149,7 +155,7 @@ function createRepo(db) {
       // Every word must match the name, code, tags or design wording (spec), so "navy anchor tote" narrows results.
       for (const word of String(search).split(/\s+/).filter(Boolean).slice(0, 6)) {
         params.push(`%${word}%`);
-        where.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR array_to_string(d.tags, ' ') ILIKE $${params.length} OR d.spec::text ILIKE $${params.length})`);
+        where.push(`(d.name ILIKE $${params.length} OR d.code ILIKE $${params.length} OR array_to_string(d.tags, ' ') ILIKE $${params.length} OR d.spec::text ILIKE $${params.length} OR d.attributes::text ILIKE $${params.length})`);
       }
     }
     if (tag) { params.push(String(tag).toLowerCase()); where.push(`$${params.length} = ANY (d.tags)`); }
@@ -181,22 +187,59 @@ function createRepo(db) {
   async function getDesign(id) {
     return one(q(`${DESIGN_SELECT} WHERE d.id = $1`, [id]));
   }
-  async function createDesign({ name, kind, assetId = null, svgAssetId = null, spec = {}, tags = [], status = "draft", parentId = null, contentHash = null, visualHash = null }) {
+  async function getDesignByCode(code) {
+    return one(q(`${DESIGN_SELECT} WHERE d.code = $1`, [String(code).toUpperCase()]));
+  }
+  async function createDesign({ name, kind, assetId = null, svgAssetId = null, spec = {}, tags = [], status = "draft", parentId = null, contentHash = null, visualHash = null, source = null, licenseId = null, attributes = {} }) {
     if (!DESIGN_KINDS.includes(kind)) throw Object.assign(new Error("Invalid design type."), { status: 400 });
+    const designSource = DESIGN_SOURCES.includes(source) ? source : kind === "ai" ? "ai_generated" : "original";
     const row = await one(q(
-      `INSERT INTO designs (code, name, kind, status, asset_id, svg_asset_id, spec, tags, parent_id, content_hash, visual_hash)
-       VALUES ('IDS-' || lpad(nextval('design_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+      `INSERT INTO designs (code, name, kind, status, asset_id, svg_asset_id, spec, tags, parent_id, content_hash, visual_hash, source, license_id, attributes)
+       VALUES ('IDS-' || lpad(nextval('design_code_seq')::text, 6, '0'), $1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::jsonb)
        RETURNING id`,
-      [String(name).slice(0, 120), kind, status, assetId, svgAssetId, json(spec), cleanTags(tags), parentId, cleanHash(contentHash, 64), cleanHash(visualHash, 16)]));
+      [String(name).slice(0, 120), kind, status, assetId, svgAssetId, json(spec), cleanTags(tags), parentId, cleanHash(contentHash, 64), cleanHash(visualHash, 16),
+        designSource, licenseId || null, json(attributes && typeof attributes === "object" ? attributes : {})]));
     return getDesign(row.id);
   }
-  async function updateDesign(id, { name, tags, spec, assetId, svgAssetId }) {
+  // licenseId: undefined keeps the current license, null removes it.
+  async function updateDesign(id, { name, tags, spec, assetId, svgAssetId, source, licenseId, attributes }) {
     await q(
       `UPDATE designs SET name = COALESCE($2, name), tags = COALESCE($3, tags), spec = COALESCE($4::jsonb, spec),
-         asset_id = COALESCE($5, asset_id), svg_asset_id = COALESCE($6, svg_asset_id), updated_at = now() WHERE id = $1`,
+         asset_id = COALESCE($5, asset_id), svg_asset_id = COALESCE($6, svg_asset_id), source = COALESCE($7, source),
+         license_id = CASE WHEN $8 THEN $9::uuid ELSE license_id END, attributes = COALESCE($10::jsonb, attributes), updated_at = now() WHERE id = $1`,
       [id, name ? String(name).slice(0, 120) : null, Array.isArray(tags) ? cleanTags(tags) : null,
-        spec ? json(spec) : null, assetId || null, svgAssetId || null]);
+        spec ? json(spec) : null, assetId || null, svgAssetId || null, DESIGN_SOURCES.includes(source) ? source : null,
+        licenseId !== undefined, licenseId || null, attributes && typeof attributes === "object" ? json(attributes) : null]);
     return getDesign(id);
+  }
+
+  // ---------- design licenses ----------
+  const LICENSE_SELECT = `SELECT l.*, (SELECT count(*)::int FROM designs d WHERE d.license_id = l.id AND d.status <> 'archived') AS design_count,
+      p.url AS proof_url, p.content_type AS proof_type FROM design_licenses l LEFT JOIN assets p ON p.id = l.proof_asset_id`;
+  async function listLicenses() {
+    return q(`${LICENSE_SELECT} ORDER BY l.updated_at DESC`, []);
+  }
+  async function getLicense(id) {
+    return one(q(`${LICENSE_SELECT} WHERE l.id = $1`, [id]));
+  }
+  const licenseParams = (l) => [l.name, l.source, l.vendor, l.licenseType, l.url, l.orderRef, l.commercialUse, l.podAllowed, l.maxUnits, l.unitsSold, l.purchasedAt, l.expiresAt, l.attribution, l.proofAssetId, l.notes];
+  async function createLicense(l) {
+    const row = await one(q(`INSERT INTO design_licenses (name, source, vendor, license_type, url, order_ref, commercial_use, pod_allowed, max_units, units_sold, purchased_at, expires_at, attribution, proof_asset_id, notes)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`, licenseParams(l)));
+    return getLicense(row.id);
+  }
+  async function updateLicense(id, l) {
+    await q(`UPDATE design_licenses SET name = $2, source = $3, vendor = $4, license_type = $5, url = $6, order_ref = $7, commercial_use = $8, pod_allowed = $9,
+      max_units = $10, units_sold = $11, purchased_at = $12, expires_at = $13, attribution = $14, proof_asset_id = COALESCE($15, proof_asset_id), notes = $16, updated_at = now() WHERE id = $1`, [id, ...licenseParams(l)]);
+    return getLicense(id);
+  }
+  async function deleteLicense(id) {
+    await q("DELETE FROM design_licenses WHERE id = $1", [id]);
+  }
+  // Collections with the tags of their designs (for suggestions).
+  async function collectionsWithTags() {
+    return q(`SELECT c.id, c.name, COALESCE((SELECT array_agg(DISTINCT t) FROM collection_designs cd JOIN designs d ON d.id = cd.design_id, unnest(d.tags) t
+               WHERE cd.collection_id = c.id), '{}') AS tags FROM design_collections c`, []);
   }
   async function duplicateDesign(id, { name } = {}) {
     const source = await getDesign(id);
@@ -428,7 +471,8 @@ function createRepo(db) {
     upsertSupplierProduct, upsertVariants, getSupplierProduct, findSupplierProduct, listVariantsWithCosts,
     listSelections, addSelection, removeSelection,
     createAsset, getAsset,
-    listDesigns, countDesigns, findDuplicateDesigns, getDesign, createDesign, updateDesign, duplicateDesign, setDesignStatus,
+    listDesigns, countDesigns, findDuplicateDesigns, getDesign, getDesignByCode, createDesign, updateDesign, duplicateDesign, setDesignStatus,
+    listLicenses, getLicense, createLicense, updateLicense, deleteLicense, collectionsWithTags,
     listCollections, getCollection, createCollection, updateCollection, deleteCollection, addDesignToCollection, removeDesignFromCollection,
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,

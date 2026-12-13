@@ -340,3 +340,19 @@ details.region .table-wrap { border: 0; border-top: 1px solid var(--line); borde
   .launch-task { grid-template-columns: 1fr; }
   .launch-actions { align-items: flex-start; }
 }
+
+/* ---------- Design Library: selection, bulk actions, compatibility ---------- */
+.design-card .design-open { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.design-card .design-select { position: absolute; top: 10px; left: 10px; z-index: 2; width: 18px; height: 18px; accent-color: var(--navy); }
+.design-card.is-selected { outline: 2px solid var(--navy); outline-offset: -2px; }
+.bulk-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; box-shadow: 0 6px 18px rgba(15,39,66,.08); }
+.bulk-bar[hidden] { display: none; }
+.bulk-slot { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bulk-slot input[type="text"] { min-width: 200px; }
+.table-wrap { overflow-x: auto; }
+.compat th, .compat td { text-align: center; padding: 6px 8px; font-size: 12px; }
+.compat tbody th { text-align: left; font-weight: 500; white-space: nowrap; }
+.compat-ok { background: #E4F3EA; color: #1F6B3E; }
+.compat-warn { background: #FFF4D6; color: #7A5A00; }
+.compat-block { background: #FBE7E6; color: var(--bad); }
+button.chip { cursor: pointer; font: inherit; font-size: 11px; }
