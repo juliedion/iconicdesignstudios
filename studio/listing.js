@@ -138,12 +138,24 @@ function buildListing({ customized, product, variants, design, collectionName, s
   }
 
   // ---- Images ----
-  const images = (selectedMockups || []).map((mockup, index) => ({
-    url: mockup.url,
-    alt: truncate(`${title}${mockup.view_name ? `, ${mockup.view_name.toLowerCase()} view` : index ? ` view ${index + 1}` : ""}`, 120),
-    view: mockup.view_name || null
-  }));
+  const images = (selectedMockups || []).map((mockup, index) => {
+    const view = mockup.view_name ? String(mockup.view_name).replace(/^Studio\s*·\s*/i, "").split("·")[0].trim() : "";
+    return {
+      url: mockup.url,
+      alt: truncate(`${title}${mockup.color ? ` in ${mockup.color}` : ""}${view ? `, ${view.toLowerCase()} view` : index ? ` view ${index + 1}` : ""}`, 120),
+      view: mockup.view_name || null,
+      color: mockup.color || null
+    };
+  });
   if (!images.length) missing.push("Product images (select at least one mockup)");
+  // Each color variant shows its own color's first image, when there is one.
+  if (colors.length > 1) {
+    for (const variant of listingVariants) {
+      const color = variant.optionValues.find((o) => o.optionName === "Color")?.name;
+      const match = color && images.find((image) => image.color && image.color.toLowerCase() === String(color).toLowerCase());
+      if (match) variant.imageUrl = match.url;
+    }
+  }
 
   const tags = [...new Set([
     ...(design?.tags || []).filter((tag) => !/^(ai|ideogram|pattern|typography)$/i.test(tag)),

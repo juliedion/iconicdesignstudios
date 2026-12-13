@@ -21,6 +21,7 @@ const shopifyAdmin = require("./shopify-admin");
 const { sanitizeIdentity } = require("./identity");
 const productLibrary = require("./product-library");
 const { handleProductLibraryApi } = require("./product-library-api");
+const { handleMockupsApi } = require("./mockups-api");
 
 const MAX_JSON_BYTES = 256 * 1024;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -261,7 +262,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   // ---------- assets ----------
   if (method === "POST" && route === "/assets") {
     const body = await readJson(request);
-    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview", "license_proof", "mockup"].includes(body.kind) ? body.kind : null;
+    const kind = ["upload", "ai", "typography", "pattern_tile", "pattern_svg", "print_file", "preview", "license_proof", "mockup", "mockup_base", "mockup_render", "thumbnail"].includes(body.kind) ? body.kind : null;
     if (!kind) throw new ApiError(400, "Invalid asset type.");
     let file;
     if (storage.storageMode(env) === "blob") file = await storage.describeBlobUpload(env, body.url);
@@ -317,6 +318,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
 
   if (await handleLibraryApi({ request, route, url, db, repo, send, readJson, response })) return true;
   if (await handleProductLibraryApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response })) return true;
+  if (await handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response })) return true;
 
   // ---------- designs ----------
   if (route === "/designs") {

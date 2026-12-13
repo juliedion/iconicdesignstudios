@@ -151,6 +151,22 @@ async function signUrlsDeep(env, value, ttlMs) {
   return typeof value === "string" && isPrivateBlobUrl(value) ? signedReadUrl(env, value, { ttlMs }) : value;
 }
 
+// Deletes a stored file (generated images only: callers never pass original artwork or listing images).
+async function deleteFile(env, asset) {
+  if (!asset) return false;
+  if (asset.storage === "blob") {
+    const { del } = require("@vercel/blob");
+    await del(asset.url, blobOptions(env));
+    return true;
+  }
+  if (asset.storage === "local" && asset.storage_key) {
+    assertLocalKey(asset.storage_key);
+    fs.rmSync(path.join(localRoot(env), asset.storage_key), { force: true });
+    return true;
+  }
+  return false;
+}
+
 async function fetchToStorage(env, { kind, url, maxBytes = MAX_FILE_BYTES, fetchImpl = fetch }) {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(60000) });
   if (!response.ok) throw new StorageError(502, `Could not download the generated image (HTTP ${response.status}).`);
@@ -174,5 +190,6 @@ module.exports = {
   putFile,
   readLocalFile,
   describeBlobUpload,
-  fetchToStorage
+  fetchToStorage,
+  deleteFile
 };

@@ -24,6 +24,10 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/mockups",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/studio/selections",
       "destination": "/studio/index.html"
     },

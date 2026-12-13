@@ -543,7 +543,10 @@ async function handleProductLibraryApi({ request, route, url, env, fetchImpl, db
     if (section === "sell" && method === "POST") {
       const body = await readJson(request);
       const photos = (product.details?.photos || []).map((p) => p.url).filter(Boolean);
-      if (!photos.length && !product.image_url) throw new LibraryError(400, "Add a product photo first: it becomes the listing image.");
+      // Images can also come from the Mockup Generator (a template made for this product).
+      const templated = !photos.length && !product.image_url
+        ? (await db.query("SELECT count(*)::int AS n FROM mockup_templates WHERE supplier_product_id = $1 AND status <> 'archived'", [id]))[0].n > 0 : false;
+      if (!photos.length && !product.image_url && !templated) throw new LibraryError(400, "Add a product photo first (or make a Mockup Generator template for it): it becomes the listing image.");
       if (isYoycol) throw new LibraryError(400, "Yoycol products need a design; use the Customizer or a workflow.");
       const { fulfillmentFor } = L;
       const customized = await repo.createCustomized({
@@ -551,10 +554,10 @@ async function handleProductLibraryApi({ request, route, url, env, fetchImpl, db
         fulfillment: fulfillmentFor(supplier, product.details, { local: body.localDelivery === true }), decoration: "none",
         variantFilter: L.cleanVariantFilter(body.variantFilter), notes: "Sold as is (no artwork)"
       });
-      for (const [index, photo] of (photos.length ? photos : [product.image_url]).slice(0, 10).entries()) {
+      for (const [index, photo] of (photos.length ? photos : [product.image_url].filter(Boolean)).slice(0, 10).entries()) {
         await db.query("INSERT INTO mockups (customized_product_id, source, view_name, url) VALUES ($1, 'local', $2, $3)", [customized.id, index ? `Photo ${index + 1}` : "Product photo", photo]);
       }
-      await db.query("UPDATE customized_products SET status = 'mockup_ready' WHERE id = $1", [customized.id]);
+      if (!templated) await db.query("UPDATE customized_products SET status = 'mockup_ready' WHERE id = $1", [customized.id]);
       await send(response, 201, { product: await repo.getCustomized(customized.id) });
       return true;
     }

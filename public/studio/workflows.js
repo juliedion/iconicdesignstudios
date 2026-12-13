@@ -497,9 +497,35 @@
 
   // Studio preview for non-Yoycol products: each print file drawn into its marked area on the product photo.
   // A flat overlay (no fabric folds or perspective); the Mockup Generator (Phase 3) will replace it.
+  // Ready Mockup Generator templates for this product are used first (warped, lit, one image per view);
+  // otherwise the quick flat preview from the Product Library's mockup area.
+  async function runTemplateMockups(item, customized, templates) {
+    const made = [];
+    for (const t of templates) {
+      const res = await api("/mockups/renders", { method: "POST", body: JSON.stringify({ templateId: t.id, designId: customized.design_id || null, customizedId: customized.id, decoration: customized.decoration || null }) });
+      const id = res.render ? res.render.id : res.existing.id;
+      if (res.render) await window.StudioMockups.renderAndReport(res.render);
+      made.push(id);
+    }
+    const reviewed = await api("/mockups/renders/review", { method: "POST", body: JSON.stringify({ ids: made, status: "approved" }) });
+    const approved = made.filter((id) => !reviewed.refused.some((r) => r.id === id));
+    const attached = approved.length ? await api("/mockups/renders/attach", { method: "POST", body: JSON.stringify({ ids: approved }) }) : { attached: [], skipped: [] };
+    return { made: made.length, attached: attached.attached.length, held: reviewed.refused };
+  }
+
   async function runStudioMockup(runId, item, note) {
     const label = shortName(item.product_name);
     try {
+      const templates = window.StudioMockups ? (await api(`/mockups/templates?product=${item.supplier_product_id}&ready=1`)).templates : [];
+      if (templates.length) {
+        note(`${label}: rendering ${templates.length} template view${templates.length === 1 ? "" : "s"}…`);
+        const { product: customized } = await api(`/customized/${item.customized_id}`);
+        const r = await runTemplateMockups(item, customized, templates);
+        if (!r.attached && !(customized.mockups || []).length) throw new Error(r.held[0]?.reason ? `Mockups need review: ${r.held[0].reason} (Mockup Generator → Review)` : "No mockup could be added.");
+        await api(`/workflows/${runId}/items/${item.id}`, { method: "PUT", body: JSON.stringify({ stage: "mockups", error: r.held.length ? `${r.held.length} mockup(s) held for review in the Mockup Generator` : null, attempt: true }) });
+        note(`${label}: ${r.attached} template mockup${r.attached === 1 ? "" : "s"} added${r.held.length ? `, ${r.held.length} held for review` : ""}`, "ok-note");
+        return;
+      }
       note(`${label}: making a Studio preview…`);
       const { product } = await api(`/products/${item.supplier_product_id}`);
       const { product: customized } = await api(`/customized/${item.customized_id}`);

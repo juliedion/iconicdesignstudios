@@ -10,6 +10,7 @@ const VIEWS = {
   launch: { path: "/studio/launch", title: "Launch readiness" },
   library: { path: "/studio/library", title: "Product Library" },
   suppliers: { path: "/studio/suppliers", title: "Suppliers" },
+  mockups: { path: "/studio/mockups", title: "Mockup Generator" },
   catalog: { path: "/studio/catalog", title: "Yoycol catalog" },
   selections: { path: "/studio/selections", title: "Selections" },
   designs: { path: "/studio/designs", title: "Design Studio" },

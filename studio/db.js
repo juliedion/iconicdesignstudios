@@ -45,7 +45,7 @@ async function openDatabase(env) {
 // Tables whose rows must survive every upgrade (checked before and after, and copied before the upgrade).
 const PROTECTED_TABLES = ["settings", "suppliers", "supplier_products", "supplier_variants", "product_costs", "selected_products", "assets", "designs",
   "design_collections", "collection_designs", "design_licenses", "customized_products", "mockups", "retail_prices", "shopify_mappings", "supplier_templates",
-  "approvals", "workflow_runs", "workflow_items", "placement_profiles", "market_comps"];
+  "approvals", "workflow_runs", "workflow_items", "placement_profiles", "market_comps", "product_offers", "mockup_assets", "mockup_templates", "mockup_jobs", "mockup_renders"];
 
 async function tableNames(db) {
   return new Set((await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()", [])).map((r) => r.table_name));

@@ -141,6 +141,17 @@ const PRODUCT_SET = `mutation StudioProductSet($input: ProductSetInput!, $identi
 
 // Creates or updates (when productId is given) a DRAFT product from a Studio listing.
 async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, collectionIds = [] } = {}) {
+  try {
+    return await upsertDraftProductOnce(env, fetchImpl, listing, { productId, collectionIds, variantImages: true });
+  } catch (error) {
+    // Variant images are a nicety: if Shopify refuses them, the draft is still made with the gallery images only.
+    const usedVariantImages = listing.variants.some((variant) => variant.imageUrl);
+    if (!usedVariantImages || !(error instanceof ShopifyAdminError) || !/file|media|image/i.test(error.message)) throw error;
+    return upsertDraftProductOnce(env, fetchImpl, listing, { productId, collectionIds, variantImages: false });
+  }
+}
+
+async function upsertDraftProductOnce(env, fetchImpl, listing, { productId = null, collectionIds = [], variantImages = true } = {}) {
   const input = {
     title: listing.title,
     status: "DRAFT",
@@ -157,7 +168,8 @@ async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, c
       price: Number(variant.price).toFixed(2),
       sku: variant.sku,
       inventoryItem: { tracked: false, ...(listing.requiresShipping === false ? { requiresShipping: false } : {}), ...(variant.verifiedCost ? { cost: Number(variant.verifiedCost).toFixed(2) } : {}) },
-      inventoryPolicy: "CONTINUE"
+      inventoryPolicy: "CONTINUE",
+      ...(variantImages && variant.imageUrl ? { file: { originalSource: variant.imageUrl, contentType: "IMAGE", alt: listing.images.find((i) => i.url === variant.imageUrl)?.alt || listing.title } } : {})
     })),
     ...(collectionIds.length ? { collections: collectionIds } : {}),
     // Machine-readable fulfillment route, used by the Studio's routing audit (never shown on the storefront).

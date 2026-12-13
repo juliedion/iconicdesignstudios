@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -380,7 +380,86 @@ const STATEMENTS = [
   // Decoration method + chosen variants per customized product (an empty filter means every available variant).
   `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS decoration text`,
   `ALTER TABLE customized_products ADD COLUMN IF NOT EXISTS variant_filter jsonb NOT NULL DEFAULT '{}'::jsonb`,
-  `ALTER TABLE customized_products ALTER COLUMN design_id DROP NOT NULL`
+  `ALTER TABLE customized_products ALTER COLUMN design_id DROP NOT NULL`,
+
+  // v7: Universal Mockup Generator. Mockup assets (your photos, transparent PNGs, flattened PSDs, licensed and supplier
+  // photography, backgrounds, textures, masks) → reusable templates → render jobs. Renders are mockup images only,
+  // never print files; they reach a listing only after approval.
+  `ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_kind_check`,
+  `ALTER TABLE assets ADD CONSTRAINT assets_kind_check CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research', 'license_proof', 'mockup_base', 'mockup_render', 'thumbnail'))`,
+  `CREATE TABLE IF NOT EXISTS mockup_assets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind text NOT NULL CHECK (kind IN ('photo', 'transparent_png', 'psd', 'licensed', 'supplier_photo', 'background', 'texture', 'mask', 'displacement', 'scene')),
+    name text NOT NULL,
+    asset_id uuid NOT NULL REFERENCES assets(id),
+    thumb_asset_id uuid REFERENCES assets(id),
+    content_hash text,
+    width integer,
+    height integer,
+    has_alpha boolean,
+    product_type text,
+    supplier_product_id bigint REFERENCES supplier_products(id) ON DELETE SET NULL,
+    supplier_id text REFERENCES suppliers(id) ON DELETE SET NULL,
+    color text,
+    color_hex text,
+    view text,
+    orientation text,
+    tags text[] NOT NULL DEFAULT '{}',
+    license jsonb NOT NULL DEFAULT '{}'::jsonb,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS mockup_assets_hash_idx ON mockup_assets (content_hash) WHERE content_hash IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS mockup_templates (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    base_id uuid NOT NULL REFERENCES mockup_assets(id),
+    product_type text,
+    supplier_product_id bigint REFERENCES supplier_products(id) ON DELETE SET NULL,
+    view text,
+    settings jsonb NOT NULL DEFAULT '{}'::jsonb,
+    version integer NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'ready', 'archived')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS mockup_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    status text NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'running', 'paused', 'cancelled', 'completed')),
+    options jsonb NOT NULL DEFAULT '{}'::jsonb,
+    estimate jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS mockup_renders (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    job_id uuid REFERENCES mockup_jobs(id) ON DELETE SET NULL,
+    template_id uuid NOT NULL REFERENCES mockup_templates(id),
+    design_id uuid REFERENCES designs(id) ON DELETE SET NULL,
+    supplier_product_id bigint REFERENCES supplier_products(id) ON DELETE SET NULL,
+    customized_id uuid REFERENCES customized_products(id) ON DELETE SET NULL,
+    color text,
+    color_hex text,
+    decoration text,
+    render_key text NOT NULL UNIQUE,
+    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'rendering', 'rendered', 'failed', 'approved', 'rejected')),
+    lease_until timestamptz,
+    asset_id uuid REFERENCES assets(id) ON DELETE SET NULL,
+    thumb_asset_id uuid REFERENCES assets(id) ON DELETE SET NULL,
+    render_mode text,
+    quality jsonb NOT NULL DEFAULT '{}'::jsonb,
+    error text,
+    attempts integer NOT NULL DEFAULT 0,
+    mockup_id bigint REFERENCES mockups(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS mockup_renders_job_idx ON mockup_renders (job_id, status)`,
+  `CREATE INDEX IF NOT EXISTS mockup_renders_design_idx ON mockup_renders (design_id, supplier_product_id)`,
+  `ALTER TABLE mockups ADD COLUMN IF NOT EXISTS color text`,
+  `ALTER TABLE mockups ADD COLUMN IF NOT EXISTS render_id uuid`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

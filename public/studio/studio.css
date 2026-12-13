@@ -380,3 +380,42 @@ button.chip { cursor: pointer; font: inherit; font-size: 11px; }
 tr.is-best td { background: #FDF3F8; }
 .data-table input[type="text"], .data-table input[type="number"] { width: 100%; min-width: 70px; padding: 5px 8px; border: 1px solid rgba(27,63,102,.25); border-radius: 6px; font: inherit; font-size: 13px; }
 .pick-ph { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1 / 1; border-radius: 6px; background: var(--sand); color: var(--slate); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+
+/* Mockup Generator */
+.btn-sm { padding: 5px 12px; font-size: 12px; min-height: 30px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip.ok { background: #E3F2EA; border-color: #BFE0CD; color: var(--good); }
+.chip.mode-overlay { background: var(--sand); }
+.chip.mode-enhanced { background: var(--sky); border-color: #B9D2EA; color: var(--navy); }
+.chip.mode-simulated { background: #FDF1DC; border-color: #F0D9A8; color: var(--warn); }
+.mock-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.mock-card { position: relative; display: flex; flex-direction: column; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); text-align: left; font: inherit; color: inherit; cursor: pointer; overflow: hidden; }
+.mock-card.on-listing { border-color: #BFE0CD; }
+.mock-card-body { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 12px; font-size: 13px; }
+.mock-thumb { display: block; width: 100%; aspect-ratio: 1 / 1; padding: 0; border: 0; background: var(--sand); cursor: pointer; }
+.mock-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mock-select { position: absolute; top: 8px; left: 8px; z-index: 1; background: rgba(255,255,255,.9); border-radius: 6px; padding: 3px 5px; }
+.mock-select input { width: 18px; height: 18px; accent-color: var(--pink); }
+.mock-preview img { width: 100%; height: auto; border-radius: 8px; background: var(--sand); }
+.mock-editor { display: grid; grid-template-columns: minmax(280px, 1.1fr) minmax(300px, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 1000px) { .mock-editor { grid-template-columns: 1fr; } }
+.mock-tpl-stage { position: relative; user-select: none; touch-action: none; border-radius: 8px; overflow: hidden; background: var(--sand); }
+.mock-tpl-stage img { display: block; width: 100%; height: auto; pointer-events: none; }
+.mock-overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mock-overlay .q { fill: rgba(27,63,102,.12); stroke: var(--navy); stroke-width: 3; stroke-dasharray: 10 8; vector-effect: non-scaling-stroke; cursor: pointer; }
+.mock-overlay .q.active { fill: rgba(224,9,122,.12); stroke: var(--pink-deep); }
+.mock-overlay .handle { fill: #fff; stroke: var(--pink-deep); stroke-width: 3; vector-effect: non-scaling-stroke; cursor: grab; }
+.mock-preview-out canvas, .sample-out canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--sand); }
+.mock-controls h3 { margin: 10px 0 0; font-family: var(--label); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--navy); }
+.range-row { display: flex; align-items: center; gap: 8px; }
+.range-row input[type=range] { flex: 1; accent-color: var(--pink); }
+.range-row output { min-width: 3em; font-size: 12px; color: var(--slate); text-align: right; }
+.check-row { padding: 6px 10px; border-left: 3px solid var(--line); background: var(--cream); border-radius: 4px; }
+.check-row.pass { border-left-color: var(--good); }
+.check-row.warn { border-left-color: var(--warn); }
+.check-row.fail { border-left-color: var(--bad); background: #FBE7E6; }
+.job-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.job-row progress { width: 260px; max-width: 100%; height: 8px; accent-color: var(--pink); }
+.tpl-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 18px; }
+.is-disabled { opacity: .7; }
+fieldset.stack { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }

@@ -172,7 +172,8 @@ async function listingContext(env, fetchImpl, repo, customized, prices) {
   const mockups = (customized.mockups || []).map((mockup) => ({ ...mockup, flags: flagMockup(mockup) }));
   const saved = customized.listing || {};
   const selectedIds = Array.isArray(saved.selectedMockupIds) ? saved.selectedMockupIds.map(String) : mockups.filter((m) => !m.flags.length).map((m) => String(m.id));
-  const selected = mockups.filter((m) => selectedIds.includes(String(m.id)));
+  // Gallery order follows the order you chose: the first image is the product's main image.
+  const selected = mockups.filter((m) => selectedIds.includes(String(m.id))).sort((a, b) => selectedIds.indexOf(String(a.id)) - selectedIds.indexOf(String(b.id)));
   const { status: costStatus } = await costStatusMap(repo, product.id);
   const generated = buildListing({
     customized, product,
