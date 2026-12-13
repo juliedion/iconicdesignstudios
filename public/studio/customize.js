@@ -442,6 +442,28 @@
   }
 
   // ---------- Collections ----------
+  // Shopify's collections, renamed in place. Only the title changes: the handle (and any link to it) stays.
+  function shopifyCollectionsCard() {
+    const body = h("div", { class: "stack" }, h("p", { class: "loading", text: "Reading Shopify collections…" }));
+    api("/shopify/collections").then(({ collections }) => {
+      if (!collections.length) { fillNode(body, h("p", { class: "hint", text: "No collections in Shopify yet. The Studio creates them when it makes drafts." })); return; }
+      fillNode(body, h("p", { class: "hint", text: "Rename a collection here and press Save. Its web address (handle) doesn't change, so existing links keep working. Products and storefront categories aren't affected." }),
+        h("div", { class: "stack" }, collections.map((c) => {
+          const input = h("input", { type: "text", maxlength: "255", value: c.title, "aria-label": `Name of ${c.title}` });
+          const save = h("button", { class: "btn", type: "button", text: "Save" });
+          save.addEventListener("click", async () => {
+            const title = input.value.trim();
+            if (!title || title === c.title) { toast(title ? "No change." : "Give the collection a name.", !title); return; }
+            if (!window.confirm(`Rename the Shopify collection "${c.title}" to "${title}"?`)) return;
+            try { const r = await api(`/shopify/collections/${c.numericId}`, { method: "PUT", body: JSON.stringify({ title }) }); c.title = r.collection.title; toast("Renamed in Shopify."); }
+            catch (error) { toast(error.message, true); }
+          });
+          return h("div", { class: "row", style: "align-items:center;gap:10px" }, h("div", { style: "flex:1" }, input), h("span", { class: "small muted", text: `${c.products ?? "?"} product${c.products === 1 ? "" : "s"} · /${c.handle}` }), save);
+        })));
+    }).catch((error) => fillNode(body, h("p", { class: "warn", text: `Shopify collections: ${error.message}` })));
+    return h("div", { class: "panel-card stack" }, h("h3", { text: "Shopify collections" }), body);
+  }
+
   async function renderCollections(selectedId = null) {
     const root = $("#collections-root");
     root.replaceChildren(h("div", { class: "loading", text: "Loading collections…" }));
@@ -462,7 +484,8 @@
           h("button", { type: "button", class: "coll-card", onclick: () => renderCollections(collection.id) },
             h("div", { class: "thumb" }, S.img(collection.cover_url, collection.name)),
             h("div", { class: "meta" }, h("strong", { text: collection.name }), h("div", { class: "muted small", text: `${collection.design_count} design${collection.design_count === 1 ? "" : "s"} · ${collection.product_count} product${collection.product_count === 1 ? "" : "s"}` })))))
-          : h("div", { class: "empty", text: "No collections yet. Create one, add a design or pattern to it, then build coordinated products." })));
+          : h("div", { class: "empty", text: "No collections yet. Create one, add a design or pattern to it, then build coordinated products." }),
+        shopifyCollectionsCard()));
     } catch (error) {
       root.replaceChildren(h("div", { class: "empty", text: error.message }));
     }
@@ -643,9 +666,28 @@
       } catch (error) { toast(error.message, true); }
     } });
 
+    // Rename the collection (and, if you choose, the Shopify collection with the same name).
+    const newName = h("input", { type: "text", maxlength: "120", value: collection.name });
+    const newDescription = h("input", { type: "text", maxlength: "300", value: collection.description || "" });
+    const alsoShopify = h("input", { type: "checkbox", checked: true });
+    const saveName = h("button", { class: "btn", type: "button", text: "Save name" });
+    saveName.addEventListener("click", async () => {
+      const name = newName.value.trim();
+      if (!name) { toast("Name the collection.", true); return; }
+      try {
+        const r = await api(`/collections/${id}`, { method: "PUT", body: JSON.stringify({ name, description: newDescription.value.trim(), renameInShopify: alsoShopify.checked && name !== collection.name }) });
+        toast(r.shopifyRename ? (r.shopifyRename.renamed ? "Renamed here and in Shopify." : `Renamed here. Shopify: ${r.shopifyRename.reason}`) : "Saved.");
+        renderCollections(id);
+      } catch (error) { toast(error.message, true); }
+    });
+    const renameCard = h("details", { class: "panel-card stack" }, h("summary", {}, h("strong", { text: "Rename or describe this collection" })),
+      h("div", { class: "form-grid" }, field("Name", newName), field("Description", newDescription)),
+      h("label", { class: "check" }, alsoShopify, " Also rename the Shopify collection with the current name (its web address stays the same)"),
+      saveName);
     root.replaceChildren(h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: () => renderCollections(), text: "← All collections" })),
       h("div", {}, h("h2", { style: "margin:0;font-family:var(--serif);font-weight:500;font-size:30px;color:var(--navy)", text: collection.name }), collection.description ? h("p", { class: "muted", text: collection.description }) : null),
+      renameCard,
       identityCard,
       h("div", { class: "panel-card stack" }, h("h3", { text: "1. Collection design" }),
         designs.length ? designPicker : h("p", { class: "hint", text: "No designs in this collection yet." }), addDesign),

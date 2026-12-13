@@ -18,7 +18,9 @@ const PERMISSIONS = [
   { scope: "read_inventory", purpose: "Check where products are stocked" },
   { scope: "write_inventory", purpose: "Stock products at their provider's location (bulk changes only when you approve)" },
   { scope: "read_locations", purpose: "Read location names (read_markets_home also works)" },
-  { scope: "read_publications", purpose: "Check which sales channels products are on" }
+  { scope: "read_publications", purpose: "Check which sales channels products are on" },
+  { scope: "read_legal_policies", purpose: "Read your store policies" },
+  { scope: "write_legal_policies", purpose: "Update store policies (one at a time, only when you approve)" }
 ];
 
 async function diagnostics(env, fetchImpl, repo, { refresh = false } = {}) {

@@ -31,3 +31,13 @@ test("product type wins over a misleading collection name", () => {
   assert.equal(slugFor({ title: "Hoop earrings", productType: "", collections: [{ title: "Clay Jewelry", handle: "clay-jewelry" }] }), "jewelry");
   assert.equal(slugFor({ title: "Walnut charcuterie board", productType: "", collections: [] }), "cutting-boards");
 });
+
+test("home goods land in Home & Living", () => {
+  assert.equal(storefrontType("Pillows", "Home & Living"), "Home & Living");
+  assert.equal(storefrontType("Blankets", "Home Textiles"), "Home & Living");
+  assert.equal(storefrontType("Wall Art", "Home Decor"), "Signs", "wall art stays in Signs");
+  assert.equal(storefrontType("Mugs & cups", "Drinkware"), "Glassware", "mugs stay in Glassware");
+  assert.equal(slugFor({ title: "Monogram Pillow", productType: storefrontType("Pillows", "Home & Living"), collections: [] }), "home-living");
+  assert.equal(slugFor({ title: "Coastal stripe throw pillow", productType: "", collections: [] }), "home-living");
+  assert.equal(slugFor({ title: "Throwback tee", productType: "", collections: [] }), "shirts");
+});

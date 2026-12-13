@@ -56,12 +56,24 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/launch",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/products/:handle",
       "destination": "/index.html"
     },
     {
       "source": "/collections/:slug",
       "destination": "/index.html"
+    },
+    {
+      "source": "/policies",
+      "destination": "/policy.html"
+    },
+    {
+      "source": "/policies/:handle",
+      "destination": "/policy.html"
     }
   ],
   "headers": [

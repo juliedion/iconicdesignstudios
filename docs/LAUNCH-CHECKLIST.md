@@ -1,77 +1,95 @@
 # Iconic Design Studios: store launch readiness
 
-Last updated: December 12, 2026.
+Last updated: December 13, 2026.
 
-**Status key:** ✅ done and verified · 🟡 needs you · ⛔ blocked until an earlier step is done · ⬜ not started
+**Live version:** Studio → **Launch readiness** works out most of these statuses from live Shopify data, lets you check off manual tasks, and links straight to each Shopify settings page. This file is the written summary.
 
-## 1. Shopify app permissions
+**Status key:** ✅ done and verified · 🟡 needs you · ⛔ blocked until an earlier step is done · ⏸ deferred on purpose
 
-| | Item | Notes |
-|---|---|---|
-| ✅ | Studio app connected (products and files) | Drafts only; the app is not embedded. |
-| 🟡 | Add `read_shipping`, `write_shipping`, `read_inventory`, `read_publications` | Shopify Dev Dashboard → Iconic Studio → new version → release → approve in your store. |
-| ⛔ | Re-run the Shopify audit (Studio → Shipping & fulfillment) | Confirms delivery profiles, locations, and that no Studio product is stocked at a PrintKK location. |
-
-## 2. Products and categories
+## 1. Brand and storefront
 
 | | Item | Notes |
 |---|---|---|
-| ✅ | 6 Shopify drafts with verified costs and the "Yoycol" fulfillment route | ICP-000001 to ICP-000006. |
-| ✅ | Automatic storefront categories | The Studio sets each product type to the storefront category. Tested: mug → Glassware, tumbler → Tumblers, bags and totes → Handbags. |
-| 🟡 | Choose a category for pillows and other home goods | There's no storefront category for them yet, so the pillowcase would show only under "Shop all". |
-| 🟡 | Rename the Shopify collection "Coastal Club Test Batch" | Customers can see collection names once they're published. |
+| ✅ | Brand name: Iconic Design Studios | Wordmark, badge, header, footer, page titles, sharing image and tags, Studio. |
+| ✅ | Domain and SSL | www.iconicdesignstudios.com; the bare domain and http:// redirect to it. Let's Encrypt certificates valid until March 2027. |
+| ✅ | Policy pages on the storefront | /policies/shipping-policy, /refund-policy, /privacy-policy, /terms-of-service, linked in the footer. Text comes live from Shopify. |
+| 🟡 | Store name in Shopify | Settings → General → Store name → Iconic Design Studios. |
+| 🟡 | Store contact email and address | Settings → General. Use julie@iconicdesignstudios.com. Shopify asks for an address here: use a PO box or mailbox service rather than your home where Shopify allows it. The Studio's policies never require an address. |
+
+## 2. Shopify app permissions (Iconic Studio)
+
+| | Item | Notes |
+|---|---|---|
+| ✅ | Products, files, shipping, inventory, locations, publications | Granted earlier, including `write_inventory`. Studio → Settings → Shopify connection confirms the live grant. |
+| 🟡 | Add `read_legal_policies` and `write_legal_policies` if not yet granted | Both are valid scopes for Admin API 2026-10 (the Studio's version) and need no special Shopify approval. They cover reading policies (`ShopPolicy`) and sending them (`shopPolicyUpdate`). Launch readiness lists only the permissions Shopify hasn't actually granted, so nothing is requested twice. |
+| 🟡 | Then: release the version, approve it on the store, press Refresh connection | Studio → Settings → Shopify connection shows what's granted. |
+
+## 3. Products and categories
+
+| | Item | Notes |
+|---|---|---|
+| ✅ | 6 Shopify drafts (ICP-000001 to ICP-000006) | Drafts, tagged for Yoycol, not published to any channel (audit, December 13). |
+| ✅ | Automatic storefront categories | Product type first, then collections, then title. |
+| ✅ | Home & Living category | Pillows, throws, blankets and other home goods. Studio products from Yoycol's home categories are typed for it automatically. |
+| 🟡 | Rename the Shopify collection "Coastal Club Test Batch" | Now editable in Studio → Collections → Shopify collections (the web address stays the same). Studio collections can be renamed too, optionally renaming the matching Shopify collection. |
 | 🟡 | Verify placements in Studio → Placement library | Only you can confirm you checked a real mockup. |
-| 🟡 | Decide final prices | Market comparison is in the Studio. Existing prices are unchanged. |
-| 🟡 | Publish products: set them to **Active** and add the storefront's sales channel | Products appear on iconicdesignstudios.com only when published to the channel that owns the storefront's Storefront API token (usually "Headless"), not just "Online Store". |
+| 🟡 | Decide final prices | Market comparison is in the Studio. |
+| ⛔ | Publish products to the Headless channel | Only after locations, shipping and policies are done. Not done without your approval. |
 
-## 3. Shipping and delivery
-
-| | Item | Notes |
-|---|---|---|
-| ⛔ | Free-shipping profile for Studio print-on-demand products | Needs the shipping permissions and your approval. Your other products keep their current rates. |
-| 🟡 | Check your existing local delivery settings | Shopify admin → Settings → Shipping and delivery → Local delivery. Shopify doesn't expose these through its API. Send a screenshot and nothing will be changed until you approve. |
-| 🟡 | Match the Studio's local delivery ZIP codes and fee to Shopify | Studio → Shipping & fulfillment → Local delivery. |
-| ⛔ | Checkout shipping test | Needs at least one published product (see section 5). |
-
-## 4. Fulfillment
+## 4. Locations, inventory and shipping
 
 | | Item | Notes |
 |---|---|---|
-| ✅ | Routing rules and PrintKK guard | Live test: Studio SKUs route to Yoycol; a line assigned to PrintKK is held as a conflict; unknown Studio SKUs are held for review. |
-| ✅ | Yoycol, wholesale and in-house products coexist | Each product carries its own route, so mixed carts split by route. Wholesale (Glass America) and in-house routes exist; no products use them yet. |
-| 🟡 | Decide how Yoycol orders are placed at launch | The Studio does not submit Yoycol orders. Until an order desk exists: copy each order into Yoycol, pay it, then add the tracking number to the Shopify order. Adding tracking is what sends the customer their shipping email. |
-| 🟡 | Confirm PrintKK is either uninstalled or limited to its own products | The audit (section 1) shows this once permissions are added. |
+| ✅ | Shop location is the only stocking location for Studio products; none at PrintKK | Audit, December 13. |
+| 🟡 | Create the "Yoycol — Print on Demand" location | Settings → Locations. Use a business mailing address (PO box or mailbox service), not your home or Yoycol's warehouse. Leave local delivery and pickup off. Don't stock existing products there when asked. |
+| 🟡 | Studio → Shipping & fulfillment → Fulfillment locations | Yoycol → Yoycol — Print on Demand; In-house and Local delivery → Shop location. |
+| ⛔ | Create the Yoycol free-shipping profile | Studio → Shipping & fulfillment, after the location exists. Free standard shipping, all US states. |
+| ⛔ | Move the six drafts to the Yoycol location | Studio → Inventory locations → Preview → Approve all, once the Yoycol location is set. |
+| ✅ | Local delivery (Shopify) | Shop location, distance-based: up to 6 mi $5, 6–15 mi $20, $20 minimum, NY only. Not changed by the Studio. |
+| 🟡 | Save the same zones in Studio → Local delivery | Used to explain and test routing only. Shopify decides at checkout. |
+| ✅ | Mixed carts | Any print-on-demand item makes the order ship (Shopify rule). The Studio's routing test confirms it. |
 
-## 5. Customer journey test (before launch)
-
-| | Item | Notes |
-|---|---|---|
-| ✅ | Storefront browsing, category pages, product pages | Live; currently empty because nothing is published. |
-| ⛔ | Variant selection → cart → checkout → shipping rates | Needs one published product. Test with the tumbler, then unpublish it or keep it live. |
-| ⛔ | Place a test order with Shopify's test payment gateway (or Bogus Gateway), then refund or cancel it | No real charge; your approval is needed first. |
-| ⛔ | Confirm the order shows the right fulfillment route in the Studio | Uses the routing check in Shipping & fulfillment. |
-
-## 6. Customer emails and checkout branding
+## 5. Policies
 
 | | Item | Notes |
 |---|---|---|
-| 🟡 | Branded email templates | Shopify admin → Settings → Notifications → Customize email templates: logo, accent color #1B3F66, then preview "Order confirmation" and "Shipping confirmation". |
-| 🟡 | Sender email on your domain | Settings → Notifications → Sender email, e.g. hello@iconicdesignstudios.com. Shopify will ask you to add new DNS records. Add them alongside your existing ones; don't change your current MX, SPF, DKIM or DMARC records. |
-| 🟡 | Checkout branding | Settings → Checkout → Customize: logo and colors. |
-| 🟡 | Optional: checkout on your own domain | Checkout runs on 606t75-cv.myshopify.com. Connecting a subdomain such as shop.iconicdesignstudios.com makes it look like yours. |
+| ✅ | Drafts written from your rules | Refund (final sale for personalized and made-to-order items, 30-day returns for in-stock items, damaged/defective/incorrect, return shipping), shipping (free US shipping for print on demand, in-house rates, local delivery zones, mixed carts), terms of service, contact information. No invented timelines or business details. |
+| ✅ | Business details are optional | No LLC, EIN or registered name needed. Blank details are left out (policies use Iconic Design Studios and your email); no address is ever required. |
+| ✅ | Cancellation wording approved | Made-to-order and personalized orders may be canceled before production begins, subject to applicable consumer protection laws. |
+| 🟡 | Review and approve each policy, then send it | Studio → Settings → Store policies. Each one stays a draft until you approve it; editing it returns it to draft; only approved text can be sent, one policy at a time with confirmation. |
+| 🟡 | Privacy policy additions | Shopify manages the policy itself. The Studio proposes additions (Vercel hosting, Google Fonts, session-storage cart, no analytics or ad scripts, Shopify checkout, production partner and carriers, privacy contact), each checked against the site. Nothing is said about selling or sharing data: decide that yourself. Approve, copy, and paste at the end of the policy in Shopify. |
+| ✅ | Legal notice | Not needed while you sell only in the US. |
+| 🟡 | Return rules | Shopify admin → Settings → Returns, to match the refund policy: 30-day window for eligible items; mark personalized/made-to-order items final sale. Not available to apps. |
 
-## 7. Store basics
+## 6. Checkout, payments and customer emails
 
 | | Item | Notes |
 |---|---|---|
-| 🟡 | Shopify Payments activated, payout bank account added | Settings → Payments. |
-| 🟡 | Policies: refund, privacy, terms of service, shipping | Settings → Policies. Made-to-order items usually have a "no returns unless damaged or defective" policy; state it clearly. |
-| 🟡 | Taxes | Settings → Taxes and duties: confirm the states where you collect sales tax. |
-| 🟡 | Contact email and store address | Settings → General. |
-| 🟡 | Remove the Online Store password, if one is set | Only if customers should reach Shopify-hosted pages such as checkout. Test checkout first. |
+| ⛔ | Shopify Payments | Under review by Shopify. The Studio doesn't touch it. Mark it done in Launch readiness once approved. |
+| 🟡 | Checkout branding | Settings → Checkout → Customize: navy wordmark (www.iconicdesignstudios.com/brand/iconic-design-studios-wordmark-navy.png), navy #1B3F66, pink #E0097A. |
+| ✅ | Policy links at checkout | Shopify shows them automatically once the policies are set in Shopify. |
+| 🟡 | Branded email templates and sender name | Settings → Notifications. Same logo and colors. Sender email on your domain needs new DNS records; add them alongside your existing ones. |
+| 🟡 | Remove the Online Store password | Only after a successful test checkout. |
 
-## 8. Launch day
+## 7. Fulfillment
 
-1. Publish the approved products to the storefront channel.
-2. Place one real low-cost order yourself, then cancel or refund it, to confirm the emails and the routing.
-3. Watch the first Yoycol orders closely: pay them promptly and add tracking in Shopify.
+| | Item | Notes |
+|---|---|---|
+| ✅ | Routing rules and PrintKK guard | Studio SKUs route to Yoycol; anything assigned to PrintKK is flagged. |
+| ✅ | No automatic supplier orders | The Studio has no code that places Yoycol orders. |
+| 🟡 | How Yoycol orders are placed at launch | Copy each order into Yoycol, pay it, then add the tracking number to the Shopify order (this sends the customer their shipping email). |
+
+## 8. Deferred on purpose
+
+| | Item | Notes |
+|---|---|---|
+| ⏸ | Business registration and EIN | Then fill in the legal business name in the policies. |
+| ⏸ | Sales tax registration and Shopify tax settings | Settings → Taxes and duties, once registered. |
+| ⏸ | Additional shipping carriers | Later. |
+
+## 9. Customer journey test, then launch
+
+1. With your approval, publish one in-house test product and one Yoycol product.
+2. Test checkout with Shopify's test gateway: shipping rates, free Yoycol shipping, local delivery at an in-zone NY address, a mixed cart (should ship), and policy links.
+3. Refund or cancel the test order. Confirm the route in the Studio.
+4. Publish the approved products, remove the store password, and watch the first Yoycol orders closely.

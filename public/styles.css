@@ -139,6 +139,7 @@ body.collection-shirts ul.assurance { display: flex !important; }
 .section-heading h2, .shop-heading h2 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: clamp(36px, 4.4vw, 50px); line-height: 1.1; color: var(--navy); }
 .category-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
 .category-card { --bg: var(--navy); --ink: #fff; --frame: rgba(255,255,255,.5); display: flex; min-height: 150px; background: var(--bg); color: var(--ink); text-decoration: none; outline: 1px solid var(--frame); outline-offset: -8px; transition: transform .2s ease, box-shadow .2s ease; }
+.category-cards > .category-card:last-child:nth-child(3n + 1) { grid-column: 2; }
 .category-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(15,39,66,.14); }
 .category-card:focus-visible { outline: 2px solid var(--pink); outline-offset: 3px; }
 .look-navy { --bg: var(--navy); --ink: #fff; --frame: rgba(255,255,255,.5); }
@@ -270,6 +271,7 @@ body.collection-shirts ul.assurance { display: flex !important; }
 /* Responsive */
 @media (max-width: 1080px) {
   .category-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .category-cards > .category-card:last-child:nth-child(3n + 1) { grid-column: auto; }
 }
 @media (max-width: 960px) {
   .header-row { grid-template-columns: 1fr auto; padding: 18px 24px 10px; }
@@ -329,3 +331,14 @@ body.collection-shirts ul.assurance { display: flex !important; }
   .spark, .product-card { animation: none; }
   .product-image, .category-card { transition: none; }
 }
+
+/* Store policy pages */
+.policy-back { font-family: var(--label); font-size: 12px; letter-spacing: .18em; text-transform: uppercase; text-decoration: none; color: var(--navy); }
+.policy-page { max-width: 820px; margin: 0 auto; padding: 56px 24px 96px; }
+.policy-tabs { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 36px; padding-bottom: 16px; border-bottom: 1px solid #E6DDD2; font-family: var(--label); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; }
+.policy-tabs a { color: var(--navy); text-decoration: none; padding: 6px 0; }
+.policy-tabs a[aria-current="page"] { color: var(--pink-deep); border-bottom: 1px solid var(--pink); }
+.policy-article h1 { font-family: var(--serif); font-weight: 500; font-size: clamp(36px, 5vw, 52px); line-height: 1.1; color: var(--navy); margin: 0 0 28px; }
+.policy-body h2 { font-family: var(--serif); font-weight: 500; font-size: 26px; color: var(--navy); margin: 36px 0 10px; }
+.policy-body p, .policy-body li { font-size: 16px; line-height: 1.8; }
+.policy-body a { color: var(--pink-deep); }

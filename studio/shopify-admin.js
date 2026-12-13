@@ -182,6 +182,29 @@ async function ensureCollection(env, fetchImpl, title) {
   return { ...created.collectionCreate.collection, created: true };
 }
 
+// Shopify collections with product counts (read_products).
+async function listCollections(env, fetchImpl) {
+  const data = await graphql(env, fetchImpl, `query { collections(first: 100, sortKey: TITLE) { nodes { id title handle updatedAt productsCount { count } } } }`);
+  return data.collections.nodes.map((c) => ({ id: c.id, numericId: c.id.split("/").pop(), title: c.title, handle: c.handle, updatedAt: c.updatedAt, products: c.productsCount?.count ?? null }));
+}
+
+// Renames a collection (write_products). Only the title changes: the handle, and so the URL, stays the same.
+async function renameCollection(env, fetchImpl, id, title) {
+  const clean = String(title || "").replace(/\s+/g, " ").trim().slice(0, 255);
+  if (!clean) throw new ShopifyAdminError(400, "Give the collection a name.");
+  if (!/^gid:\/\/shopify\/Collection\/\d+$/.test(String(id))) throw new ShopifyAdminError(400, "Unknown collection.");
+  const data = await graphql(env, fetchImpl, `mutation($input: CollectionInput!) { collectionUpdate(input: $input) { collection { id title handle } userErrors { field message } } }`, { input: { id, title: clean } });
+  if (data.collectionUpdate.userErrors?.length) throw new ShopifyAdminError(400, `Shopify: ${data.collectionUpdate.userErrors[0].message}`);
+  return data.collectionUpdate.collection;
+}
+
+// Finds a collection by exact title (case-insensitive), or null.
+async function findCollectionByTitle(env, fetchImpl, title) {
+  const escaped = String(title).replace(/["\\]/g, "\\$&");
+  const found = await graphql(env, fetchImpl, `query($q: String!) { collections(first: 10, query: $q) { nodes { id title handle } } }`, { q: `title:"${escaped}"` });
+  return found.collections.nodes.find((node) => node.title.toLowerCase() === String(title).toLowerCase()) || null;
+}
+
 // Updates only "Cost per item" (inventory item unit cost) on existing variants; needs write_products.
 async function updateVariantCosts(env, fetchImpl, productGid, updates) {
   const data = await graphql(env, fetchImpl, `mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
@@ -215,4 +238,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };

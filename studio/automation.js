@@ -10,6 +10,8 @@ const market = require("./market");
 const fulfillment = require("./fulfillment");
 const locations = require("./fulfillment-locations");
 const localDeliveryRules = require("./local-delivery");
+const storePolicies = require("./policies");
+const launch = require("./launch");
 const shopifyAdmin = require("./shopify-admin");
 const { pricingContext } = require("./commerce");
 const { identityConcepts, sanitizeIdentity } = require("./identity");
@@ -215,6 +217,64 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
       await send(response, 201, { profile, plan });
       return true;
     }
+  }
+
+  // ---- Store policies: each one draft → approved → sent. Nothing is sent without approval and confirm. ----
+  if (route === "/policies" && method === "GET") {
+    await send(response, 200, await storePolicies.overview(env, fetchImpl, repo));
+    return true;
+  }
+  if (route === "/policies/details" && method === "PUT") {
+    await send(response, 200, { details: await storePolicies.saveDetails(repo, await readJson(request)) });
+    return true;
+  }
+  const policyDraft = route.match(/^\/policies\/drafts\/([A-Z_]+)$/);
+  if (policyDraft && method === "PUT") {
+    const body = await readJson(request);
+    await send(response, 200, { draft: await storePolicies.saveDraft(repo, policyDraft[1], body.body) });
+    return true;
+  }
+  if (policyDraft && method === "DELETE") {
+    await storePolicies.resetDraft(repo, policyDraft[1]);
+    await send(response, 200, { reset: true });
+    return true;
+  }
+  if (route === "/policies/approve" && method === "POST") {
+    const body = await readJson(request);
+    await send(response, 200, { policy: await storePolicies.setApproval(repo, String(body.type || ""), body.approved === true) });
+    return true;
+  }
+  if (route === "/policies/apply" && method === "POST") {
+    const body = await readJson(request);
+    await send(response, 200, { policy: await storePolicies.applyPolicy(env, fetchImpl, repo, { type: String(body.type || ""), confirm: body.confirm }) });
+    return true;
+  }
+
+  // ---- Launch readiness: completed / pending / deferred / blocked, with links to Shopify settings ----
+  if (route === "/launch" && method === "GET") {
+    const products = await studioShopifyProducts(db).catch(() => []);
+    await send(response, 200, await launch.readiness(env, fetchImpl, repo, { studioProducts: products }));
+    return true;
+  }
+  const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9-]+)$/);
+  if (launchTask && method === "PUT") {
+    const body = await readJson(request);
+    await send(response, 200, { manual: await launch.setManual(repo, launchTask[1], body.status ?? null, launch.MANUAL_IDS) });
+    return true;
+  }
+
+  // ---- Shopify collections: list and rename (title only; the handle and storefront URL stay the same) ----
+  if (route === "/shopify/collections" && method === "GET") {
+    await send(response, 200, { collections: await shopifyAdmin.listCollections(env, fetchImpl) });
+    return true;
+  }
+  const shopifyCollection = route.match(/^\/shopify\/collections\/(\d+)$/);
+  if (shopifyCollection && method === "PUT") {
+    const body = await readJson(request);
+    const collection = await shopifyAdmin.renameCollection(env, fetchImpl, `gid://shopify/Collection/${shopifyCollection[1]}`, body.title);
+    await repo.logApproval("shopify_collection", collection.id, "rename_collection", "approved", null, { title: collection.title });
+    await send(response, 200, { collection });
+    return true;
   }
 
   // ---- Fulfillment locations: which Shopify location / shipping profile each provider uses ----

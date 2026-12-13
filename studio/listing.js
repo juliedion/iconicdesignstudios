@@ -13,7 +13,8 @@ const STOREFRONT_TYPES = [
   [/tumblers/i, "Tumblers"],
   [/glassware|mugs/i, "Glassware"],
   [/jewelry/i, "Jewelry"],
-  [/wall art|decor|signs/i, "Signs"],
+  [/wall art|signs|posters|canvas/i, "Signs"],
+  [/home & living|home textiles|pillows?|cushions?|blankets?|throws?|towels?|candles?|coasters?|ornaments?|home decor|decor/i, "Home & Living"],
   [/kitchen/i, "Cutting boards"],
   [/stationery/i, "Planners & notepads"]
 ];

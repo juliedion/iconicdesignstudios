@@ -20,6 +20,8 @@ const PUBLIC_FILES = new Map([
   ["/index.html", "index.html"],
   ["/styles.css", "styles.css"],
   ["/app.js", "app.js"],
+  ["/policy.js", "policy.js"],
+  ["/policies", "policy.html"],
   ["/iconic-logo.png", "iconic-logo.png"],
   ["/iconic-favicon.png", "iconic-favicon.png"],
   ["/iconic-favicon.svg", "iconic-favicon.svg"],
@@ -45,12 +47,14 @@ const PUBLIC_FILES = new Map([
   ["/studio/quality", "studio/index.html"],
   ["/studio/placements", "studio/index.html"],
   ["/studio/fulfillment", "studio/index.html"],
+  ["/studio/launch", "studio/index.html"],
+  ["/studio/launch.js", "studio/launch.js"],
   ["/studio/automation.js", "studio/automation.js"],
   ["/studio/design-tools.js", "studio/design-tools.js"],
   ["/studio/designs.js", "studio/designs.js"],
   ["/studio/customize.js", "studio/customize.js"],
   ["/studio/vendor/blob-upload.js", "studio/vendor/blob-upload.js"],
-  ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "personalized", "rhinestone-earrings"]
+  ...["shirts", "signs", "tumblers", "jewelry", "handbags", "glassware", "leather", "cutting-boards", "planners", "home-living", "personalized", "rhinestone-earrings"]
     .map((name) => [`/images/${name}.jpg`, `images/${name}.jpg`])
 ]);
 
@@ -61,6 +65,25 @@ const CART_FIELDS = `id checkoutUrl totalQuantity cost { subtotalAmount { amount
       merchandise { ... on ProductVariant { id title price { amount currencyCode } product { title featuredImage { url altText } } } }
     }
   }`;
+
+// Store policies from Shopify (the source of truth), shown on /policies/<handle>.
+const POLICIES_QUERY = `query StorePolicies {
+  shop {
+    privacyPolicy { title handle body }
+    refundPolicy { title handle body }
+    shippingPolicy { title handle body }
+    termsOfService { title handle body }
+  }
+}`;
+
+// Policy HTML is the merchant's own content, but strip anything executable before serving it.
+function cleanPolicyHtml(html) {
+  return String(html || "")
+    .replace(/<(script|style|iframe|object|embed|form)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|iframe|object|embed|form|meta|link)[^>]*>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src)\s*=\s*("|')\s*javascript:[^"']*\2/gi, "$1=\"#\"");
+}
 
 const CATALOG_QUERY = `query StoreCatalog($productCursor: String, $collectionCursor: String) {
   products(first: 100, after: $productCursor, sortKey: BEST_SELLING) {
@@ -196,6 +219,15 @@ async function handleApi(request, response, url, env, fetchImpl) {
     });
   }
 
+  if (request.method === "GET" && url.pathname === "/api/policies") {
+    const data = await shopifyRequest(env, fetchImpl, POLICIES_QUERY);
+    const shop = data.shop || {};
+    const policies = [shop.shippingPolicy, shop.refundPolicy, shop.privacyPolicy, shop.termsOfService]
+      .filter((policy) => policy && String(policy.body || "").trim())
+      .map((policy) => ({ title: policy.title, handle: policy.handle, body: cleanPolicyHtml(policy.body) }));
+    return sendJson(response, 200, { policies });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/catalog") {
     const productCursor = url.searchParams.get("productCursor") || null;
     const collectionCursor = url.searchParams.get("collectionCursor") || null;
@@ -309,7 +341,8 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
       }
       if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
       const file = PUBLIC_FILES.get(url.pathname)
-        || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null);
+        || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null)
+        || (/^\/policies\/[a-z0-9-]+\/?$/.test(url.pathname) ? "policy.html" : null);
       if (!file) throw new HttpError(404, "Not found.");
       const content = await readFile(path.join(PUBLIC_ROOT, file));
       const isStudio = file.startsWith("studio/");
@@ -334,4 +367,4 @@ if (require.main === module) {
   server.listen(port, "0.0.0.0", () => console.log(`Iconic Design Studios listening on ${port}`));
 }
 
-module.exports = { createServer, handleApi, HttpError, sendJson };
+module.exports = { cleanPolicyHtml, createServer, handleApi, HttpError, sendJson };

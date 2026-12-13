@@ -692,7 +692,7 @@
       // Each card loads independently so one failing service can't blank the page.
       const providersCard = await aiProvidersCard().catch((error) => h("div", { class: "panel-card" }, h("p", { class: "warn", text: `AI providers couldn't load: ${error.message}` })));
       const pricingCard = await pricingSettingsCard().catch((error) => h("div", { class: "panel-card stack" }, h("h3", { text: "Pricing & Shopify" }), h("p", { class: "warn", text: `This section couldn't load: ${error.message}` })));
-      root.replaceChildren(shopifyConnectionCard(), pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
+      root.replaceChildren(shopifyConnectionCard(), storePoliciesCard(), pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
           h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
@@ -794,6 +794,83 @@
       h("h3", { text: "Shopify connection" }),
       h("p", { class: "hint", text: "Read-only. Refresh connection asks Shopify for a new access token and re-reads the app's permissions, so permission changes show up without a redeploy. No keys or tokens are shown." }),
       button, out);
+  }
+
+  // ---------- Store policies ----------
+  function storePoliciesCard() {
+    const fill = (node, ...children) => node.replaceChildren(...children.flat().filter((n) => n !== null && n !== undefined && n !== false));
+    const out = h("div", { class: "stack" });
+    const STATUS = { draft: ["Draft", "chip"], approved: ["Approved, not sent", "chip navy"], sent: ["Live in Shopify", "chip ok"] };
+    const call = async (path, options, message) => {
+      try { const result = await api(path, options); if (message) toast(message); await load(); return result; }
+      catch (error) { toast(error.message, true); return null; }
+    };
+    // One editor for a policy (or the privacy additions): save, reset, preview, approve, and send when allowed.
+    const editor = (policy, d, { sendable }) => {
+      const text = h("textarea", { rows: "12", style: "width:100%;font-family:monospace;font-size:12px" });
+      text.value = policy.draft;
+      const preview = h("div", { class: "panel-card policy-preview", hidden: true });
+      const changed = () => text.value.trim() !== policy.draft.trim();
+      const save = h("button", { class: "btn", type: "button", text: "Save draft", onclick: () => call(`/policies/drafts/${policy.type}`, { method: "PUT", body: JSON.stringify({ body: text.value }) }, "Draft saved.") });
+      const reset = policy.edited ? h("button", { class: "btn", type: "button", text: "Reset to template", onclick: () => {
+        if (window.confirm(`Discard your edits to "${policy.title}" and go back to the Studio's template?`)) call(`/policies/drafts/${policy.type}`, { method: "DELETE" }, "Back to the template.");
+      } }) : null;
+      const showPreview = h("button", { class: "btn", type: "button", text: "Preview", onclick: () => { preview.innerHTML = text.value.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ""); preview.hidden = !preview.hidden; } });
+      const approve = policy.status === "draft"
+        ? h("button", { class: "btn", type: "button", text: "Approve this text", onclick: async () => {
+          if (changed()) { toast("Save your edits first, then approve.", true); return; }
+          if (!window.confirm(`Approve "${policy.title}" exactly as written?\n\nApproving doesn't send it anywhere. Editing it later returns it to draft.`)) return;
+          call("/policies/approve", { method: "POST", body: JSON.stringify({ type: policy.type, approved: true }) }, "Approved.");
+        } })
+        : h("button", { class: "btn", type: "button", text: "Withdraw approval", onclick: () => call("/policies/approve", { method: "POST", body: JSON.stringify({ type: policy.type, approved: false }) }, "Back to draft.") });
+      const send = sendable && policy.status === "approved" ? h("button", { class: "btn btn-primary", type: "button", text: "Send to Shopify", disabled: d.missingPermissions.includes("write_legal_policies"), onclick: () => {
+        if (!window.confirm(`Replace your Shopify "${policy.title}" with the approved text?\n\nCustomers see it on your store and at checkout. Nothing else changes.`)) return;
+        call("/policies/apply", { method: "POST", body: JSON.stringify({ confirm: true, type: policy.type }) }, `${policy.title} is live in Shopify.`);
+      } }) : null;
+      const copy = !sendable && policy.status === "approved" ? h("button", { class: "btn btn-primary", type: "button", text: "Copy for Shopify", onclick: async () => {
+        try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([policy.draft], { type: "text/html" }), "text/plain": new Blob([preview.textContent || policy.draft], { type: "text/plain" }) })]); toast("Copied. Paste it at the end of your privacy policy in Shopify."); }
+        catch { await navigator.clipboard.writeText(policy.draft); toast("Copied as HTML."); }
+      } }) : null;
+      text.addEventListener("input", () => { save.classList.toggle("btn-primary", changed()); });
+      return [text, h("div", { class: "row" }, save, reset, showPreview, approve, send, copy), preview];
+    };
+    const chip = (status) => h("span", { class: STATUS[status][1], text: STATUS[status][0] });
+    async function load() {
+      fill(out, h("p", { class: "loading", text: "Reading your Shopify policies…" }));
+      let d;
+      try { d = await api("/policies"); } catch (error) { fill(out, h("p", { class: "warn", text: error.message })); return; }
+      const inputs = {};
+      const detailRows = Object.entries(d.detailFields).map(([key, f]) => {
+        inputs[key] = h("input", { type: "text", maxlength: "300", value: d.details[key] || "" });
+        return h("label", { class: "field" }, h("span", { text: f.label }), inputs[key], h("small", { class: "hint", text: f.hint }));
+      });
+      const saveDetails = h("button", { class: "btn", type: "button", text: "Save details", onclick: () =>
+        call("/policies/details", { method: "PUT", body: JSON.stringify(Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]))) }, "Details saved. Policies you haven't edited use them right away.") });
+      const cards = d.policies.map((policy) => h("details", { class: "panel-card stack" },
+        h("summary", {}, h("strong", { text: policy.title }), " ", chip(policy.status),
+          policy.shopify?.exists && policy.status !== "sent" ? h("span", { class: "small muted", text: ` Shopify has a different version (updated ${S.when(policy.shopify.updatedAt)}).` }) : null,
+          policy.edited ? h("span", { class: "small muted", text: ` Edited ${S.when(policy.savedAt)}.` }) : null),
+        editor(policy, d, { sendable: true })));
+      const add = d.privacy.additions;
+      fill(out,
+        d.error ? h("p", { class: "warn", text: d.error }) : null,
+        d.missingPermissions.length ? h("p", { class: "warn", text: `Reading and sending policies needs ${d.missingPermissions.join(" and ")} (checked against what Shopify granted). You can still edit, save and approve drafts now.` }) : null,
+        h("p", { class: "hint", text: `Each policy stays a draft in the Studio until you approve it, and only approved text can be sent to Shopify, one policy at a time. Support email: ${d.supportEmail}. These drafts aren't legal advice: consider an attorney's review.` }),
+        h("h4", { text: "Business details (all optional)" }),
+        h("p", { class: "hint", text: "No LLC, EIN or registered name is needed. Leave these blank and the policies use Iconic Design Studios and your email. Your home address is never required." }),
+        h("div", { class: "form-grid" }, detailRows), saveDetails,
+        cards,
+        h("details", { class: "panel-card stack" },
+          h("summary", {}, h("strong", { text: "Privacy policy" }), " ", h("span", { class: "chip", text: d.privacy.exists ? "Managed by Shopify" : "Not found" }), " ",
+            h("span", { class: add.status === "approved" ? "chip navy" : "chip", text: add.status === "approved" ? (add.includedInShopify ? "Additions live" : "Additions approved") : "Additions: draft" })),
+          h("p", { class: "hint", text: "Shopify writes and updates this policy automatically, so the Studio doesn't send it. Below are proposed additions covering how your own storefront works. Every statement was checked against the site; nothing is said about selling or sharing data. Approve them, then copy and paste them at the end of the policy in Shopify." }),
+          h("ul", {}, d.privacy.gaps.map((gap) => h("li", { class: "small", text: gap }))),
+          editor(add, d, { sendable: false }),
+          h("p", {}, h("a", { href: d.privacy.url || "#", target: "_blank", rel: "noopener", text: d.privacy.url ? "View your current privacy policy" : "" }))),
+        h("p", { class: "hint", text: d.legalNotice }));
+    }
+    load();
+    return h("div", { class: "panel-card stack" }, h("h3", { text: "Store policies" }), out);
   }
 
   // ---------- Pricing & Shopify settings ----------

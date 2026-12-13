@@ -1,0 +1,79 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const launch = require("./studio/launch");
+const shopify = require("./studio/shopify-admin");
+
+function memoryRepo(initial = {}) {
+  const settings = new Map(Object.entries(initial));
+  return { settings, getSetting: async (k, f) => (settings.has(k) ? settings.get(k) : f), setSetting: async (k, v) => { settings.set(k, v); }, logApproval: async () => {} };
+}
+
+function mock(installed, { active = 0, draft = 6, name = "Iconic Design Studios" } = {}) {
+  const writes = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/admin/oauth/access_token")) return Response.json({ access_token: "shpat_t", scope: installed.join(","), expires_in: 86399 });
+    const { query, variables } = JSON.parse(init.body);
+    if (/mutation/.test(query)) { writes.push(query); throw new Error("launch readiness must not write to Shopify"); }
+    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { name, myshopifyDomain: "606t75-cv.myshopify.com" }, currentAppInstallation: { app: { title: "Iconic Studio" }, accessScopes: installed.map((handle) => ({ handle })) } } });
+    if (/locations\(/.test(query)) return Response.json({ data: { locations: { nodes: [{ name: "Shop location" }] } } });
+    if (/productsCount/.test(query)) return Response.json({ data: { active: { count: active }, draft: { count: draft } } });
+    if (/shopPolicies/.test(query)) return Response.json({ data: { shop: { shopPolicies: [] } } });
+    throw new Error(`unexpected ${query.slice(0, 40)} ${JSON.stringify(variables || {})}`);
+  };
+  return { fetchImpl, writes };
+}
+
+const env = { SHOPIFY_STORE_DOMAIN: "iconicdesignstudios.myshopify.com", SHOPIFY_ADMIN_CLIENT_ID: "c", SHOPIFY_ADMIN_CLIENT_SECRET: "s" };
+const ALL = ["write_products", "write_files", "write_shipping", "write_inventory", "read_locations", "read_publications", "write_legal_policies"];
+
+test("readiness groups tasks by status, links to the exact Shopify settings, and never writes", async (t) => {
+  shopify.clearToken(env);
+  const m = mock(ALL);
+  const r = await launch.readiness(env, m.fetchImpl, memoryRepo());
+  assert.deepEqual(m.writes, []);
+  assert.equal(r.admin, "https://admin.shopify.com/store/606t75-cv");
+  const byId = Object.fromEntries(r.tasks.map((task) => [task.id, task]));
+  assert.equal(byId["app-permissions"].status, "completed", "write_inventory etc. already granted: nothing requested again");
+  assert.equal(byId["store-name"].status, "completed");
+  assert.equal(byId["payments"].status, "blocked");
+  assert.equal(byId["payments"].link.href, "https://admin.shopify.com/store/606t75-cv/settings/payments");
+  for (const id of ["business-registration", "ein", "sales-tax", "extra-carriers"]) assert.equal(byId[id].status, "deferred", id);
+  assert.equal(byId["yoycol-location"].status, "pending");
+  assert.equal(byId["free-shipping-profile"].status, "blocked");
+  assert.equal(byId["products-published"].status, "pending");
+  assert.match(byId["products-published"].detail, /never publishes/);
+  assert.equal(byId["policy-refund_policy"].status, "pending");
+  const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
+  assert.equal(total, r.tasks.length);
+});
+
+test("only the permissions Shopify hasn't granted are requested", async () => {
+  shopify.clearToken(env);
+  const r = await launch.readiness(env, mock(ALL.filter((s) => s !== "write_legal_policies")).fetchImpl, memoryRepo());
+  const task = r.tasks.find((t) => t.id === "app-permissions");
+  assert.equal(task.status, "pending");
+  assert.match(task.detail, /read_legal_policies, write_legal_policies/);
+  assert.doesNotMatch(task.detail, /write_inventory/);
+  assert.equal(task.link.href, "https://dev.shopify.com/dashboard");
+});
+
+test("saved settings mark tasks complete, and manual check-offs are limited to manual tasks", async () => {
+  shopify.clearToken(env);
+  const repo = memoryRepo({
+    fulfillment_locations: { routes: { yoycol: { locationId: "gid://shopify/Location/9", locationName: "Yoycol — Print on Demand", profileId: "gid://shopify/DeliveryProfile/3", profileName: "Free" } }, suppliers: {} },
+    local_delivery: { enabled: true, mode: "radius", homeState: "NY", zones: [{ name: "Zone 1", upToMiles: 6, fee: 5, minOrder: 20 }, { name: "Zone 2", upToMiles: 15, fee: 20, minOrder: 20 }] }
+  });
+  await launch.setManual(repo, "payments", "completed", launch.MANUAL_IDS);
+  await assert.rejects(launch.setManual(repo, "store-name", "completed", launch.MANUAL_IDS), /automatic/);
+  await assert.rejects(launch.setManual(repo, "payments", "done", launch.MANUAL_IDS), /Unknown status/);
+  const r = await launch.readiness(env, mock(ALL).fetchImpl, repo);
+  const byId = Object.fromEntries(r.tasks.map((task) => [task.id, task]));
+  assert.equal(byId["yoycol-location"].status, "completed");
+  assert.equal(byId["free-shipping-profile"].status, "completed");
+  assert.equal(byId["payments"].status, "completed");
+  assert.equal(byId["test-order"].status, "pending", "unblocked once payments are done");
+  assert.equal(byId["local-delivery"].status, "completed");
+  assert.match(byId["local-delivery"].detail, /Up to 6 mi \$5 \(min \$20\), 6–15 mi \$20 \(min \$20\)/);
+});

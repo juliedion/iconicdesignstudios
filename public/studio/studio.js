@@ -7,6 +7,7 @@ const PAGE_SIZE = 48;
 const SELECTIONS_KEY = "iconic.studio.selections.v1";
 const VIEWS = {
   overview: { path: "/studio", title: "Overview" },
+  launch: { path: "/studio/launch", title: "Launch readiness" },
   catalog: { path: "/studio/catalog", title: "Yoycol catalog" },
   selections: { path: "/studio/selections", title: "Selections" },
   designs: { path: "/studio/designs", title: "Design Studio" },

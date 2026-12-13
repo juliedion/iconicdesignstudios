@@ -384,7 +384,17 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
     if (!isDesigns && method === "PUT") {
       const body = await readJson(request);
       const identity = body.identity ? sanitizeIdentity(body.identity) : null;
-      await send(response, 200, { collection: await repo.updateCollection(id, { name: body.name, description: body.description, identity }) });
+      const newName = body.name !== undefined ? String(body.name || "").trim() : null;
+      if (newName !== null && !newName) throw new ApiError(400, "Name the collection.");
+      let shopifyRename = null;
+      if (newName && newName !== collection.name && body.renameInShopify === true) {
+        const shopifyAdmin = require("./shopify-admin");
+        try {
+          const match = await shopifyAdmin.findCollectionByTitle(env, fetchImpl, collection.name);
+          shopifyRename = match ? { renamed: true, collection: await shopifyAdmin.renameCollection(env, fetchImpl, match.id, newName) } : { renamed: false, reason: "No Shopify collection has the old name." };
+        } catch (error) { shopifyRename = { renamed: false, reason: error.message }; }
+      }
+      await send(response, 200, { collection: await repo.updateCollection(id, { name: newName || undefined, description: body.description, identity }), shopifyRename });
       return true;
     }
     if (!isDesigns && method === "DELETE") { await repo.deleteCollection(id); await send(response, 200, { deleted: true }); return true; }
