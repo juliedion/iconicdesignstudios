@@ -77,6 +77,16 @@ async function graphql(env, fetchImpl, query, variables = {}) {
 
 const REQUIRED_SCOPES = ["read_products", "write_products", "write_files"];
 
+// Shopify treats write_X as including read_X, and may list only the write scope (tokens usually do).
+function hasScope(list, scope) {
+  return list.includes(scope) || (scope.startsWith("read_") && list.includes(scope.replace("read_", "write_")));
+}
+
+// Scopes in `a` that `b` doesn't cover, counting write_X as covering read_X.
+function scopesNotCoveredBy(a, b) {
+  return a.filter((scope) => !hasScope(b, scope));
+}
+
 // Drops the cached Admin token so the next call is issued a fresh one (and its scopes are re-read).
 function clearToken(env) {
   tokens.delete(adminConfig(env).domain);
@@ -95,7 +105,7 @@ async function shopInfo(env, fetchImpl) {
 // Verifies the connection end to end: token issuance, granted scopes (as installed, not as requested) and shop access.
 async function connectionCheck(env, fetchImpl) {
   const data = await graphql(env, fetchImpl, `query {
-    shop { name myshopifyDomain currencyCode plan { displayName } }
+    shop { id name myshopifyDomain currencyCode plan { displayName } }
     currentAppInstallation { launchUrl app { id handle title embedded } accessScopes { handle } }
   }`);
   const granted = (data.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle);
@@ -103,9 +113,8 @@ async function connectionCheck(env, fetchImpl) {
   // If the installation now grants scopes the cached token lacks, drop it so the next call gets a fresh one.
   const cached = tokens.get(adminConfig(env).domain);
   const tokenScopes = String(cached?.scope || "").split(",").map((scope) => scope.trim()).filter(Boolean);
-  if (cached && tokenScopes.length && granted.some((scope) => !tokenScopes.includes(scope))) tokens.delete(adminConfig(env).domain);
-  // write_* implies read_* for the same resource.
-  const has = (scope) => granted.includes(scope) || (scope.startsWith("read_") && granted.includes(scope.replace("read_", "write_")));
+  if (cached && tokenScopes.length && scopesNotCoveredBy(granted, tokenScopes).length) tokens.delete(adminConfig(env).domain);
+  const has = (scope) => hasScope(granted, scope);
   return {
     shop: data.shop,
     app: data.currentAppInstallation?.app?.title || null,
@@ -206,4 +215,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

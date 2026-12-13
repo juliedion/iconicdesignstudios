@@ -748,7 +748,7 @@
     const STATUS = {
       ok: ["ok-note", "Connected. All permissions the Studio uses are granted."],
       missing_permissions: ["warn", "Connected, but some permissions are missing (see below)."],
-      store_mismatch: ["bad", "Shopify answered as a different store than the one configured in Vercel."],
+      store_unknown: ["bad", "Shopify didn't identify the store behind the configured domain."],
       error: ["bad", "The connection check failed."],
       not_configured: ["warn", "Shopify Admin access isn't set up."]
     };
@@ -756,7 +756,7 @@
     const show = (d) => {
       const [cls, text] = STATUS[d.status] || ["warn", d.status];
       const facts = h("dl", { class: "facts" },
-        h("dt", { text: "Store" }), h("dd", { text: d.store ? `${d.storeName || ""} (${d.store})${d.storeMatches === false ? ` · configured: ${d.configuredStore}` : ""}` : d.configuredStore || "—" }),
+        h("dt", { text: "Store" }), h("dd", { text: d.store ? `${d.storeName || ""} (${d.store})${d.configuredIsAlias ? ` · reached through ${d.configuredStore}, an alias of the same store` : ""}${d.storeId ? ` · store ID ${d.storeId.split("/").pop()}` : ""}` : d.configuredStore || "—" }),
         h("dt", { text: "App" }), h("dd", { text: d.app ? `${d.app}${d.appHandle ? ` (${d.appHandle})` : ""}` : "—" }),
         h("dt", { text: "API version" }), h("dd", { text: d.apiVersion || "—" }),
         h("dt", { text: "Connection" }), h("dd", { text: d.connected ? `Connected${d.latencyMs != null ? ` · ${d.latencyMs} ms` : ""}${d.refreshed ? " · fresh token" : ""}` : `Not connected${d.error ? `: ${d.error}` : ""}` }),

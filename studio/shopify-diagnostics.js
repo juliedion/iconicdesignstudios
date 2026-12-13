@@ -38,7 +38,7 @@ async function diagnostics(env, fetchImpl, repo, { refresh = false } = {}) {
   const latencyMs = Date.now() - started;
   const installed = check.grantedScopes || [];
   const token = check.tokenScopes || [];
-  const has = (scope) => installed.includes(scope) || (scope.startsWith("read_") && installed.includes(scope.replace("read_", "write_")));
+  const has = (scope) => shopify.hasScope(installed, scope);
   let locationTest;
   try {
     await shopify.graphql(env, fetchImpl, "query { locations(first: 1) { nodes { name } } }");
@@ -53,22 +53,26 @@ async function diagnostics(env, fetchImpl, repo, { refresh = false } = {}) {
       if (has("read_markets_home")) { granted = true; note = "via read_markets_home"; }
       else if (locationTest.ok) { granted = true; note = "location test passed"; }
     }
-    return { scope, purpose, granted, onToken: token.length ? token.includes(scope) || (scope.startsWith("read_") && token.includes(scope.replace("read_", "write_"))) : null, note };
+    return { scope, purpose, granted, onToken: token.length ? shopify.hasScope(token, scope) : null, note };
   });
   const missing = permissions.filter((p) => !p.granted).map((p) => p.scope);
+  // The request was sent to the configured domain, so whichever store answered IS the configured store.
+  // A different myshopifyDomain just means the configured domain is an alias of the store's permanent one.
   const store = check.shop?.myshopifyDomain || null;
-  const storeMatches = Boolean(store) && store === config.domain;
+  const storeMatches = Boolean(store);
+  const configuredIsAlias = Boolean(store) && store !== config.domain;
   const checkedAt = new Date().toISOString();
   const result = {
     ...base,
     connected: true,
-    status: !storeMatches ? "store_mismatch" : missing.length ? "missing_permissions" : "ok",
+    status: !storeMatches ? "store_unknown" : missing.length ? "missing_permissions" : "ok",
     checkedAt, latencyMs, refreshed: refresh,
-    store, storeName: check.shop?.name || null, storeMatches, plan: check.shop?.plan?.displayName || null,
+    store, storeName: check.shop?.name || null, storeId: check.shop?.id || null, storeMatches, configuredIsAlias, plan: check.shop?.plan?.displayName || null,
     app: check.app, appHandle: check.appHandle || null, embedded: check.embedded,
     installationScopes: installed, tokenScopes: token,
-    onlyInstalled: installed.filter((s) => !token.includes(s)),
-    onlyInToken: token.filter((s) => !installed.includes(s)),
+    // Differences ignore write_X standing in for read_X (Shopify tokens list only the write scope).
+    onlyInstalled: token.length ? shopify.scopesNotCoveredBy(installed, token) : [],
+    onlyInToken: shopify.scopesNotCoveredBy(token, installed),
     permissions, missing, locationTest
   };
   const success = { at: checkedAt, store, app: check.app };

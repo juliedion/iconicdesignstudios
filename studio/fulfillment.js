@@ -56,7 +56,7 @@ function routeOrder(lines, products, { shippingMethod = "" } = {}) {
 async function scopes(env, fetchImpl) {
   const check = await shopify.connectionCheck(env, fetchImpl);
   const granted = new Set(check.grantedScopes);
-  const has = (s) => granted.has(s) || (s.startsWith("read_") && granted.has(s.replace("read_", "write_")));
+  const has = (s) => shopify.hasScope([...granted], s);
   return { check, granted: check.grantedScopes, has, missingAudit: AUDIT_SCOPES.filter((s) => !has(s)), missingShipping: SHIPPING_SCOPES.filter((s) => !has(s)) };
 }
 
@@ -86,16 +86,20 @@ async function audit(env, fetchImpl, studioProducts) {
   if (canReadLocations) s.missingAudit = s.missingAudit.filter((scope) => scope !== "read_locations");
   result.scopes.missing = s.missingAudit;
   const tokenList = result.scopes.token;
-  result.scopes.onlyInstalled = s.granted.filter((scope) => !tokenList.includes(scope));
-  result.scopes.onlyInToken = tokenList.filter((scope) => !s.granted.includes(scope));
+  result.scopes.onlyInstalled = tokenList.length ? shopify.scopesNotCoveredBy(s.granted, tokenList) : [];
+  result.scopes.onlyInToken = shopify.scopesNotCoveredBy(tokenList, s.granted);
   result.scopes.locationTest = locationProbe.ok ? { ok: true, message: "Shopify allowed a test read of your locations." } : { ok: false, message: locationProbe.error };
   const c = s.check;
   result.connection = {
     store: c.shop?.myshopifyDomain || null, storeName: c.shop?.name || null, configuredStore: c.configuredDomain,
-    storeMatches: Boolean(c.shop?.myshopifyDomain) && c.shop.myshopifyDomain === c.configuredDomain,
+    storeId: c.shop?.id || null,
+    // Requests go to the configured domain, so the store that answers is the configured store; a different
+    // myshopifyDomain means the configured domain is an alias of the permanent one.
+    storeMatches: Boolean(c.shop?.myshopifyDomain),
+    configuredIsAlias: Boolean(c.shop?.myshopifyDomain) && c.shop.myshopifyDomain !== c.configuredDomain,
     app: c.app, appHandle: c.appHandle, apiVersion: c.apiVersion
   };
-  if (!result.connection.storeMatches) result.issues.push({ level: "error", message: `The Studio is configured for ${c.configuredDomain} but Shopify answered as ${c.shop?.myshopifyDomain || "an unknown store"}. Check SHOPIFY_STORE_DOMAIN in Vercel.` });
+  if (!result.connection.storeMatches) result.issues.push({ level: "error", message: `Shopify didn't identify the store behind ${c.configuredDomain}. Check SHOPIFY_STORE_DOMAIN in Vercel.` });
   if (!canReadLocations) {
     const inToken = tokenList.includes("read_locations") || tokenList.includes("read_markets_home");
     result.issues.push({ level: "warn", message: inToken

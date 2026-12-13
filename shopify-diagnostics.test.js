@@ -71,3 +71,31 @@ test("diagnostics without credentials explain what's missing", async () => {
   assert.equal(d.status, "not_configured");
   assert.equal(d.connected, false);
 });
+
+test("the production case: alias domain, write scopes standing in for read scopes, read_locations not granted", async () => {
+  const installed = ["read_files", "write_files", "read_products", "write_products", "read_shipping", "write_shipping", "read_inventory", "read_publications"];
+  const token = ["write_files", "write_products", "write_shipping", "read_inventory", "read_publications"];
+  let issued = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/admin/oauth/access_token")) { issued += 1; return Response.json({ access_token: "shpat_x", scope: token.join(","), expires_in: 86399 }); }
+    const { query } = JSON.parse(init.body);
+    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { id: "gid://shopify/Shop/101747523954", name: "Iconic Design Studios", myshopifyDomain: "606t75-cv.myshopify.com" }, currentAppInstallation: { app: { handle: "iconic-studio", title: "Iconic Studio" }, accessScopes: installed.map((handle) => ({ handle })) } } });
+    if (/locations\(/.test(query)) return Response.json({ errors: [{ message: "Access denied for locations field." }] });
+    throw new Error("unexpected query");
+  };
+  const aliasEnv = { SHOPIFY_STORE_DOMAIN: "iconicdesignstudios.myshopify.com", SHOPIFY_ADMIN_CLIENT_ID: "c", SHOPIFY_ADMIN_CLIENT_SECRET: "s" };
+  const d = await diagnostics(aliasEnv, fetchImpl, memoryRepo(), { refresh: true });
+  assert.equal(d.storeMatches, true);
+  assert.equal(d.configuredIsAlias, true);
+  assert.equal(d.storeId, "gid://shopify/Shop/101747523954");
+  assert.equal(d.status, "missing_permissions");
+  assert.deepEqual(d.missing, ["read_locations"]);
+  assert.deepEqual(d.onlyInstalled, [], "read_files/read_products/read_shipping are covered by their write scopes");
+  assert.deepEqual(d.onlyInToken, []);
+  assert.equal(d.permissions.find((p) => p.scope === "read_products").onToken, true);
+  // The cached token is kept between checks instead of being re-issued every time.
+  const shopify = require("./studio/shopify-admin");
+  await shopify.connectionCheck(aliasEnv, fetchImpl);
+  await shopify.connectionCheck(aliasEnv, fetchImpl);
+  assert.equal(issued, 1);
+});
