@@ -18,7 +18,7 @@ const METAFIELD = { namespace: "iconic_studio", key: "fulfillment_route" };
 const PRINTKK = /printkk|print\s*kk/i;
 const SHIPPING_SCOPES = ["read_shipping", "write_shipping"];
 const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_publications"];
-const PROFILE_NAME = "Iconic Studio · Free shipping (print on demand)";
+const PROFILE_NAME = "Iconic Design Studios · Free shipping (print on demand)";
 
 // Route for a customized product: supplier + fulfillment choice.
 function routeFor({ supplier_id: supplierId, fulfillment }) {

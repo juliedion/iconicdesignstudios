@@ -89,6 +89,11 @@ async function connectionCheck(env, fetchImpl) {
     currentAppInstallation { launchUrl app { title embedded } accessScopes { handle } }
   }`);
   const granted = (data.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle);
+  // A token issued before a new app version was released keeps the old scopes for up to 24 h.
+  // If the installation now grants scopes the cached token lacks, drop it so the next call gets a fresh one.
+  const cached = tokens.get(adminConfig(env).domain);
+  const tokenScopes = String(cached?.scope || "").split(",").map((scope) => scope.trim()).filter(Boolean);
+  if (cached && tokenScopes.length && granted.some((scope) => !tokenScopes.includes(scope))) tokens.delete(adminConfig(env).domain);
   // write_* implies read_* for the same resource.
   const has = (scope) => granted.includes(scope) || (scope.startsWith("read_") && granted.includes(scope.replace("read_", "write_")));
   return {
