@@ -77,6 +77,16 @@ async function graphql(env, fetchImpl, query, variables = {}) {
 
 const REQUIRED_SCOPES = ["read_products", "write_products", "write_files"];
 
+// Drops the cached Admin token so the next call is issued a fresh one (and its scopes are re-read).
+function clearToken(env) {
+  tokens.delete(adminConfig(env).domain);
+}
+
+// Scopes carried by the token this instance is currently using (from Shopify's token response).
+function tokenScopes(env) {
+  return String(tokens.get(adminConfig(env).domain)?.scope || "").split(",").map((scope) => scope.trim()).filter(Boolean);
+}
+
 async function shopInfo(env, fetchImpl) {
   const data = await graphql(env, fetchImpl, "query { shop { name myshopifyDomain currencyCode plan { displayName } } }");
   return data.shop;
@@ -190,4 +200,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };
+module.exports = { clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, adminProductUrl, ShopifyAdminError };

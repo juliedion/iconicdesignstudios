@@ -278,7 +278,7 @@ test("automation API: placements, duplicates, quality review, market pricing, bu
   assert.equal(sim.lines[0].route, "yoycol");
   assert.equal(sim.localDeliveryAllowed, false);
   const audit = await call("/fulfillment/audit");
-  assert.deepEqual(audit.scopes.missing, ["read_shipping", "read_inventory", "read_publications"]);
+  assert.deepEqual(audit.scopes.missing, ["read_shipping", "read_inventory", "read_locations", "read_publications"]);
   const apply = await call("/fulfillment/shipping-plan", "POST", { confirm: true, locationId: "gid://shopify/Location/1" });
   assert.equal(apply.status, 403);
   assert.match(apply.error, /read_shipping and write_shipping/);

@@ -262,7 +262,12 @@
           a.issues.map((i) => h("p", { class: i.level === "error" ? "bad" : i.level === "warn" ? "warn" : "hint", text: i.message })),
           a.profiles?.ok ? h("div", {}, h("strong", { class: "small", text: "Shipping profiles" }), h("ul", { class: "plain-list" }, a.profiles.data.map((p) => h("li", { class: "small", text: `${p.name}${p.default ? " (default)" : ""} · ${p.productVariantsCount?.count ?? "?"} variants · ${p.activeMethodDefinitionsCount} rates` })))) : a.profiles ? h("p", { class: "warn", text: a.profiles.error }) : null,
           a.locations?.ok ? h("div", {}, h("strong", { class: "small", text: "Locations & fulfillment services" }), h("ul", { class: "plain-list" }, a.locations.data.map((l) => h("li", { class: "small", text: `${l.name}${l.isFulfillmentService ? ` · fulfillment service: ${l.fulfillmentService?.serviceName || "app"}` : ""}${l.isActive ? "" : " (inactive)"}` })))) : null,
-          a.products.length ? h("div", {}, h("strong", { class: "small", text: "Studio products in Shopify" }), h("ul", { class: "plain-list" }, a.products.map((p) => h("li", { class: "small" }, chip(p.ok ? "pass" : "warn"), ` ${p.code} · route ${p.route}${p.metafieldRoute ? "" : " (not tagged yet)"} · ${p.status || ""} · stocked at: ${(p.locations || []).join(", ") || "none"}${p.channels ? ` · sales channels: ${p.channels.join(", ") || "none (not published)"}` : ""}${p.error ? ` · ${p.error}` : ""}`)))) : null);
+          h("p", { class: "hint", text: `Permissions granted to the app: ${a.scopes.granted.join(", ") || "none"}. Fresh token carries: ${a.scopes.token?.join(", ") || "(not reported)"}.` }),
+          a.products.length ? h("div", {}, h("strong", { class: "small", text: "Studio products in Shopify" }), h("ul", { class: "plain-list" }, a.products.map((p) => {
+            const tagText = { tagged: `route ${p.route} (tagged)`, missing: `route ${p.route} expected · not tagged in Shopify`, mismatch: `tagged "${p.metafieldRoute}" · Studio expects ${p.route}`, unknown: `route ${p.route} expected · tag unknown (Shopify read failed)` }[p.tag] || `route ${p.route}`;
+            const stock = p.locations ? `stocked at: ${p.locations.join(", ") || "none"}` : p.locationsError || "";
+            return h("li", { class: "small" }, chip(p.ok ? "pass" : "warn"), ` ${p.code} · ${tagText} · ${p.status || "status unknown"}${stock ? ` · ${stock}` : ""}${p.channels ? ` · sales channels: ${p.channels.join(", ") || "none (not published)"}` : ""}${p.error ? ` · ${p.error}` : ""}`);
+          }))) : null);
       } catch (error) { fill(auditOut, h("p", { class: "warn", text: error.message })); }
     } });
     const showPlan = async () => {

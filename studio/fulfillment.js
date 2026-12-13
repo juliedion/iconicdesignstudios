@@ -17,7 +17,7 @@ const ROUTES = {
 const METAFIELD = { namespace: "iconic_studio", key: "fulfillment_route" };
 const PRINTKK = /printkk|print\s*kk/i;
 const SHIPPING_SCOPES = ["read_shipping", "write_shipping"];
-const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_publications"];
+const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_locations", "read_publications"];
 const PROFILE_NAME = "Iconic Design Studios · Free shipping (print on demand)";
 
 // Route for a customized product: supplier + fulfillment choice.
@@ -64,17 +64,23 @@ async function section(fn) {
   try { return { ok: true, data: await fn() }; } catch (error) { return { ok: false, error: error.message }; }
 }
 
-// Read-only Shopify audit: delivery profiles, locations / fulfillment services, and where each
-// Studio product's variants are stocked (a PrintKK fulfillment-service location means PrintKK would fulfil it).
+// Read-only Shopify audit: delivery profiles, locations / fulfillment services, and for each Studio product its
+// status, its route tag, and where its variants are stocked (a PrintKK fulfillment-service location means PrintKK
+// would fulfil it). A query that fails is reported as unknown, never as a missing route.
 async function audit(env, fetchImpl, studioProducts) {
+  shopify.clearToken(env); // always audit with a freshly issued token, so newly released scopes apply
   const s = await scopes(env, fetchImpl);
-  const result = { scopes: { granted: s.granted, missing: s.missingAudit, missingForShippingSetup: s.missingShipping }, profiles: null, locations: null, products: [], issues: [] };
+  const result = {
+    scopes: { granted: s.granted, token: shopify.tokenScopes(env), missing: s.missingAudit, missingForShippingSetup: s.missingShipping },
+    profiles: null, locations: null, products: [], issues: []
+  };
   if (s.has("read_shipping")) {
     result.profiles = await section(async () => (await shopify.graphql(env, fetchImpl, `query {
       deliveryProfiles(first: 20) { nodes { id name default activeMethodDefinitionsCount zoneCountryCount productVariantsCount { count } } }
     }`)).deliveryProfiles.nodes);
   }
-  if (s.has("read_inventory")) {
+  const canReadLocations = s.has("read_locations");
+  if (canReadLocations) {
     result.locations = await section(async () => (await shopify.graphql(env, fetchImpl, `query {
       locations(first: 50, includeLegacy: true, includeInactive: true) { nodes { id name isActive isFulfillmentService fulfillmentService { serviceName handle } } }
     }`)).locations.nodes);
@@ -82,31 +88,49 @@ async function audit(env, fetchImpl, studioProducts) {
       const printkk = result.locations.data.filter((l) => PRINTKK.test(`${l.name} ${l.fulfillmentService?.serviceName || ""}`));
       if (printkk.length) result.issues.push({ level: "info", message: `PrintKK is installed (fulfillment location: ${printkk.map((l) => l.name).join(", ")}). Studio products are checked below so none are stocked there.` });
     }
-    for (const product of studioProducts.filter((p) => p.productGid).slice(0, 50)) {
-      const checked = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
-        product(id: $id) { id title status
-          metafield(namespace: "${METAFIELD.namespace}", key: "${METAFIELD.key}") { value }
-          variants(first: 20) { nodes { sku inventoryItem { inventoryLevels(first: 10) { nodes { location { name isFulfillmentService fulfillmentService { serviceName } } } } } } } }
-      }`, { id: product.productGid })).product);
-      if (!checked.ok) { result.products.push({ code: product.code, ok: false, error: checked.error }); continue; }
-      // Which sales channels the product is published to (needs read_publications).
-      let channels = null;
-      if (s.has("read_publications")) {
-        const pub = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
-          product(id: $id) { resourcePublications(first: 20) { nodes { isPublished publication { name } } } }
-        }`, { id: product.productGid })).product?.resourcePublications?.nodes || []);
-        channels = pub.ok ? pub.data.filter((n) => n.isPublished).map((n) => n.publication?.name).filter(Boolean) : [`(couldn't read: ${pub.error})`];
-      }
-      const p = checked.data;
-      const locations = [...new Set((p?.variants?.nodes || []).flatMap((v) => v.inventoryItem?.inventoryLevels?.nodes || []).map((l) => l.location?.fulfillmentService?.serviceName || l.location?.name).filter(Boolean))];
-      const routedToPrintkk = locations.some((name) => PRINTKK.test(name));
-      const expected = routeFor(product);
-      const tagged = p?.metafield?.value || null;
-      const row = { code: product.code, title: p?.title, status: p?.status, route: expected, metafieldRoute: tagged, locations, channels, ok: !routedToPrintkk && tagged === expected };
-      if (routedToPrintkk) result.issues.push({ level: "error", message: `${product.code} is stocked at a PrintKK location: PrintKK could fulfil it. Remove that location from the product in Shopify.` });
-      else if (tagged !== expected) result.issues.push({ level: "warn", message: `${product.code} has no Studio fulfillment route on its Shopify draft yet. Update the draft to add it.` });
-      result.products.push(row);
+  }
+  for (const product of studioProducts.filter((p) => p.productGid).slice(0, 50)) {
+    const expected = routeFor(product);
+    // Status and route tag need only read_products.
+    const basic = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
+      product(id: $id) { id title status metafield(namespace: "${METAFIELD.namespace}", key: "${METAFIELD.key}") { value } }
+    }`, { id: product.productGid })).product);
+    if (!basic.ok || !basic.data) {
+      const error = basic.ok ? "Product not found in Shopify (it may have been deleted)." : basic.error;
+      result.products.push({ code: product.code, route: expected, tag: "unknown", status: null, ok: false, error: `Couldn't read this product: ${error}` });
+      result.issues.push({ level: "error", message: `${product.code}: couldn't read the product from Shopify, so its route tag and status are unknown (${error}).` });
+      continue;
     }
+    const p = basic.data;
+    const tagged = p.metafield?.value || null;
+    const tag = tagged === expected ? "tagged" : tagged ? "mismatch" : "missing";
+    // Stock locations need read_locations (location names) as well as read_inventory.
+    let locations = null;
+    let locationsError = null;
+    if (!canReadLocations || !s.has("read_inventory")) {
+      locationsError = `Not checked: needs ${["read_inventory", "read_locations"].filter((scope) => !s.has(scope)).join(" and ")}.`;
+    } else {
+      const stock = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
+        product(id: $id) { variants(first: 20) { nodes { inventoryItem { inventoryLevels(first: 10) { nodes { location { name isFulfillmentService fulfillmentService { serviceName } } } } } } } }
+      }`, { id: product.productGid })).product);
+      if (stock.ok) locations = [...new Set((stock.data?.variants?.nodes || []).flatMap((v) => v.inventoryItem?.inventoryLevels?.nodes || []).map((l) => l.location?.fulfillmentService?.serviceName || l.location?.name).filter(Boolean))];
+      else locationsError = `Couldn't read stock locations: ${stock.error}`;
+    }
+    // Which sales channels the product is published to (needs read_publications).
+    let channels = null;
+    if (s.has("read_publications")) {
+      const pub = await section(async () => (await shopify.graphql(env, fetchImpl, `query($id: ID!) {
+        product(id: $id) { resourcePublications(first: 20) { nodes { isPublished publication { name } } } }
+      }`, { id: product.productGid })).product?.resourcePublications?.nodes || []);
+      channels = pub.ok ? pub.data.filter((n) => n.isPublished).map((n) => n.publication?.name).filter(Boolean) : [`(couldn't read: ${pub.error})`];
+    }
+    const routedToPrintkk = (locations || []).some((name) => PRINTKK.test(name));
+    const row = { code: product.code, title: p.title, status: p.status, route: expected, metafieldRoute: tagged, tag, locations, locationsError, channels, ok: !routedToPrintkk && tag === "tagged" && p.status === "DRAFT" };
+    if (routedToPrintkk) result.issues.push({ level: "error", message: `${product.code} is stocked at a PrintKK location: PrintKK could fulfil it. Remove that location from the product in Shopify.` });
+    if (tag === "missing") result.issues.push({ level: "warn", message: `${product.code} has no Studio fulfillment route on its Shopify draft. Use "Tag Shopify drafts with their route".` });
+    if (tag === "mismatch") result.issues.push({ level: "warn", message: `${product.code} is tagged "${tagged}" in Shopify but the Studio expects "${expected}". Re-tag the drafts.` });
+    if (p.status !== "DRAFT") result.issues.push({ level: "warn", message: `${product.code} is ${p.status} in Shopify, not a draft.` });
+    result.products.push(row);
   }
   if (s.missingAudit.length) result.issues.push({ level: "warn", message: `Shopify app is missing ${s.missingAudit.join(", ")}: add these scopes to the "Iconic Studio" app to run the full audit.` });
   return result;
