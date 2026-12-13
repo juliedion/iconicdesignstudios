@@ -6,6 +6,8 @@ const pricing = require("./pricing");
 const { buildListing, flagMockup } = require("./listing");
 const shopify = require("./shopify-admin");
 const { diagnostics } = require("./shopify-diagnostics");
+// Required lazily: fulfillment-locations depends on fulfillment, which loads alongside this module.
+const assignNewDraft = (...args) => require("./fulfillment-locations").assignNewDraft(...args);
 const { routeFor } = require("./fulfillment");
 const { createYoycolClient, readCredentials } = require("./yoycol");
 
@@ -354,7 +356,9 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     await repo.saveShopifyMappings(id, product.id, product.variants.nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku) ?? null })), customized.fulfillment);
     await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
     await repo.markWorkflowDraft(id);
-    await send(response, existing ? 200 : 201, { product, updated: Boolean(existing), adminUrl: shopify.adminProductUrl(env, product.id) });
+    // Stock the draft at its provider's Shopify location and put it in that provider's shipping profile.
+    const fulfillmentAssignment = await assignNewDraft(env, fetchImpl, repo, { code: customized.code, name: customized.name, supplier_id: customized.supplier_id, fulfillment: customized.fulfillment, productGid: product.id });
+    await send(response, existing ? 200 : 201, { product, updated: Boolean(existing), adminUrl: shopify.adminProductUrl(env, product.id), fulfillmentAssignment });
     return true;
   }
 

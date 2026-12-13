@@ -8,6 +8,8 @@ const { handlePlacementApi } = require("./placements");
 const { reviewCustomized } = require("./quality");
 const market = require("./market");
 const fulfillment = require("./fulfillment");
+const locations = require("./fulfillment-locations");
+const shopifyAdmin = require("./shopify-admin");
 const { pricingContext } = require("./commerce");
 const { identityConcepts, sanitizeIdentity } = require("./identity");
 const { resolveSettings } = require("./pricing");
@@ -191,17 +193,56 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
   }
   if (route === "/fulfillment/shipping-plan") {
     const products = await studioShopifyProducts(db);
+    // Ships from the configured Yoycol location unless another is chosen.
+    const yoycolLocation = (await locations.getConfig(repo)).routes.yoycol?.locationId || null;
     if (method === "GET") {
-      await send(response, 200, { plan: fulfillment.shippingPlan(products, { locationId: url.searchParams.get("locationId") || null }) });
+      await send(response, 200, { plan: fulfillment.shippingPlan(products, { locationId: url.searchParams.get("locationId") || yoycolLocation }) });
       return true;
     }
     if (method === "POST") {
       const body = await readJson(request);
       if (body.confirm !== true) throw fail(400, "Confirm creating the Shopify shipping profile.");
-      const plan = fulfillment.shippingPlan(products, { locationId: body.locationId ? String(body.locationId) : null });
+      const plan = fulfillment.shippingPlan(products, { locationId: body.locationId ? String(body.locationId) : yoycolLocation });
       const profile = await fulfillment.applyShippingPlan(env, fetchImpl, plan);
+      // New Yoycol products are put in this profile automatically from now on.
+      await locations.setRouteProfile(repo, "yoycol", profile);
       await repo.logApproval("shopify_shipping", profile.id, "create_delivery_profile", "approved", null, { variants: plan.variants });
       await send(response, 201, { profile, plan });
+      return true;
+    }
+  }
+
+  // ---- Fulfillment locations: which Shopify location / shipping profile each provider uses ----
+  if (route === "/fulfillment/locations") {
+    if (method === "GET") {
+      const options = await locations.shopifyOptions(env, fetchImpl).catch((error) => ({ error: error.message, locations: [], profiles: [] }));
+      await send(response, 200, { config: await locations.getConfig(repo), labels: locations.ROUTE_LABELS, ...options });
+      return true;
+    }
+    if (method === "PUT") {
+      const config = await locations.saveConfig(env, fetchImpl, repo, await readJson(request));
+      await repo.logApproval("fulfillment_locations", "config", "save_locations", "approved", null, config);
+      await send(response, 200, { config });
+      return true;
+    }
+  }
+
+  // ---- Inventory location assignment: preview (GET) and approve all at once (POST) ----
+  if (route === "/fulfillment/inventory-plan") {
+    const products = await studioShopifyProducts(db);
+    const check = await shopifyAdmin.connectionCheck(env, fetchImpl);
+    const missingPermissions = ["write_inventory", "read_locations", "write_shipping"].filter((scope) => !shopifyAdmin.hasScope(check.grantedScopes, scope));
+    if (method === "GET") {
+      await send(response, 200, { ...(await locations.inventoryPlan(env, fetchImpl, repo, products)), missingPermissions });
+      return true;
+    }
+    if (method === "POST") {
+      const body = await readJson(request);
+      if (body.confirm !== true) throw fail(400, "Confirm the inventory location changes.");
+      if (missingPermissions.length) throw fail(403, `The Shopify app needs ${missingPermissions.join(", ")} before the Studio can move inventory.`);
+      const { results, plan } = await locations.applyInventoryPlan(env, fetchImpl, repo, products, String(body.hash || ""));
+      await repo.logApproval("shopify_inventory", "bulk", "reassign_inventory_locations", "approved", null, { hash: plan.hash, products: results.length, changes: plan.changes });
+      await send(response, 200, { results });
       return true;
     }
   }

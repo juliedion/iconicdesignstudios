@@ -12,6 +12,7 @@
   const chip = (status, text) => h("span", { class: `status ${STATUS_CLASS[status] || ""}`, text: text || status });
   const field = (label, control) => h("label", { class: "field" }, h("span", { text: label }), control);
   const shortName = (name) => String(name || "").split("|")[0].trim();
+  const local = { yoycolLocation: "" };
 
   // ---------- shared: quality panel ----------
   function qualityPanel(customizedId, review, { onChange } = {}) {
@@ -200,6 +201,73 @@
   }
 
   // ---------- Shipping & Fulfillment ----------
+  // Fulfillment locations (which Shopify location / shipping profile each provider uses) and the bulk inventory
+  // reassignment preview. Changes run only after "Approve" and use the exact previewed plan.
+  async function locationCards() {
+    let data;
+    try { data = await api("/fulfillment/locations"); }
+    catch (error) { return [h("div", { class: "panel-card stack" }, h("h3", { text: "Fulfillment locations" }), h("p", { class: "warn", text: error.message }))]; }
+    const usable = (data.locations || []).filter((l) => l.active && l.online && !l.app);
+    local.yoycolLocation = data.config.routes.yoycol?.locationId || "";
+    const selects = {};
+    const rows = Object.entries(data.labels).map(([route, label]) => {
+      const current = data.config.routes[route] || {};
+      const loc = h("select", {}, h("option", { value: "", text: "Not set" }), usable.map((l) => h("option", { value: l.id, text: l.name })));
+      loc.value = current.locationId || "";
+      const prof = h("select", {}, h("option", { value: "", text: "Don't change shipping profile" }), (data.profiles || []).map((p) => h("option", { value: p.id, text: `${p.name}${p.default ? " (default)" : ""}` })));
+      prof.value = current.profileId || "";
+      selects[route] = { loc, prof };
+      return h("tr", {}, h("td", { text: label }), h("td", {}, loc), h("td", {}, prof));
+    });
+    const save = h("button", { class: "btn btn-primary", type: "button", text: "Save locations", onclick: async () => {
+      const routes = {};
+      for (const [route, { loc, prof }] of Object.entries(selects)) if (loc.value) routes[route] = { locationId: loc.value, profileId: prof.value || null };
+      try { await api("/fulfillment/locations", { method: "PUT", body: JSON.stringify({ routes, suppliers: data.config.suppliers || {} }) }); toast("Fulfillment locations saved."); }
+      catch (error) { toast(error.message, true); }
+    } });
+    const apps = (data.locations || []).filter((l) => l.app);
+    const locationsCard = h("div", { class: "panel-card stack" }, h("h3", { text: "Fulfillment locations" }),
+      h("p", { class: "hint", text: "Choose the Shopify location each provider's products are stocked at, and the shipping profile they belong to. New Studio drafts are assigned automatically when they're created. App-managed locations such as PrintKK can't be chosen." }),
+      data.error ? h("p", { class: "warn", text: data.error }) : null,
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Provider", "Shopify location", "Shipping profile"].map((t) => h("th", { text: t })))), h("tbody", {}, rows))),
+      apps.length ? h("p", { class: "hint", text: `Not selectable (app-managed): ${apps.map((l) => `${l.name} (${l.app})`).join(", ")}.` }) : null,
+      Object.keys(data.config.suppliers || {}).length ? h("p", { class: "hint", text: `Supplier-specific locations: ${Object.entries(data.config.suppliers).map(([id, v]) => `${id} → ${v.locationName}`).join(", ")}.` }) : null,
+      save);
+
+    const out = h("div", { class: "stack" });
+    const preview = h("button", { class: "btn", type: "button", text: "Preview inventory changes (read-only)", onclick: async () => {
+      fill(out, h("p", { class: "loading", text: "Reading each product's stock locations from Shopify…" }));
+      try {
+        const plan = await api("/fulfillment/inventory-plan");
+        const actionable = plan.rows.filter((r) => !r.blocked.length && r.changes);
+        const approve = h("button", { class: "btn btn-primary", type: "button", text: `Approve all ${actionable.length} product(s)`, disabled: !actionable.length || plan.missingPermissions.length > 0, onclick: async () => {
+          if (!window.confirm(`Apply ${plan.changes} inventory and shipping-profile change(s) to ${actionable.length} Shopify product(s)?\n\nOnly stock locations and shipping profiles change. Nothing is published, priced or ordered.`)) return;
+          approve.disabled = true;
+          try { const r = await api("/fulfillment/inventory-plan", { method: "POST", body: JSON.stringify({ confirm: true, hash: plan.hash }) }); toast(`Updated ${r.results.filter((x) => x.changed).length} product(s).`); preview.click(); }
+          catch (error) { toast(error.message, true); approve.disabled = false; }
+        } });
+        const describe = (v) => [v.activate.length ? `add ${v.activate.map((l) => l.name).join(", ")}` : null, v.deactivate.length ? `remove ${v.deactivate.map((l) => l.name).join(", ")}` : null, v.joinProfile ? "move to shipping profile" : null].filter(Boolean).join(" · ") || "no change";
+        fill(out,
+          plan.missingPermissions.length ? h("p", { class: "warn", text: `The Shopify app needs ${plan.missingPermissions.join(", ")} before these changes can be applied. The preview still works.` }) : null,
+          h("p", { class: "hint", text: `${plan.rows.length} product(s) · ${plan.readyCount} already correct (ready to publish) · ${plan.changes} change(s) to approve.` }),
+          h("div", { class: "table-wrap" }, h("table", {},
+            h("thead", {}, h("tr", {}, ["Product", "Provider", "Stocked at now", "Target", "Changes", "Status"].map((t) => h("th", { text: t })))),
+            h("tbody", {}, plan.rows.map((r) => h("tr", {},
+              h("td", { text: `${r.code}${r.title ? ` · ${r.title}` : ""}` }),
+              h("td", { text: r.route }),
+              h("td", { text: [...new Set(r.variants.flatMap((v) => v.currently))].join(", ") || "none" }),
+              h("td", { text: `${r.target || "not set"}${r.profile ? ` · ${r.profile}` : ""}` }),
+              h("td", { text: r.variants.length ? [...new Set(r.variants.map(describe))].join("; ") : "—" }),
+              h("td", {}, chip(r.ready ? "pass" : r.blocked.length ? "fail" : "warn", r.ready ? "ready" : r.blocked.length ? "blocked" : "needs approval"), r.blocked.length ? ` ${r.blocked.join(" ")}` : "", r.warnings ? ` ${r.warnings.join(" ")}` : "")))))),
+          approve);
+      } catch (error) { fill(out, h("p", { class: "warn", text: error.message })); }
+    } });
+    const inventoryCard = h("div", { class: "panel-card stack" }, h("h3", { text: "Inventory locations" }),
+      h("p", { class: "hint", text: "Checks every Studio product against its provider's location and shipping profile, and lists exactly what would change. One approval applies them all. Physical stock is never removed automatically; untracked made-to-order items can move freely. A product is ready to publish only when this shows it as ready." }),
+      preview, out);
+    return [locationsCard, inventoryCard];
+  }
+
   async function renderFulfillment() {
     const root = $("#fulfillment-root");
     fill(root, h("div", { class: "loading", text: "Loading…" }));
@@ -257,6 +325,7 @@
       try {
         const a = await api("/fulfillment/audit");
         if (a.locations?.ok) fill(shipFrom, h("option", { value: "", text: "Choose a ship-from location" }), a.locations.data.filter((l) => l.isActive && !l.isFulfillmentService).map((l) => h("option", { value: l.id, text: l.name })));
+        if (a.locations?.ok && local.yoycolLocation && !shipFrom.value) { shipFrom.value = local.yoycolLocation; showPlan(); }
         fill(auditOut,
           a.scopes.missing.length ? h("p", { class: "warn", text: `The Shopify app needs these extra read permissions for a full audit: ${a.scopes.missing.join(", ")}. In the Shopify Dev Dashboard, open "Iconic Studio" → Versions → add the scopes, release, then approve the update in your store.` }) : null,
           a.issues.map((i) => h("p", { class: i.level === "error" ? "bad" : i.level === "warn" ? "warn" : "hint", text: i.message })),
@@ -302,6 +371,7 @@
           try { const r = await api("/fulfillment/tag-drafts", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast(`Tagged ${r.tagged.length} draft(s).`); }
           catch (error) { toast(error.message, true); }
         } }) : null),
+      await locationCards(),
       h("div", { class: "panel-card stack" }, h("h3", { text: "Local delivery" }),
         h("label", { class: "field check-field" }, ldEnabled, h("span", { text: "I offer local delivery" })),
         h("div", { class: "form-grid" }, field("ZIP codes", ldZips), field("Delivery fee ($)", ldFee), field("Notes", ldNotes)),

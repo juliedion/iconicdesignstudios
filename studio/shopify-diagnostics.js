@@ -16,6 +16,7 @@ const PERMISSIONS = [
   { scope: "read_shipping", purpose: "Read shipping profiles (audit)" },
   { scope: "write_shipping", purpose: "Create the free-shipping profile (only when you approve)" },
   { scope: "read_inventory", purpose: "Check where products are stocked" },
+  { scope: "write_inventory", purpose: "Stock products at their provider's location (bulk changes only when you approve)" },
   { scope: "read_locations", purpose: "Read location names (read_markets_home also works)" },
   { scope: "read_publications", purpose: "Check which sales channels products are on" }
 ];
