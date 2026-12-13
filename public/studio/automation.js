@@ -262,7 +262,13 @@
           a.issues.map((i) => h("p", { class: i.level === "error" ? "bad" : i.level === "warn" ? "warn" : "hint", text: i.message })),
           a.profiles?.ok ? h("div", {}, h("strong", { class: "small", text: "Shipping profiles" }), h("ul", { class: "plain-list" }, a.profiles.data.map((p) => h("li", { class: "small", text: `${p.name}${p.default ? " (default)" : ""} · ${p.productVariantsCount?.count ?? "?"} variants · ${p.activeMethodDefinitionsCount} rates` })))) : a.profiles ? h("p", { class: "warn", text: a.profiles.error }) : null,
           a.locations?.ok ? h("div", {}, h("strong", { class: "small", text: "Locations & fulfillment services" }), h("ul", { class: "plain-list" }, a.locations.data.map((l) => h("li", { class: "small", text: `${l.name}${l.isFulfillmentService ? ` · fulfillment service: ${l.fulfillmentService?.serviceName || "app"}` : ""}${l.isActive ? "" : " (inactive)"}` })))) : null,
-          h("p", { class: "hint", text: `Permissions granted to the app: ${a.scopes.granted.join(", ") || "none"}. Fresh token carries: ${a.scopes.token?.join(", ") || "(not reported)"}.` }),
+          a.connection ? h("p", { class: "hint", text: `Connected to ${a.connection.store || "?"} (${a.connection.storeName || "?"}) as app "${a.connection.app || "?"}"${a.connection.appHandle ? ` (${a.connection.appHandle})` : ""} · API ${a.connection.apiVersion}${a.connection.storeMatches ? "" : ` · configured store: ${a.connection.configuredStore}`}` }) : null,
+          h("div", {}, h("strong", { class: "small", text: "Permissions" }), h("ul", { class: "plain-list" },
+            h("li", { class: "small", text: `Granted to this store's installation: ${a.scopes.granted.join(", ") || "none"}` }),
+            h("li", { class: "small", text: `Carried by a freshly issued token: ${a.scopes.token?.join(", ") || "(Shopify didn't report scopes)"}` }),
+            a.scopes.onlyInstalled?.length ? h("li", { class: "small", text: `Installed but not on the token: ${a.scopes.onlyInstalled.join(", ")}` }) : null,
+            a.scopes.onlyInToken?.length ? h("li", { class: "small", text: `On the token but not installed: ${a.scopes.onlyInToken.join(", ")}` }) : null,
+            a.scopes.locationTest ? h("li", { class: "small" }, chip(a.scopes.locationTest.ok ? "pass" : "warn"), ` Location access test: ${a.scopes.locationTest.message}`) : null)),
           a.products.length ? h("div", {}, h("strong", { class: "small", text: "Studio products in Shopify" }), h("ul", { class: "plain-list" }, a.products.map((p) => {
             const tagText = { tagged: `route ${p.route} (tagged)`, missing: `route ${p.route} expected · not tagged in Shopify`, mismatch: `tagged "${p.metafieldRoute}" · Studio expects ${p.route}`, unknown: `route ${p.route} expected · tag unknown (Shopify read failed)` }[p.tag] || `route ${p.route}`;
             const stock = p.locations ? `stocked at: ${p.locations.join(", ") || "none"}` : p.locationsError || "";

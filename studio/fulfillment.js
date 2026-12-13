@@ -57,7 +57,7 @@ async function scopes(env, fetchImpl) {
   const check = await shopify.connectionCheck(env, fetchImpl);
   const granted = new Set(check.grantedScopes);
   const has = (s) => granted.has(s) || (s.startsWith("read_") && granted.has(s.replace("read_", "write_")));
-  return { granted: check.grantedScopes, has, missingAudit: AUDIT_SCOPES.filter((s) => !has(s)), missingShipping: SHIPPING_SCOPES.filter((s) => !has(s)) };
+  return { check, granted: check.grantedScopes, has, missingAudit: AUDIT_SCOPES.filter((s) => !has(s)), missingShipping: SHIPPING_SCOPES.filter((s) => !has(s)) };
 }
 
 async function section(fn) {
@@ -71,7 +71,7 @@ async function audit(env, fetchImpl, studioProducts) {
   shopify.clearToken(env); // always audit with a freshly issued token, so newly released scopes apply
   const s = await scopes(env, fetchImpl);
   const result = {
-    scopes: { granted: s.granted, token: shopify.tokenScopes(env), missing: s.missingAudit, missingForShippingSetup: s.missingShipping },
+    scopes: { granted: s.granted, token: s.check.tokenScopes || [], missing: s.missingAudit, missingForShippingSetup: s.missingShipping },
     profiles: null, locations: null, products: [], issues: []
   };
   if (s.has("read_shipping")) {
@@ -79,7 +79,29 @@ async function audit(env, fetchImpl, studioProducts) {
       deliveryProfiles(first: 20) { nodes { id name default activeMethodDefinitionsCount zoneCountryCount productVariantsCount { count } } }
     }`)).deliveryProfiles.nodes);
   }
-  const canReadLocations = s.has("read_locations");
+  // Shopify accepts read_locations or read_markets_home for location names. Rather than trust scope names alone,
+  // test the real permission with a one-location read and report exactly what Shopify said.
+  const locationProbe = await section(async () => (await shopify.graphql(env, fetchImpl, "query { locations(first: 1) { nodes { name } } }")).locations.nodes.length);
+  const canReadLocations = s.has("read_locations") || s.has("read_markets_home") || locationProbe.ok;
+  if (canReadLocations) s.missingAudit = s.missingAudit.filter((scope) => scope !== "read_locations");
+  result.scopes.missing = s.missingAudit;
+  const tokenList = result.scopes.token;
+  result.scopes.onlyInstalled = s.granted.filter((scope) => !tokenList.includes(scope));
+  result.scopes.onlyInToken = tokenList.filter((scope) => !s.granted.includes(scope));
+  result.scopes.locationTest = locationProbe.ok ? { ok: true, message: "Shopify allowed a test read of your locations." } : { ok: false, message: locationProbe.error };
+  const c = s.check;
+  result.connection = {
+    store: c.shop?.myshopifyDomain || null, storeName: c.shop?.name || null, configuredStore: c.configuredDomain,
+    storeMatches: Boolean(c.shop?.myshopifyDomain) && c.shop.myshopifyDomain === c.configuredDomain,
+    app: c.app, appHandle: c.appHandle, apiVersion: c.apiVersion
+  };
+  if (!result.connection.storeMatches) result.issues.push({ level: "error", message: `The Studio is configured for ${c.configuredDomain} but Shopify answered as ${c.shop?.myshopifyDomain || "an unknown store"}. Check SHOPIFY_STORE_DOMAIN in Vercel.` });
+  if (!canReadLocations) {
+    const inToken = tokenList.includes("read_locations") || tokenList.includes("read_markets_home");
+    result.issues.push({ level: "warn", message: inToken
+      ? "The new token lists read_locations, but Shopify still refused a test read of your locations. Shopify's answer is shown under Permissions."
+      : `Shopify has not granted read_locations to the "${c.app || "Studio"}" app on ${c.shop?.myshopifyDomain || "this store"}: it's missing from both the installation and a freshly issued token. Adding a scope to an app version doesn't grant it until the store accepts the update. In Shopify admin → Settings → Apps → ${c.app || "the app"}, look for a prompt to review and approve updated permissions. If there's none, the released version may not be the one installed (check the app's Versions page for which version is active).` });
+  }
   if (canReadLocations) {
     result.locations = await section(async () => (await shopify.graphql(env, fetchImpl, `query {
       locations(first: 50, includeLegacy: true, includeInactive: true) { nodes { id name isActive isFulfillmentService fulfillmentService { serviceName handle } } }

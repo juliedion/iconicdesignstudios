@@ -96,7 +96,7 @@ async function shopInfo(env, fetchImpl) {
 async function connectionCheck(env, fetchImpl) {
   const data = await graphql(env, fetchImpl, `query {
     shop { name myshopifyDomain currencyCode plan { displayName } }
-    currentAppInstallation { launchUrl app { title embedded } accessScopes { handle } }
+    currentAppInstallation { launchUrl app { id handle title embedded } accessScopes { handle } }
   }`);
   const granted = (data.currentAppInstallation?.accessScopes || []).map((scope) => scope.handle);
   // A token issued before a new app version was released keeps the old scopes for up to 24 h.
@@ -109,10 +109,16 @@ async function connectionCheck(env, fetchImpl) {
   return {
     shop: data.shop,
     app: data.currentAppInstallation?.app?.title || null,
+    appHandle: data.currentAppInstallation?.app?.handle || null,
+    appId: data.currentAppInstallation?.app?.id || null,
+    apiVersion: adminConfig(env).apiVersion,
+    configuredDomain: adminConfig(env).domain,
     // The Studio is hosted on Vercel and refuses to be framed, so the app must NOT be embedded in Shopify admin.
     embedded: data.currentAppInstallation?.app?.embedded ?? null,
     launchUrl: data.currentAppInstallation?.launchUrl || null,
     grantedScopes: granted,
+    // Scopes on the token that made this request (captured before any refresh below drops it).
+    tokenScopes,
     missingScopes: REQUIRED_SCOPES.filter((scope) => !has(scope))
   };
 }
