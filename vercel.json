@@ -16,6 +16,14 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/library",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/studio/suppliers",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/studio/selections",
       "destination": "/studio/index.html"
     },
