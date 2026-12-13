@@ -228,7 +228,7 @@ async function removeTestProduct(env, fetchImpl) {
   return { removed: true, productId: data.productDelete.deletedProductId };
 }
 
-async function handleProductionChecks({ request, route, method, env, fetchImpl, repo, send, readJson, response }) {
+async function handleProductionChecks({ request, route, method, env, fetchImpl, db, repo, send, readJson, response }) {
   if (!route.startsWith("/checks/")) return false;
   if (method !== "POST") throw new CheckError(405, "Method not allowed.");
   const body = await readJson(request);
@@ -237,7 +237,10 @@ async function handleProductionChecks({ request, route, method, env, fetchImpl, 
   if (route === "/checks/blob") result = await blobCheck(env, fetchImpl);
   else if (route === "/checks/shopify-images") result = await shopifyImageCheck(env, fetchImpl);
   else if (route === "/checks/shopify-images/remove") result = await removeTestProduct(env, fetchImpl);
-  else return false;
+  else if (route.startsWith("/checks/personalization/")) {
+    result = await require("./personalization-checks").handlePersonalizationChecks({ route, env, fetchImpl, db, repo, body });
+    if (!result) return false;
+  } else return false;
   await repo.logApproval("production_check", route.replace("/checks/", ""), "run", "approved", null, { ok: result.ok ?? result.removed });
   await send(response, 200, result);
   return true;

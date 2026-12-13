@@ -184,8 +184,11 @@ async function listingContext(env, fetchImpl, repo, customized, prices) {
   const costBySku = new Map(variants.map((v) => [v.sku, (costStatus.get(String(v.id))?.verified ?? Boolean(v.cost_verified)) && v.base_cost !== null ? Number(v.base_cost) : null]));
   for (const variant of generated.variants) variant.verifiedCost = costBySku.get(variant.supplierSku) || null;
   const overrides = saved.overrides || {};
+  // Paid personalization: a "Personalization" option whose values carry the charge in the variant price.
+  const levels = repo.personalizationLevels ? await repo.personalizationLevels(customized.id) : [];
+  const withLevels = levels.length ? require("./personalization-service").applyLevels(generated, levels) : generated;
   const listing = {
-    ...generated,
+    ...withLevels,
     title: overrides.title || generated.title,
     descriptionHtml: overrides.descriptionHtml || generated.descriptionHtml,
     seoTitle: overrides.seoTitle || generated.seoTitle,
@@ -381,8 +384,11 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     for (const title of listing.collections) collectionIds.push((await shopify.ensureCollection(env, fetchImpl, title)).id);
     listing.fulfillmentRoute = routeFor(customized);
     const product = await shopify.upsertDraftProduct(env, fetchImpl, listing, { productId: existing?.shopify_product_gid || null, collectionIds });
-    const bySku = new Map(listing.variants.map((variant) => [variant.sku, variant.supplierVariantId]));
-    await repo.saveShopifyMappings(id, product.id, product.variants.nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku) ?? null })), customized.fulfillment);
+    const bySku = new Map(listing.variants.map((variant) => [variant.sku, variant]));
+    // productSet returns the first 100 variants; personalization levels can make more, so read them all.
+    const nodes = listing.variants.length > product.variants.nodes.length ? await shopify.allVariants(env, fetchImpl, product.id) : product.variants.nodes;
+    await repo.saveShopifyMappings(id, product.id, nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku)?.supplierVariantId ?? null, level: bySku.get(node.sku)?.personalizationLevel || null })), customized.fulfillment);
+    if (listing.personalizationLevels && repo.markPersonalizationSynced) await repo.markPersonalizationSynced(id, listing.personalizationLevels.map((l) => l.label));
     await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
     await repo.markWorkflowDraft(id);
     // Stock the draft at its provider's Shopify location and put it in that provider's shipping profile.

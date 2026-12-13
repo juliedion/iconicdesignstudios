@@ -26,7 +26,7 @@ function mock(installed, { active = 0, draft = 6, name = "Iconic Design Studios"
 }
 
 const env = { SHOPIFY_STORE_DOMAIN: "iconicdesignstudios.myshopify.com", SHOPIFY_ADMIN_CLIENT_ID: "c", SHOPIFY_ADMIN_CLIENT_SECRET: "s" };
-const ALL = ["write_products", "write_files", "write_shipping", "write_inventory", "read_locations", "read_publications", "write_legal_policies"];
+const ALL = ["write_products", "write_files", "write_shipping", "write_inventory", "read_locations", "read_publications", "write_legal_policies", "read_orders", "write_draft_orders"];
 
 test("readiness groups tasks by status, links to the exact Shopify settings, and never writes", async (t) => {
   shopify.clearToken(env);

@@ -219,6 +219,7 @@ async function fetchToStorage(env, { kind, url, maxBytes = MAX_FILE_BYTES, fetch
 
 module.exports = {
   ALLOWED_TYPES,
+  localRoot,
   MAX_FILE_BYTES,
   StorageError,
   storageMode,

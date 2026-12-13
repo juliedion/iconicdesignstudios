@@ -1,0 +1,750 @@
+"use strict";
+
+// Iconic Design Studios — personalization (window.IconicPersonalize).
+// Shared by the storefront customizer and the Studio (production files, template preview):
+//   • renderArea(): draws one personalization area (text, monograms, jersey lettering, photos, logos) on canvas.
+//   • secureUpload(): encrypts a file in the browser (AES-256-GCM, a new key per file) and uploads only ciphertext.
+//   • pngWithDpi(), pdfFromCanvas(), svgForArea(): production file formats at real print size.
+//   • open(): the customer customizer (desktop, tablet and phone). Prices always come from the server.
+(() => {
+  const API = "/api/personalize";
+  const FONT_WEIGHTS = { "Archivo Black": "400", "Alfa Slab One": "400", "Bebas Neue": "400", "Graduate": "400", "DM Serif Display": "400", "Yellowtail": "400", "Great Vibes": "400", "Pinyon Script": "400" };
+  const loadedFonts = new Map();
+  const loadedScripts = new Map();
+
+  // ---------- small helpers ----------
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
+      else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : String(value));
+    }
+    for (const child of children.flat()) if (child !== null && child !== undefined && child !== false) node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    return node;
+  }
+  const put = (node, ...kids) => { node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false && k !== "")); return node; };
+  const money = (n) => `$${Number(n || 0).toFixed(2)}`;
+  const kindOf = (field) => ({ first_name: "text", last_name: "text", initials: "text", monogram: "text", custom_text: "text", message: "text", jersey_number: "number", birth_year: "year", date: "date", font: "font", text_color: "color", design_choice: "choice", image_choice: "choice", dropdown: "choice", radio: "choice", swatches: "choice", checkbox: "boolean", photo_upload: "upload", logo_upload: "upload", artwork_upload: "upload" })[field.type];
+  const filled = (v) => v !== undefined && v !== null && v !== "" && v !== false;
+  function formatDate(iso) {
+    const d = new Date(`${iso}T00:00:00Z`);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }
+  function loadScript(src) {
+    if (!loadedScripts.has(src)) loadedScripts.set(src, new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src; s.defer = true; s.onload = resolve; s.onerror = () => reject(new Error(`Couldn't load ${src}`));
+      document.head.append(s);
+    }));
+    return loadedScripts.get(src);
+  }
+  // Google Fonts (free, open licenses that allow embedding and outlining).
+  function ensureFont(family) {
+    if (!family) return Promise.resolve();
+    if (!loadedFonts.has(family)) {
+      const weight = FONT_WEIGHTS[family] || "700";
+      const href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, "+")}:wght@${weight === "400" ? "400" : "400;700"}&display=swap`;
+      if (!document.querySelector(`link[data-font="${family}"]`)) document.head.append(el("link", { rel: "stylesheet", href, "data-font": family }));
+      loadedFonts.set(family, document.fonts.load(`${weight} 48px "${family}"`).catch(() => null).then(() => document.fonts.load(`${weight} 48px "${family}"`)).catch(() => null));
+    }
+    return loadedFonts.get(family);
+  }
+  const loadImage = (src, cors = true) => new Promise((resolve, reject) => {
+    const img = new Image();
+    if (cors && /^https?:/i.test(src) && !src.startsWith(location.origin)) img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Couldn't load that image."));
+    img.src = src;
+  });
+
+  // ---------- renderer ----------
+  // Fields that style an area: the area's own font/color field, else a template-wide one, else the area default.
+  function styleFor(template, area, values) {
+    const pick = (type) => template.fields.find((f) => f.type === type && f.area === area.id && filled(values[f.id])) || template.fields.find((f) => f.type === type && !f.area && filled(values[f.id]));
+    const fontField = pick("font");
+    const colorField = pick("text_color");
+    const color = colorField ? (colorField.options.find((o) => o.value === values[colorField.id])?.hex || values[colorField.id]) : area.defaults?.color;
+    return { font: fontField ? values[fontField.id] : area.defaults?.font || "Montserrat", color: /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#1B3F66" };
+  }
+  function areaContent(template, area, values, images) {
+    const texts = [];
+    const pictures = [];
+    for (const f of template.fields) {
+      if (f.area !== area.id || !filled(values[f.id])) continue;
+      const kind = kindOf(f);
+      if (["text", "number", "year"].includes(kind)) texts.push({ field: f, value: String(values[f.id]) });
+      else if (kind === "date") texts.push({ field: f, value: formatDate(values[f.id]) });
+      else if (kind === "upload" && images?.[f.id]) pictures.push({ field: f, image: images[f.id] });
+      else if (kind === "choice") {
+        const option = f.options?.find((o) => o.value === values[f.id]);
+        if (option?.imageUrl && images?.[`${f.id}:${option.value}`]) pictures.push({ field: f, image: images[`${f.id}:${option.value}`] });
+      }
+    }
+    return { texts, pictures };
+  }
+
+  function fitFont(ctx, text, family, maxWidth, maxSize, weight) {
+    let size = maxSize;
+    ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
+    const w = ctx.measureText(text).width;
+    if (w > maxWidth) size = Math.max(6, Math.floor(size * (maxWidth / w)));
+    ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
+    return size;
+  }
+  function drawArc(ctx, text, cx, cy, radius, size, family, weight) {
+    ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
+    const chars = [...text];
+    const widths = chars.map((c) => ctx.measureText(c).width);
+    const total = widths.reduce((a, b) => a + b, 0) + size * 0.04 * (chars.length - 1);
+    let angle = -total / radius / 2 - Math.PI / 2;
+    for (let i = 0; i < chars.length; i += 1) {
+      const a = angle + widths[i] / 2 / radius;
+      ctx.save();
+      ctx.translate(cx + radius * Math.cos(a), cy + radius * Math.sin(a));
+      ctx.rotate(a + Math.PI / 2);
+      ctx.fillText(chars[i], 0, 0);
+      ctx.restore();
+      angle += (widths[i] + size * 0.04) / radius;
+    }
+  }
+  function drawContain(ctx, image, x, y, w, h) {
+    const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height;
+    const k = Math.min(w / iw, h / ih);
+    ctx.drawImage(image, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+  }
+
+  // Renders one area to a transparent canvas at `pxPerInch` (preview: small; production: the area's DPI).
+  async function renderArea(template, area, values, images = {}, { pxPerInch = 100, layout = null, guides = false } = {}) {
+    const W = Math.max(1, Math.round(area.widthIn * pxPerInch));
+    const H = Math.max(1, Math.round(area.heightIn * pxPerInch));
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    const { font, color } = styleFor(template, area, values);
+    await ensureFont(font);
+    const weight = FONT_WEIGHTS[font] || "700";
+    const { texts, pictures } = areaContent(template, area, values, images);
+    ctx.save();
+    if (layout) {
+      ctx.translate(W / 2 + layout.x * W, H / 2 + layout.y * H);
+      ctx.rotate(((layout.rotation || 0) * Math.PI) / 180);
+      ctx.scale(layout.scale || 1, layout.scale || 1);
+      ctx.translate(-W / 2, -H / 2);
+    }
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const pad = Math.min(W, H) * 0.04;
+    const lines = texts.flatMap((t) => t.value.split("\n").map((line) => ({ ...t, value: line })));
+    if (area.layout === "monogram" && lines.length) {
+      const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
+      const letters = [...m.value.replace(/\s/g, "")];
+      if (letters.length === 3) {
+        // Classic three-letter monogram: larger center letter, measured so letters never overlap and always fit.
+        const measure = (text, size) => { ctx.font = `${weight} ${size}px "${font}", Georgia, serif`; return ctx.measureText(text).width; };
+        let big = H * 0.82;
+        const layout = (b) => { const sm = b * 0.66; const gap = b * 0.06; const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
+        let m = layout(big);
+        if (m.total > W - pad * 2) { big *= (W - pad * 2) / m.total; m = layout(big); }
+        const left = W / 2 - m.total / 2;
+        ctx.textAlign = "left";
+        ctx.font = `${weight} ${m.sm}px "${font}", Georgia, serif`;
+        ctx.fillText(letters[0], left, H / 2);
+        ctx.fillText(letters[2], left + m.wl + m.gap + m.wm + m.gap, H / 2);
+        ctx.font = `${weight} ${big}px "${font}", Georgia, serif`;
+        ctx.fillText(letters[1], left + m.wl + m.gap, H / 2);
+        ctx.textAlign = "center";
+      } else {
+        fitFont(ctx, letters.join(""), font, W - pad * 2, H * 0.8, weight);
+        ctx.fillText(letters.join(""), W / 2, H / 2);
+      }
+    } else if (area.layout === "jersey") {
+      const number = lines.find((l) => l.field.type === "jersey_number");
+      const rest = lines.filter((l) => l !== number);
+      const nameH = rest.length ? H * 0.22 : 0;
+      rest.forEach((l, i) => {
+        const size = fitFont(ctx, l.value, font, W * 0.9, nameH * 0.8 / rest.length, weight);
+        if (i === 0 && l.value.length > 3) drawArc(ctx, l.value, W / 2, H * 1.6, H * 1.6 - nameH * 0.55, size, font, weight);
+        else ctx.fillText(l.value, W / 2, nameH * (i + 0.5) / rest.length);
+      });
+      if (number) {
+        fitFont(ctx, number.value, font, W * 0.86, (H - nameH) * 0.92, weight);
+        ctx.fillText(number.value, W / 2, nameH + (H - nameH) / 2);
+      }
+    } else {
+      const photoShare = pictures.length ? (lines.length ? 0.72 : 1) : 0;
+      const top = pad;
+      if (pictures.length) {
+        const ph = (H - pad * 2) * photoShare;
+        const each = (W - pad * 2) / pictures.length;
+        pictures.forEach((p, i) => drawContain(ctx, p.image, pad + i * each, top, each, ph - (lines.length ? pad : 0)));
+      }
+      if (lines.length) {
+        const y0 = pictures.length ? top + (H - pad * 2) * photoShare : pad;
+        const avail = H - pad - y0;
+        const arcFirst = area.layout === "arc" && !pictures.length && lines[0].value.length > 2;
+        const lineH = avail / (lines.length + (arcFirst ? 0.6 : 0));
+        let y = y0;
+        lines.forEach((l, i) => {
+          const share = i === 0 && lines.length > 1 ? 1.25 : 0.9;
+          if (i === 0 && arcFirst) {
+            const size = fitFont(ctx, l.value, font, W * 0.78, lineH * 1.2, weight);
+            drawArc(ctx, l.value, W / 2, y + W * 0.9, W * 0.9 - size * 0.6, size, font, weight);
+            y += lineH * 1.6;
+            return;
+          }
+          fitFont(ctx, l.value, font, W - pad * 2, lineH * 0.78 * share, weight);
+          ctx.fillText(l.value, W / 2, y + lineH / 2);
+          y += lineH;
+        });
+      }
+    }
+    ctx.restore();
+    if (guides) {
+      ctx.save();
+      ctx.setLineDash([Math.max(4, W / 80), Math.max(4, W / 80)]);
+      ctx.strokeStyle = "rgba(224,9,122,.55)";
+      ctx.lineWidth = Math.max(1, W / 400);
+      ctx.strokeRect(1, 1, W - 2, H - 2);
+      ctx.restore();
+    }
+    return canvas;
+  }
+
+  // ---------- encryption & upload ----------
+  const b64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  async function encrypt(blob) {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, await blob.arrayBuffer()));
+    const out = { sealed, key: b64(raw), iv: b64(iv) };
+    raw.fill(0);
+    return out;
+  }
+  async function decrypt(sealed, keyB64, ivB64) {
+    const key = await crypto.subtle.importKey("raw", unb64(keyB64), "AES-GCM", false, ["decrypt"]);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(ivB64) }, key, sealed));
+  }
+  async function jsonFetch(url, options = {}) {
+    const res = await fetch(url, { credentials: "same-origin", ...options, headers: { ...(options.body && !(options.body instanceof Blob) && !(options.body instanceof Uint8Array) ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, details: data.details });
+    return data;
+  }
+  // storage: "blob" (private Vercel Blob, presigned direct upload) or "local" (development).
+  async function secureUpload(blob, { base, storage, prefix, finalize, body = {} }) {
+    const { sealed, key, iv } = await encrypt(blob);
+    let source;
+    if (storage === "blob") {
+      await loadScript("/studio/vendor/blob-upload.js");
+      const uploaded = await window.VercelBlob.uploadPresigned(`customer/${prefix}/${crypto.randomUUID()}.bin`, new Blob([sealed], { type: "application/octet-stream" }), {
+        access: "private", handleUploadUrl: `${base}/upload-token`, contentType: "application/octet-stream", multipart: sealed.length > 8 * 1024 * 1024
+      });
+      source = { url: uploaded.url };
+    } else {
+      const { key: localKey } = await jsonFetch(`${base}/upload-local`, { method: "POST", body: sealed, headers: { "Content-Type": "application/octet-stream" } });
+      source = { localKey };
+    }
+    return jsonFetch(finalize, { method: "POST", body: JSON.stringify({ ...body, source, key, iv, fileName: body.fileName || blob.name || "file" }) });
+  }
+
+  // ---------- production formats ----------
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n += 1) { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (bytes) => { let c = 0xffffffff; for (const b of bytes) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const canvasBlob = (canvas, type = "image/png", q) => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't create the image."))), type, q));
+  // PNG with a pHYs chunk so design software opens it at the right print size.
+  async function pngWithDpi(canvas, dpi) {
+    const png = new Uint8Array(await (await canvasBlob(canvas)).arrayBuffer());
+    const ppm = Math.round(dpi / 0.0254);
+    const chunk = new Uint8Array(21);
+    const view = new DataView(chunk.buffer);
+    view.setUint32(0, 9); chunk.set([0x70, 0x48, 0x59, 0x73], 4); view.setUint32(8, ppm); view.setUint32(12, ppm); chunk[16] = 1;
+    view.setUint32(17, crc32(chunk.subarray(4, 17)));
+    const at = 8 + 25; // after the signature and IHDR
+    const out = new Uint8Array(png.length + chunk.length);
+    out.set(png.subarray(0, at)); out.set(chunk, at); out.set(png.subarray(at), at + chunk.length);
+    return new Blob([out], { type: "image/png" });
+  }
+  async function deflate(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  // One-page PDF at the area's real size, the artwork as a lossless image with its transparency (SMask).
+  async function pdfFromCanvas(canvas, widthIn, heightIn, { title = "Production file" } = {}) {
+    const { width: w, height: h } = canvas;
+    const rgba = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+    const rgb = new Uint8Array(w * h * 3);
+    const alpha = new Uint8Array(w * h);
+    for (let i = 0, j = 0; i < w * h; i += 1, j += 4) { rgb[i * 3] = rgba[j]; rgb[i * 3 + 1] = rgba[j + 1]; rgb[i * 3 + 2] = rgba[j + 2]; alpha[i] = rgba[j + 3]; }
+    const [rgbZ, alphaZ] = await Promise.all([deflate(rgb), deflate(alpha)]);
+    const pw = (widthIn * 72).toFixed(2), ph = (heightIn * 72).toFixed(2);
+    const enc = new TextEncoder();
+    const parts = [];
+    const offsets = [];
+    let length = 0;
+    const push = (chunk) => { const bytes = typeof chunk === "string" ? enc.encode(chunk) : chunk; parts.push(bytes); length += bytes.length; };
+    const obj = (n, head, stream) => { offsets[n] = length; push(`${n} 0 obj\n${head}\n`); if (stream) { push("stream\n"); push(stream); push("\nendstream\n"); } push("endobj\n"); };
+    push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    const content = enc.encode(`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`);
+    obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /TrimBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 6 0 R >>`);
+    obj(4, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask 5 0 R /Length ${rgbZ.length} >>`, rgbZ);
+    obj(5, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${alphaZ.length} >>`, alphaZ);
+    obj(6, `<< /Length ${content.length} >>`, content);
+    obj(7, `<< /Title (${String(title).replace(/[()\\]/g, "")}) /Producer (Iconic Design Studios) >>`);
+    const xref = length;
+    push(`xref\n0 8\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(parts, { type: "application/pdf" });
+  }
+  // Text-only areas as SVG at real size. Fonts are referenced by name (free Google Fonts), not embedded.
+  function svgForArea(template, area, values) {
+    const { texts } = areaContent(template, area, values, {});
+    // Only areas made purely of text: an area with an uploaded image or a picture choice needs the PNG/PDF.
+    const hasPicture = template.fields.some((f) => f.area === area.id && filled(values[f.id]) && (kindOf(f) === "upload" || f.options?.some((o) => o.value === values[f.id] && o.imageUrl)));
+    if (hasPicture || !texts.length) return null;
+    const { font, color } = styleFor(template, area, values);
+    const W = area.widthIn * 96, H = area.heightIn * 96;
+    const lines = texts.flatMap((t) => t.value.split("\n"));
+    const lh = H / (lines.length + 0.5);
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const body = lines.map((line, i) => `<text x="${W / 2}" y="${(lh * (i + 0.75)).toFixed(1)}" font-family="${esc(font)}" font-weight="${FONT_WEIGHTS[font] || 700}" font-size="${(lh * 0.7).toFixed(1)}" fill="${color}" text-anchor="middle" textLength="${Math.min(W * 0.92, line.length * lh * 0.62).toFixed(1)}" lengthAdjust="spacingAndGlyphs">${esc(line)}</text>`).join("\n  ");
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${area.widthIn}in" height="${area.heightIn}in" viewBox="0 0 ${W} ${H}">\n  <title>${esc(area.label)}</title>\n  ${body}\n</svg>\n`;
+    return new Blob([svg], { type: "image/svg+xml" });
+  }
+
+  // ---------- previews on the product ----------
+  async function engineReady() {
+    if (window.StudioMockup) return;
+    await loadScript("/studio/design-tools.js");
+    await loadScript("/studio/mockup-engine.js");
+  }
+  // Mockup Generator template (realistic) when there is one for this view and color, else the photo + area box.
+  async function previewCanvas({ config, view, color, colorHex, photoUrl, areaCanvases, maxSide = 900 }) {
+    const areasHere = config.template.areas.filter((a) => (a.view || "front") === view && areaCanvases[a.id]);
+    const candidates = config.views.filter((v) => (v.view || "front") === view);
+    const tpl = candidates.find((v) => String(v.color || "").toLowerCase() === String(color || "").toLowerCase()) || candidates.find((v) => v.template.settings?.productColor?.enabled) || null;
+    if (tpl && areasHere.length) {
+      try {
+        await engineReady();
+        const area = areasHere[0];
+        const layers = (tpl.template.settings.layers || []);
+        const layer = layers.find((l) => String(l.placement || "").toLowerCase() === area.placement) || layers[0];
+        const designUrl = URL.createObjectURL(await canvasBlob(areaCanvases[area.id]));
+        try {
+          const result = await window.StudioMockup.render({ template: { ...tpl.template, settings: { ...tpl.template.settings, layers: [layer] } }, design: { image_url: designUrl }, color, colorHex, effect: { effect: config.method } }, { maxSide, preview: true });
+          return { canvas: result.canvas, mode: result.mode };
+        } finally { URL.revokeObjectURL(designUrl); }
+      } catch { /* fall through to the simple preview */ }
+    }
+    let base = null;
+    if (photoUrl) base = await loadImage(photoUrl).catch(() => loadImage(photoUrl, false).catch(() => null));
+    const W = base ? Math.min(maxSide, base.naturalWidth) : maxSide;
+    const H = base ? Math.round(W * (base.naturalHeight / base.naturalWidth)) : maxSide;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    if (base) ctx.drawImage(base, 0, 0, W, H); else { ctx.fillStyle = "#EAF2FA"; ctx.fillRect(0, 0, W, H); }
+    for (const area of areasHere.length ? areasHere : config.template.areas.filter((a) => (a.view || "front") === view)) {
+      const b = area.box;
+      const x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H;
+      if (areaCanvases[area.id]) drawContain(ctx, areaCanvases[area.id], x, y, w, h);
+      ctx.save(); ctx.setLineDash([6, 6]); ctx.strokeStyle = "rgba(224,9,122,.45)"; ctx.strokeRect(x, y, w, h); ctx.restore();
+    }
+    return { canvas: c, mode: "overlay" };
+  }
+
+  // ---------- customer customizer ----------
+  let statusPromise = null;
+  function status() {
+    if (!statusPromise) statusPromise = jsonFetch(`${API}/status`).catch(() => ({ enabled: false }));
+    return statusPromise;
+  }
+
+  // Called by the storefront when a product opens. Adds a "Personalize" button when the product supports it.
+  async function attach(product, hooks) {
+    const host = hooks.mount;
+    host.querySelector(".personalize-entry")?.remove();
+    const st = await status();
+    if (!st.enabled) return;
+    let config;
+    try { config = await jsonFetch(`${API}/product?id=${encodeURIComponent(product.id)}`); } catch { return; }
+    const required = config.template.fields.some((f) => f.required);
+    const button = el("button", { class: "button button-pink personalize-open", type: "button", text: required ? "Personalize it" : "Add personalization" });
+    button.addEventListener("click", () => open(product, config, hooks));
+    host.append(el("div", { class: "personalize-entry" },
+      config.preview ? el("p", { class: "personalize-preview-note", text: "Owner preview: customers can't see personalization yet." }) : null,
+      button));
+    hooks.setPlainAddVisible(!required);
+  }
+
+  function open(product, config, hooks) {
+    const t = config.template;
+    const state = { values: {}, files: {}, images: {}, layout: {}, quantity: 1, wantsProof: false, rights: false, spelling: false, view: t.areas[0]?.view || "front", price: null, busy: false };
+    for (const f of t.fields) if (f.default) state.values[f.id] = f.default;
+    const colors = [...new Set(config.variants.map((v) => v.color).filter(Boolean))];
+    const sizes = [...new Set(config.variants.map((v) => v.size).filter(Boolean))];
+    state.color = colors[0] || null;
+    state.size = sizes[0] || null;
+    const views = [...new Set([...t.areas.map((a) => a.view || "front")])];
+
+    const dialog = el("dialog", { class: "personalize-dialog", "aria-labelledby": "pz-title" });
+    const previewImg = el("canvas", { class: "pz-canvas", "aria-label": "Preview of your personalization" });
+    const previewNote = el("p", { class: "pz-note" });
+    const viewTabs = el("div", { class: "pz-views", role: "tablist" });
+    const form = el("div", { class: "pz-form" });
+    const priceBox = el("div", { class: "pz-price", "aria-live": "polite" });
+    const errorsBox = el("div", { class: "pz-errors", role: "alert" });
+    const reviewBox = el("div", { class: "pz-review", hidden: true });
+    const nextBtn = el("button", { class: "button button-navy", type: "button", text: "Review personalization" });
+    const backBtn = el("button", { class: "button button-ghost", type: "button", text: "Edit", hidden: true });
+    const addBtn = el("button", { class: "button button-pink", type: "button", text: "Add to bag", hidden: true });
+    const close = el("button", { class: "close-button pz-close", type: "button", "aria-label": "Close personalization", text: "×" });
+    const bulkLink = el("button", { class: "pz-link", type: "button", text: "Ordering for a team or group? Upload a spreadsheet" });
+
+    const variantFor = () => config.variants.find((v) => (!colors.length || v.color === state.color) && (!sizes.length || v.size === state.size));
+    const photoFor = () => {
+      const variant = product.variants.find((v) => v.id === variantFor()?.base);
+      return variant?.image || product.image;
+    };
+
+    // ---- fields ----
+    function visible(f) {
+      const c = f.condition;
+      if (!c) return true;
+      const v = state.values[c.field];
+      if (c.op === "filled") return filled(v);
+      if (c.op === "empty") return !filled(v);
+      if (c.op === "in") return (Array.isArray(c.value) ? c.value : [c.value]).includes(String(v));
+      if (c.op === "not_equals") return String(v ?? "") !== String(c.value);
+      return String(v === true ? "true" : v ?? "") === String(c.value);
+    }
+    function fieldControl(f) {
+      const kind = kindOf(f);
+      const id = `pz-${f.id}`;
+      const label = el("label", { for: id, class: "pz-label" }, f.label, f.required ? el("span", { class: "pz-req", "aria-hidden": "true", text: " *" }) : el("span", { class: "pz-opt", text: " (optional)" }));
+      const help = f.instructions ? el("p", { class: "pz-help", id: `${id}-help`, text: f.instructions }) : null;
+      const set = (v) => { state.values[f.id] = v; changed(); };
+      let control;
+      if (kind === "text" || kind === "number" || kind === "year") {
+        const multiline = (f.lines || 1) > 1;
+        control = el(multiline ? "textarea" : "input", { id, class: "pz-input", ...(multiline ? { rows: f.lines } : { type: "text" }), maxlength: kind === "text" ? f.maxLength * (multiline ? 1 : 1) + (multiline ? f.lines : 0) : 4, inputmode: kind === "text" ? null : "numeric", placeholder: f.placeholder || null, autocomplete: "off", spellcheck: kind === "text" ? "true" : "false", "aria-describedby": help ? `${id}-help` : null });
+        control.value = state.values[f.id] || "";
+        const counter = kind === "text" ? el("span", { class: "pz-count", text: `${control.value.length}/${f.maxLength}` }) : null;
+        control.addEventListener("input", () => { if (counter) counter.textContent = `${control.value.replace(/\n/g, "").length}/${f.maxLength}`; set(f.uppercase ? control.value.toUpperCase() : control.value); if (f.uppercase) control.value = control.value.toUpperCase(); });
+        return el("div", { class: "pz-field" }, label, help, control, counter);
+      }
+      if (kind === "date") {
+        control = el("input", { id, class: "pz-input", type: "date" });
+        control.value = state.values[f.id] || "";
+        control.addEventListener("change", () => set(control.value));
+        return el("div", { class: "pz-field" }, label, help, control);
+      }
+      if (kind === "font") {
+        control = el("div", { class: "pz-fonts", role: "radiogroup", "aria-label": f.label });
+        for (const o of f.options) {
+          ensureFont(o.value);
+          const b = el("button", { type: "button", class: `pz-font${state.values[f.id] === o.value ? " is-on" : ""}`, role: "radio", "aria-checked": String(state.values[f.id] === o.value), style: { fontFamily: `"${o.value}", Georgia, serif` }, text: o.label + (o.price ? ` +${money(o.price)}` : "") });
+          b.addEventListener("click", () => { set(o.value); render(); });
+          control.append(b);
+        }
+        return el("div", { class: "pz-field" }, el("p", { class: "pz-label" }, f.label, f.required ? " *" : ""), help, control);
+      }
+      if (kind === "color" || f.type === "swatches") {
+        control = el("div", { class: "pz-swatches", role: "radiogroup", "aria-label": f.label });
+        for (const o of f.options) {
+          const b = el("button", { type: "button", class: `pz-swatch${state.values[f.id] === o.value ? " is-on" : ""}`, role: "radio", "aria-checked": String(state.values[f.id] === o.value), title: o.label, "aria-label": o.label, style: { background: o.hex || "#ccc" } });
+          b.addEventListener("click", () => { set(o.value); render(); });
+          control.append(b);
+        }
+        const chosen = f.options.find((o) => o.value === state.values[f.id]);
+        return el("div", { class: "pz-field" }, el("p", { class: "pz-label" }, f.label, chosen ? el("span", { class: "pz-opt", text: `: ${chosen.label}` }) : null), help, control);
+      }
+      if (f.type === "radio" || f.type === "design_choice" || f.type === "image_choice") {
+        control = el("div", { class: f.type === "radio" ? "pz-radios" : "pz-tiles", role: "radiogroup", "aria-label": f.label });
+        for (const o of f.options) {
+          const on = state.values[f.id] === o.value;
+          const b = el("button", { type: "button", class: `pz-tile${on ? " is-on" : ""}`, role: "radio", "aria-checked": String(on) },
+            o.imageUrl ? el("img", { src: o.imageUrl, alt: "", loading: "lazy" }) : null, el("span", { text: o.label + (o.price ? ` +${money(o.price)}` : "") }));
+          b.addEventListener("click", () => { set(o.value); render(); });
+          control.append(b);
+        }
+        return el("div", { class: "pz-field" }, el("p", { class: "pz-label" }, f.label, f.required ? " *" : ""), help, control);
+      }
+      if (kind === "choice") {
+        control = el("select", { id, class: "pz-input" }, el("option", { value: "", text: f.required ? "Choose…" : "None" }), f.options.map((o) => el("option", { value: o.value, text: o.label + (o.price ? ` (+${money(o.price)})` : "") })));
+        control.value = state.values[f.id] || "";
+        control.addEventListener("change", () => set(control.value));
+        return el("div", { class: "pz-field" }, label, help, control);
+      }
+      if (kind === "boolean") {
+        control = el("input", { id, type: "checkbox", checked: state.values[f.id] === true });
+        control.addEventListener("change", () => set(control.checked));
+        return el("div", { class: "pz-field pz-check" }, el("label", { for: id }, control, ` ${f.label}${f.price ? ` (+${money(f.price)})` : ""}`), help);
+      }
+      if (kind === "upload") {
+        const accept = f.allowed.map((a) => ({ png: ".png,image/png", jpg: ".jpg,.jpeg,image/jpeg", svg: ".svg,image/svg+xml", pdf: ".pdf,application/pdf" })[a]).join(",");
+        control = el("input", { id, type: "file", accept, class: "pz-file" });
+        const info = el("div", { class: "pz-upload-info", "aria-live": "polite" });
+        const showInfo = () => {
+          const file = state.files[f.id];
+          put(info, ...(file ? [
+            el("p", { class: "pz-ok", text: `Uploaded ${file.name}${file.width ? ` · ${file.width}×${file.height}px` : ""}${file.effectiveDpi ? ` · about ${file.effectiveDpi} DPI at full size` : ""}` }),
+            ...(file.checks?.warnings || []).map((w) => el("p", { class: "pz-warn", text: w }))
+          ] : []));
+        };
+        control.addEventListener("change", async () => {
+          const file = control.files[0];
+          if (!file) return;
+          if (file.size > f.maxMB * 1024 * 1024) { put(info, el("p", { class: "pz-bad", text: `Files can be up to ${f.maxMB} MB.` })); return; }
+          put(info, el("p", { class: "pz-muted", text: "Uploading securely…" }));
+          try {
+            const { file: saved } = await secureUpload(file, { base: API, storage: config.storage, prefix: "incoming", finalize: `${API}/files`, body: { role: "original", productId: config.productGid, fieldId: f.id, fileName: file.name } });
+            state.files[f.id] = { ...saved, name: file.name };
+            state.values[f.id] = saved.id;
+            const url = URL.createObjectURL(file);
+            state.images[f.id] = saved.format === "pdf" ? null : await loadImage(url, false).catch(() => null);
+            showInfo();
+            changed();
+          } catch (error) {
+            put(info, el("p", { class: "pz-bad", text: error.message }));
+            delete state.files[f.id]; delete state.values[f.id];
+            control.value = "";
+            changed();
+          }
+        });
+        showInfo();
+        const area = t.areas.find((a) => a.id === f.area);
+        const adjust = area?.allowTransform && f.allowTransform ? transformControls(area) : null;
+        return el("div", { class: "pz-field" }, label, help, el("p", { class: "pz-help", text: `${f.allowed.map((a) => a.toUpperCase()).join(", ")} · up to ${f.maxMB} MB. Kept private and encrypted.` }), control, info, adjust);
+      }
+      return null;
+    }
+    function transformControls(area) {
+      const l = state.layout[area.id] || (state.layout[area.id] = { x: 0, y: 0, scale: 1, rotation: 0 });
+      const slider = (key, label, min, max, step) => {
+        const input = el("input", { type: "range", min, max, step, value: l[key], "aria-label": label });
+        input.addEventListener("input", () => { l[key] = Number(input.value); render(); });
+        return el("label", { class: "pz-slider" }, el("span", { text: label }), input);
+      };
+      return el("details", { class: "pz-adjust" }, el("summary", { text: "Adjust position, size and rotation" }),
+        slider("scale", "Size", 0.4, 1.6, 0.02), slider("rotation", "Rotate", -45, 45, 1), slider("x", "Left / right", -0.3, 0.3, 0.01), slider("y", "Up / down", -0.3, 0.3, 0.01));
+    }
+
+    function buildForm() {
+      const product_ = [];
+      if (colors.length > 1) {
+        const sel = el("select", { class: "pz-input", id: "pz-color" }, colors.map((c) => el("option", { value: c, text: c })));
+        sel.value = state.color;
+        sel.addEventListener("change", () => { state.color = sel.value; changed(); });
+        product_.push(el("div", { class: "pz-field" }, el("label", { for: "pz-color", class: "pz-label", text: "Color" }), sel));
+      }
+      if (sizes.length > 1) {
+        const sel = el("select", { class: "pz-input", id: "pz-size" }, sizes.map((c) => el("option", { value: c, text: c })));
+        sel.value = state.size;
+        sel.addEventListener("change", () => { state.size = sel.value; changed(); });
+        product_.push(el("div", { class: "pz-field" }, el("label", { for: "pz-size", class: "pz-label", text: "Size" }), sel));
+      }
+      const qty = el("input", { id: "pz-qty", class: "pz-input pz-qty", type: "number", min: 1, max: t.settings?.maxQuantity || 50, value: state.quantity, inputmode: "numeric" });
+      qty.addEventListener("change", () => { state.quantity = Math.max(1, Math.min(t.settings?.maxQuantity || 50, Math.round(Number(qty.value) || 1))); qty.value = state.quantity; changed(); });
+      product_.push(el("div", { class: "pz-field" }, el("label", { for: "pz-qty", class: "pz-label", text: "Quantity (same personalization)" }), qty));
+      const groups = t.areas.map((area) => {
+        const fields = t.fields.filter((f) => f.area === area.id && visible(f)).map(fieldControl).filter(Boolean);
+        return fields.length ? el("fieldset", { class: "pz-group" }, el("legend", { text: area.label }), fields) : null;
+      });
+      const globals = t.fields.filter((f) => !f.area && visible(f)).map(fieldControl).filter(Boolean);
+      const proof = t.proof === "optional" ? (() => {
+        const box = el("input", { type: "checkbox", id: "pz-proof", checked: state.wantsProof });
+        box.addEventListener("change", () => { state.wantsProof = box.checked; changed(); });
+        return el("div", { class: "pz-field pz-check" }, el("label", { for: "pz-proof" }, box, " Email me a proof to approve before it's made"));
+      })() : t.proof === "required" ? el("p", { class: "pz-help", text: "We'll send you a proof to approve before we make it." }) : null;
+      put(form, 
+        t.settings?.intro ? el("p", { class: "pz-intro", text: t.settings.intro }) : null,
+        el("div", { class: "pz-row" }, product_), ...groups, globals.length ? el("fieldset", { class: "pz-group" }, el("legend", { text: "Style" }), globals) : null, proof,
+        el("p", { class: "pz-help", text: `${config.methodLabel}. Previews are a guide: colors and placement may vary slightly on the finished piece.` }), bulkLink);
+    }
+
+    // ---- preview & price ----
+    let renderTimer = null;
+    let renderSeq = 0;
+    function render() {
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(async () => {
+        const seq = ++renderSeq;
+        const areaCanvases = {};
+        for (const area of t.areas) {
+          const { texts, pictures } = areaContent(t, area, state.values, state.images);
+          if (texts.length || pictures.length) areaCanvases[area.id] = await renderArea(t, area, state.values, state.images, { pxPerInch: 80, layout: state.layout[area.id] || null });
+        }
+        const colorHex = null;
+        const { canvas, mode } = await previewCanvas({ config, view: state.view, color: state.color, colorHex, photoUrl: photoFor(), areaCanvases, maxSide: 900 });
+        if (seq !== renderSeq) return;
+        previewImg.width = canvas.width; previewImg.height = canvas.height;
+        previewImg.getContext("2d").drawImage(canvas, 0, 0);
+        previewNote.textContent = mode === "overlay" ? "Preview: shows placement and wording, not a photograph." : `Preview (${mode === "simulated" ? "simulated" : "enhanced"} effect): a close guide, not a photograph.`;
+      }, 120);
+    }
+    let priceTimer = null;
+    function refreshPrice() {
+      clearTimeout(priceTimer);
+      priceTimer = setTimeout(async () => {
+        const variant = variantFor();
+        if (!variant) { put(priceBox, el("p", { class: "pz-bad", text: "That color and size isn't available." })); return; }
+        try {
+          const r = await jsonFetch(`${API}/price`, { method: "POST", body: JSON.stringify({ productId: config.productGid, variantId: variant.base, values: state.values, quantity: state.quantity, wantsProof: state.wantsProof, rightsConfirmed: true }) });
+          state.price = r;
+          const base = product.variants.find((v) => v.id === variant.base)?.price ?? product.price;
+          const each = base + (r.charges?.perItem || 0);
+          put(priceBox, 
+            el("p", { class: "pz-total" }, el("strong", { text: money(each * state.quantity) }), state.quantity > 1 ? el("span", { text: ` (${money(each)} each)` }) : null),
+            el("ul", { class: "pz-lines" }, el("li", { text: `${product.title}: ${money(base)}` }), (r.charges?.lines || []).map((l) => el("li", { text: `${l.label}: ${l.basis === "per_order" ? `${money(l.amount)} once` : `+${money(l.amount)}`}${l.tier ? ` (${l.tier})` : ""}` }))),
+            r.charges?.free ? el("p", { class: "pz-ok", text: "Personalization is free on this item." }) : null);
+          showErrors(r.errors || [], r.warnings || []);
+        } catch (error) { put(priceBox, el("p", { class: "pz-bad", text: error.message })); }
+      }, 250);
+    }
+    function showErrors(errors, warnings) {
+      put(errorsBox, ...errors.filter((e) => e.field !== "_rights").map((e) => el("p", { class: "pz-bad", text: e.message })), ...warnings.map((w) => el("p", { class: "pz-warn", text: w.message })));
+    }
+    function changed() {
+      const before = form.querySelectorAll(".pz-field").length;
+      const active = document.activeElement?.id;
+      buildForm();
+      if (active && form.querySelector(`#${CSS.escape(active)}`)) {
+        const node = form.querySelector(`#${CSS.escape(active)}`);
+        node.focus();
+        if (typeof node.setSelectionRange === "function" && node.type !== "number" && node.type !== "date") node.setSelectionRange(node.value.length, node.value.length);
+      }
+      void before;
+      render();
+      refreshPrice();
+    }
+    function buildViews() {
+      put(viewTabs, ...(views.length > 1 ? views.map((v) => {
+        const b = el("button", { type: "button", role: "tab", class: `pz-view${state.view === v ? " is-on" : ""}`, "aria-selected": String(state.view === v), text: v.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) });
+        b.addEventListener("click", () => { state.view = v; buildViews(); render(); });
+        return b;
+      }) : []));
+    }
+
+    // ---- review & add to bag ----
+    function review() {
+      const r = state.price;
+      if (!r?.ok) { showErrors(r?.errors?.length ? r.errors : [{ message: "Please complete the required fields." }], []); return; }
+      const rows = t.fields.filter((f) => filled(state.values[f.id]) && visible(f)).map((f) => {
+        const v = state.values[f.id];
+        const kind = kindOf(f);
+        const shown = kind === "upload" ? state.files[f.id]?.name : f.options ? f.options.find((o) => o.value === v)?.label : kind === "date" ? formatDate(v) : kind === "boolean" ? "Yes" : v;
+        return el("li", {}, el("span", { text: `${f.label}: ` }), el("strong", { text: String(shown).replace(/\n/g, " / ") }));
+      });
+      const uploads = t.fields.some((f) => kindOf(f) === "upload" && filled(state.values[f.id]));
+      const spelling = el("input", { type: "checkbox", id: "pz-spelling" });
+      const rights = uploads ? el("input", { type: "checkbox", id: "pz-rights" }) : null;
+      const sync = () => { addBtn.disabled = !spelling.checked || (rights && !rights.checked) || state.busy; };
+      spelling.addEventListener("change", sync);
+      rights?.addEventListener("change", sync);
+      put(reviewBox, 
+        el("h3", { text: "Review your personalization" }),
+        el("ul", { class: "pz-summary" }, colors.length > 1 ? el("li", {}, el("span", { text: "Color: " }), el("strong", { text: state.color })) : null, sizes.length > 1 ? el("li", {}, el("span", { text: "Size: " }), el("strong", { text: state.size })) : null, el("li", {}, el("span", { text: "Quantity: " }), el("strong", { text: String(state.quantity) })), rows),
+        el("p", { class: "pz-help", text: "Personalized items are made just for you, so please check spelling, dates and numbers carefully." }),
+        el("div", { class: "pz-field pz-check" }, el("label", { for: "pz-spelling" }, spelling, " I've checked the spelling and details")),
+        rights ? el("div", { class: "pz-field pz-check" }, el("label", { for: "pz-rights" }, rights, ` ${t.settings?.rightsText || "I own this artwork or have permission to use it."}`)) : null);
+      form.hidden = true; bulkLink.hidden = true; reviewBox.hidden = false; nextBtn.hidden = true; backBtn.hidden = false; addBtn.hidden = false;
+      state.rightsBox = rights;
+      sync();
+    }
+    async function savePreviewFile() {
+      try {
+        const blob = await canvasBlob(previewImg, "image/jpeg", 0.85);
+        const { file } = await secureUpload(blob, { base: API, storage: config.storage, prefix: "incoming", finalize: `${API}/files`, body: { role: "preview", fileName: "preview.jpg" } });
+        return file.id;
+      } catch { return null; } // e.g. a product photo that can't be exported: the order still works without it
+    }
+    async function addToBag() {
+      state.busy = true; addBtn.disabled = true; addBtn.textContent = "Adding…";
+      try {
+        const variant = variantFor();
+        const previewFileId = await savePreviewFile();
+        const created = await jsonFetch(API, { method: "POST", body: JSON.stringify({ productId: config.productGid, variantId: variant.base, values: state.values, quantity: state.quantity, wantsProof: state.wantsProof, rightsConfirmed: Boolean(state.rightsBox?.checked) || !state.rightsBox, layout: state.layout, previewFileId }) });
+        await hooks.addLines(created.cartLines);
+        dialog.close();
+        hooks.toast?.(`${product.title} (personalized) added to your bag`);
+      } catch (error) {
+        showErrors([{ message: error.message }], []);
+        if (error.details?.errors) showErrors(error.details.errors, error.details.warnings || []);
+      } finally { state.busy = false; addBtn.textContent = "Add to bag"; addBtn.disabled = false; }
+    }
+
+    // ---- spreadsheet (team / group) orders ----
+    function bulkPanel() {
+      const heads = t.fields.filter((f) => !["upload"].includes(kindOf(f))).map((f) => (/^(size|colou?r|quantity|qty)$/i.test(f.label.trim()) ? `Text ${f.label}` : f.label));
+      const sample = [...heads, ...(sizes.length > 1 ? ["Size"] : []), ...(colors.length > 1 ? ["Color"] : []), "Quantity"].join(",");
+      const area = el("textarea", { class: "pz-input", rows: 8, placeholder: `${sample}\n…`, "aria-label": "Spreadsheet rows (CSV)" });
+      const file = el("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", "aria-label": "Upload a CSV file" });
+      const out = el("div", { class: "pz-bulk-out", "aria-live": "polite" });
+      const check = el("button", { class: "button button-navy", type: "button", text: "Check my list" });
+      const template = el("a", { class: "pz-link", href: URL.createObjectURL(new Blob([`${sample}\n`], { type: "text/csv" })), download: "personalization-list.csv", text: "Download a blank spreadsheet (CSV)" });
+      file.addEventListener("change", async () => { area.value = await file.files[0]?.text() || ""; });
+      let preview = null;
+      check.addEventListener("click", async () => {
+        put(out, el("p", { class: "pz-muted", text: "Checking…" }));
+        try {
+          preview = await jsonFetch(`${API}/bulk`, { method: "POST", body: JSON.stringify({ productId: config.productGid, csv: area.value, color: state.color, size: sizes.length > 1 ? null : state.size }) });
+          const s = preview.summary;
+          const table = el("table", { class: "pz-table" }, el("thead", {}, el("tr", {}, ["Row", ...s.columns.map((c) => t.fields.find((f) => f.id === c)?.label || c), "Size", "Qty", ""].map((h) => el("th", { text: h })))),
+            el("tbody", {}, preview.rows.map((r) => el("tr", { class: r.issues.length ? "is-bad" : "" }, el("td", { text: r.row }), s.columns.map((c) => el("td", { text: r.values[c] ?? "" })), el("td", { text: r.size || "" }), el("td", { text: r.quantity ?? "" }), el("td", { text: r.issues.join(" ") || "✓" })))));
+          const add = el("button", { class: "button button-pink", type: "button", text: `Add ${s.quantity} items to bag`, disabled: s.invalid > 0 });
+          add.addEventListener("click", async () => {
+            add.disabled = true;
+            try {
+              const done = await jsonFetch(`${API}/bulk`, { method: "POST", body: JSON.stringify({ productId: config.productGid, csv: area.value, color: state.color, size: sizes.length > 1 ? null : state.size, confirm: true }) });
+              await hooks.addLines(done.cartLines);
+              dialog.close();
+              hooks.toast?.(`${s.quantity} personalized items added to your bag`);
+            } catch (error) { out.append(el("p", { class: "pz-bad", text: error.message })); add.disabled = false; }
+          });
+          put(out, el("p", {}, `${s.rows} rows · ${s.quantity} items`, s.tier ? ` · ${s.tier.percentOff}% off personalization for ${s.tier.minQty}+` : "", s.invalid ? el("strong", { class: "pz-bad", text: ` · ${s.invalid} row${s.invalid === 1 ? "" : "s"} need fixing` }) : ""),
+            s.unmatched.length ? el("p", { class: "pz-warn", text: `Ignored columns: ${s.unmatched.join(", ")}` }) : null, el("div", { class: "pz-table-wrap" }, table), add);
+        } catch (error) { put(out, el("p", { class: "pz-bad", text: error.message })); }
+      });
+      return el("div", { class: "pz-bulk" }, el("h3", { text: "Team & group orders" }),
+        el("p", { class: "pz-help", text: `One row per item. Columns: ${sample}. Rows can have different names, numbers and sizes${colors.length > 1 ? `; color: ${state.color}` : ""}.` }),
+        template, file, area, check, out);
+    }
+    bulkLink.addEventListener("click", () => {
+      put(form, bulkPanel());
+      bulkLink.hidden = true;
+      nextBtn.hidden = true;
+    });
+
+    nextBtn.addEventListener("click", review);
+    backBtn.addEventListener("click", () => { form.hidden = false; reviewBox.hidden = true; nextBtn.hidden = false; backBtn.hidden = true; addBtn.hidden = true; bulkLink.hidden = false; buildForm(); });
+    addBtn.addEventListener("click", addToBag);
+    close.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.append(close,
+      el("div", { class: "pz-layout" },
+        el("div", { class: "pz-stage" }, viewTabs, el("div", { class: "pz-canvas-wrap" }, previewImg), previewNote),
+        el("div", { class: "pz-side" },
+          el("p", { class: "eyebrow", text: "Personalize" }), el("h2", { id: "pz-title", text: product.title }),
+          config.preview ? el("p", { class: "personalize-preview-note", text: "Owner preview: customers can't see this yet." }) : null,
+          form, reviewBox, errorsBox, priceBox,
+          el("div", { class: "pz-actions" }, backBtn, nextBtn, addBtn))));
+    document.body.append(dialog);
+    hooks.beforeOpen?.();
+    dialog.showModal();
+    buildViews();
+    buildForm();
+    render();
+    refreshPrice();
+    return dialog;
+  }
+
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf };
+})();

@@ -141,6 +141,7 @@ module.exports = {
   clearedSessionCookie,
   readAuthConfig,
   isAuthenticated,
+  isSecureRequest,
   createLoginLimiter,
   clientKey
 };

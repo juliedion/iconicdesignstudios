@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -459,7 +459,162 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS mockup_renders_job_idx ON mockup_renders (job_id, status)`,
   `CREATE INDEX IF NOT EXISTS mockup_renders_design_idx ON mockup_renders (design_id, supplier_product_id)`,
   `ALTER TABLE mockups ADD COLUMN IF NOT EXISTS color text`,
-  `ALTER TABLE mockups ADD COLUMN IF NOT EXISTS render_id uuid`
+  `ALTER TABLE mockups ADD COLUMN IF NOT EXISTS render_id uuid`,
+
+  // v8: Customer Personalization Engine. Templates (fields, areas, pricing) assigned to products, categories or
+  // collections; customer personalizations referenced from Shopify cart lines by ID only; encrypted customer files
+  // (originals, previews, production files) in private storage; proofs; bulk orders; quote requests; and an outbox
+  // that records messages without sending them.
+  `CREATE TABLE IF NOT EXISTS personalization_templates (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    category text,
+    description text,
+    fields jsonb NOT NULL DEFAULT '[]'::jsonb,
+    areas jsonb NOT NULL DEFAULT '[]'::jsonb,
+    pricing jsonb NOT NULL DEFAULT '{}'::jsonb,
+    settings jsonb NOT NULL DEFAULT '{}'::jsonb,
+    version integer NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'ready', 'archived')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS personalization_assignments (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    template_id uuid NOT NULL REFERENCES personalization_templates(id) ON DELETE CASCADE,
+    scope text NOT NULL CHECK (scope IN ('product', 'category', 'collection')),
+    target text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (scope, target)
+  )`,
+  `CREATE TABLE IF NOT EXISTS personalization_products (
+    customized_product_id uuid PRIMARY KEY REFERENCES customized_products(id) ON DELETE CASCADE,
+    enabled boolean NOT NULL DEFAULT false,
+    template_id uuid REFERENCES personalization_templates(id) ON DELETE SET NULL,
+    levels jsonb NOT NULL DEFAULT '[]'::jsonb,
+    plan jsonb NOT NULL DEFAULT '{}'::jsonb,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `ALTER TABLE shopify_mappings ADD COLUMN IF NOT EXISTS personalization_level text`,
+  `CREATE TABLE IF NOT EXISTS personalizations (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    ref text NOT NULL UNIQUE,
+    template_id uuid REFERENCES personalization_templates(id) ON DELETE SET NULL,
+    template_version integer,
+    customized_product_id uuid REFERENCES customized_products(id) ON DELETE SET NULL,
+    shopify_product_gid text,
+    base_variant_gid text,
+    expected_variant_gid text,
+    level jsonb NOT NULL DEFAULT '{}'::jsonb,
+    "values" jsonb NOT NULL DEFAULT '{}'::jsonb,
+    summary text,
+    layout jsonb NOT NULL DEFAULT '{}'::jsonb,
+    color text,
+    size text,
+    decoration text,
+    quantity integer NOT NULL DEFAULT 1,
+    pricing jsonb NOT NULL DEFAULT '{}'::jsonb,
+    bulk_id uuid,
+    proof_required boolean NOT NULL DEFAULT false,
+    rights_confirmed boolean NOT NULL DEFAULT false,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'received', 'artwork_review', 'proof_preparing', 'proof_sent', 'changes_requested', 'proof_approved', 'ready', 'in_production', 'completed', 'held', 'cancelled', 'expired')),
+    hold_reason text,
+    fulfillment jsonb NOT NULL DEFAULT '{}'::jsonb,
+    order_gid text,
+    order_name text,
+    order_line jsonb,
+    session_hash text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS personalizations_status_idx ON personalizations (status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS personalizations_order_idx ON personalizations (order_gid)`,
+  `CREATE INDEX IF NOT EXISTS personalizations_bulk_idx ON personalizations (bulk_id)`,
+  `CREATE TABLE IF NOT EXISTS personalization_events (
+    id bigserial PRIMARY KEY,
+    personalization_id uuid NOT NULL REFERENCES personalizations(id) ON DELETE CASCADE,
+    status text NOT NULL,
+    note text,
+    actor text NOT NULL DEFAULT 'studio',
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS customer_files (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    role text NOT NULL CHECK (role IN ('original', 'preview', 'production', 'proof')),
+    personalization_id uuid REFERENCES personalizations(id) ON DELETE SET NULL,
+    quote_id uuid,
+    storage text NOT NULL,
+    storage_key text NOT NULL,
+    url text,
+    content_type text NOT NULL,
+    file_name text,
+    bytes integer NOT NULL,
+    width integer,
+    height integer,
+    has_alpha boolean,
+    sha256 text NOT NULL,
+    iv text NOT NULL,
+    wrapped_key text NOT NULL,
+    checks jsonb NOT NULL DEFAULT '{}'::jsonb,
+    meta jsonb NOT NULL DEFAULT '{}'::jsonb,
+    uploader text NOT NULL DEFAULT 'customer' CHECK (uploader IN ('customer', 'studio')),
+    session_hash text,
+    rights_confirmed boolean NOT NULL DEFAULT false,
+    retain_until timestamptz,
+    deleted_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS customer_files_owner_idx ON customer_files (personalization_id, role)`,
+  `CREATE TABLE IF NOT EXISTS personalization_proofs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    personalization_id uuid NOT NULL REFERENCES personalizations(id) ON DELETE CASCADE,
+    version integer NOT NULL,
+    file_id uuid REFERENCES customer_files(id) ON DELETE SET NULL,
+    token_hash text NOT NULL UNIQUE,
+    status text NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'approved', 'changes_requested', 'superseded')),
+    note text,
+    response text,
+    expires_at timestamptz NOT NULL,
+    responded_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS personalization_bulk (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    ref text NOT NULL UNIQUE,
+    customized_product_id uuid REFERENCES customized_products(id) ON DELETE SET NULL,
+    template_id uuid REFERENCES personalization_templates(id) ON DELETE SET NULL,
+    row_count integer NOT NULL,
+    quantity integer NOT NULL,
+    pricing jsonb NOT NULL DEFAULT '{}'::jsonb,
+    status text NOT NULL DEFAULT 'pending',
+    session_hash text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS quote_requests (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    ref text NOT NULL UNIQUE,
+    kind text NOT NULL CHECK (kind IN ('corporate', 'school', 'team', 'large_order', 'other')),
+    status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewing', 'quoted', 'draft_order_created', 'won', 'lost', 'archived')),
+    contact jsonb NOT NULL DEFAULT '{}'::jsonb,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb,
+    quote jsonb NOT NULL DEFAULT '{}'::jsonb,
+    draft_order_gid text,
+    draft_order_name text,
+    notes text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS outbox (
+    id bigserial PRIMARY KEY,
+    kind text NOT NULL,
+    reference text,
+    recipient text,
+    subject text NOT NULL,
+    body text NOT NULL,
+    status text NOT NULL DEFAULT 'not_sent',
+    reason text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

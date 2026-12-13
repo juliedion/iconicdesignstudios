@@ -20,7 +20,9 @@ const PERMISSIONS = [
   { scope: "read_locations", purpose: "Read location names (read_markets_home also works)" },
   { scope: "read_publications", purpose: "Check which sales channels products are on" },
   { scope: "read_legal_policies", purpose: "Read your store policies" },
-  { scope: "write_legal_policies", purpose: "Update store policies (one at a time, only when you approve)" }
+  { scope: "write_legal_policies", purpose: "Update store policies (one at a time, only when you approve)" },
+  { scope: "read_orders", purpose: "Personalization: check orders carry a valid personalization and price (read only)" },
+  { scope: "write_draft_orders", purpose: "Quotes: create a draft order for a custom quote (never sent automatically)" }
 ];
 
 async function diagnostics(env, fetchImpl, repo, { refresh = false } = {}) {

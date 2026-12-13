@@ -8,6 +8,10 @@
       "destination": "/api/studio?path=:path*"
     },
     {
+      "source": "/api/personalize/:path*",
+      "destination": "/api/personalize?path=:path*"
+    },
+    {
       "source": "/studio",
       "destination": "/studio/index.html"
     },
@@ -72,6 +76,18 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/personalization",
+      "destination": "/studio/index.html"
+    },
+    {
+      "source": "/proof/:token",
+      "destination": "/proof.html"
+    },
+    {
+      "source": "/quote",
+      "destination": "/quote.html"
+    },
+    {
       "source": "/products/:handle",
       "destination": "/index.html"
     },
@@ -119,7 +135,24 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://vercel.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://vercel.com https://*.private.blob.vercel-storage.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"
+        }
+      ]
+    },
+    {
+      "source": "/proof/(.*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
         }
       ]
     }

@@ -14,7 +14,7 @@ const STUDIO_PAGE_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://vercel.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"
+  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://vercel.com https://*.private.blob.vercel-storage.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests"
 };
 const PUBLIC_FILES = new Map([
   ["/", "index.html"],
@@ -23,6 +23,12 @@ const PUBLIC_FILES = new Map([
   ["/app.js", "app.js"],
   ["/policy.js", "policy.js"],
   ["/policies", "policy.html"],
+  ["/personalize.js", "personalize.js"],
+  ["/quote", "quote.html"],
+  ["/quote.js", "quote.js"],
+  ["/proof.js", "proof.js"],
+  ["/studio/personalization", "studio/index.html"],
+  ["/studio/personalization.js", "studio/personalization.js"],
   ["/iconic-logo.png", "iconic-logo.png"],
   ["/iconic-favicon.png", "iconic-favicon.png"],
   ["/iconic-favicon.svg", "iconic-favicon.svg"],
@@ -71,6 +77,7 @@ const CART_FIELDS = `id checkoutUrl totalQuantity cost { subtotalAmount { amount
     nodes {
       id quantity
       merchandise { ... on ProductVariant { id title price { amount currencyCode } product { title featuredImage { url altText } } } }
+      attributes { key value }
     }
   }`;
 
@@ -208,8 +215,29 @@ function validateAddLines(lines) {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
       throw new HttpError(400, "Quantity must be between 1 and 99.");
     }
+    // A personalized line names its personalization; its variant, quantity and attributes are then set by the
+    // server from the stored personalization (never from the browser).
+    if (line?.personalization !== undefined) return { merchandiseId, quantity, personalization: String(line.personalization).slice(0, 40), fee: line.fee === true };
     return { merchandiseId, quantity };
   });
+}
+
+// Lines without a personalization are passed through exactly as before; the personalization module (and its
+// database) is only loaded when a line names one.
+async function resolveCartLines(request, lines, env) {
+  if (!lines.some((line) => line.personalization !== undefined)) return lines;
+  const { getDatabase } = require("./studio/db");
+  const { cartLinesForRequest } = require("./studio/personalization-service");
+  const { existingSession } = require("./studio/personalization-api");
+  const auth = require("./studio/auth");
+  const db = await getDatabase(env);
+  const session = auth.isAuthenticated(request, env) ? null : existingSession(request);
+  if (!session && !auth.isAuthenticated(request, env)) throw new HttpError(400, "That personalization has expired. Please personalize the item again.");
+  try {
+    return await cartLinesForRequest(db, lines, session);
+  } catch (error) {
+    throw new HttpError(error.status || 400, error.message);
+  }
 }
 
 function assertMutationSucceeded(payload) {
@@ -219,6 +247,11 @@ function assertMutationSucceeded(payload) {
 }
 
 async function handleApi(request, response, url, env, fetchImpl) {
+  if (url.pathname === "/api/personalize" || url.pathname.startsWith("/api/personalize/")) {
+    const { handlePersonalizePublic } = require("./studio/personalization-api");
+    return handlePersonalizePublic(request, response, url, env, fetchImpl);
+  }
+
   if (request.method === "GET" && url.pathname === "/api/status") {
     const hasToken = String(env.SHOPIFY_STOREFRONT_PRIVATE_TOKEN || "").trim()
       || String(env.SHOPIFY_STOREFRONT_ACCESS_TOKEN || "").trim();
@@ -257,7 +290,7 @@ async function handleApi(request, response, url, env, fetchImpl) {
 
   if (request.method === "POST" && url.pathname === "/api/cart") {
     const body = await readJson(request);
-    const lines = validateAddLines(body.lines);
+    const lines = await resolveCartLines(request, validateAddLines(body.lines), env);
     let data;
     let payload;
     if (body.cartId) {
@@ -350,14 +383,16 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
       if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
       const file = PUBLIC_FILES.get(url.pathname)
         || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null)
-        || (/^\/policies\/[a-z0-9-]+\/?$/.test(url.pathname) ? "policy.html" : null);
+        || (/^\/policies\/[a-z0-9-]+\/?$/.test(url.pathname) ? "policy.html" : null)
+        || (/^\/proof\/[A-Za-z0-9_-]{43}$/.test(url.pathname) ? "proof.html" : null);
       if (!file) throw new HttpError(404, "Not found.");
       const content = await readFile(path.join(PUBLIC_ROOT, file));
       const isStudio = file.startsWith("studio/");
       response.writeHead(200, {
         "Content-Type": contentType(file),
         "Cache-Control": isStudio ? "no-store" : file === "index.html" ? "no-cache" : "public, max-age=300",
-        ...(isStudio ? STUDIO_PAGE_HEADERS : {})
+        ...(isStudio ? STUDIO_PAGE_HEADERS : {}),
+        ...(file === "proof.html" ? { "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store" } : {})
       });
       response.end(request.method === "HEAD" ? undefined : content);
     } catch (error) {

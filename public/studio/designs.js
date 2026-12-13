@@ -1100,12 +1100,12 @@
           h("div", { class: s.ok && !s.warning ? "muted small" : "warn small", text: `${s.detail}${s.ms != null ? ` · ${s.ms} ms` : ""}` })))),
         result.adminUrl ? h("p", {}, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "Open the draft test product in Shopify" })) : null].filter(Boolean));
     };
-    const run = async (button, path, question, title) => {
+    const run = async (button, path, question, title, extra = null) => {
       if (!window.confirm(question)) return;
       button.disabled = true;
       out.replaceChildren(h("div", { class: "loading", text: "Running…" }));
       try {
-        const result = await api(path, { method: "POST", body: JSON.stringify({ confirm: true }) });
+        const result = await api(path, { method: "POST", body: JSON.stringify({ confirm: true, ...(extra ? await extra() : {}) }) });
         if (path.endsWith("/remove")) out.replaceChildren(h("p", { class: "ok-note", text: result.removed ? "Test product deleted." : result.detail }));
         else showSteps(title, result);
       } catch (error) {
@@ -1123,10 +1123,36 @@
     const removeBtn = h("button", { class: "btn btn-sm", type: "button", text: "Delete the test product" });
     removeBtn.addEventListener("click", () => run(removeBtn, "/checks/shopify-images/remove",
       "Delete the draft test product from Shopify? Only the tagged, untouched draft test product can be deleted.", "Remove"));
+    // Personalization checks. Step names say what each step really touched: [Simulated] sample data only,
+    // [Studio data] your database, [Live, read-only] reads Shopify/storage, [Live] writes a test item and deletes it.
+    const pz = (label, path, question, extra) => {
+      const b = h("button", { class: "btn btn-sm", type: "button", text: label });
+      b.addEventListener("click", () => run(b, path, question, label, extra));
+      return b;
+    };
+    const sampleProductionFiles = async () => {
+      const PZ = window.IconicPersonalize;
+      if (!PZ) throw new Error("Reload the Studio: the personalization tools didn't load.");
+      const area = { id: "front", label: "Front", layout: "stack", widthIn: 1.5, heightIn: 1, dpi: 300, defaults: { font: "Playfair Display", color: "#1B3F66" } };
+      const t = { fields: [{ id: "name", type: "custom_text", area: "front" }], areas: [area] };
+      const canvas = await PZ.renderArea(t, area, { name: "Iconic 2026" }, {}, { pxPerInch: 300 });
+      const b64 = async (blob) => { const bytes = new Uint8Array(await blob.arrayBuffer()); let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+      return { widthIn: 1.5, heightIn: 1, dpi: 300, png: await b64(await PZ.pngWithDpi(canvas, 300)), pdf: await b64(await PZ.pdfFromCanvas(canvas, 1.5, 1)) };
+    };
+    const personalization = h("div", { class: "chips" },
+      pz("Personalization pricing", "/checks/personalization/pricing", "Check personalization pricing? Uses sample data, your Studio data, and reads (only) the prices of personalized Shopify drafts. Nothing is changed."),
+      pz("Encrypted file storage", "/checks/personalization/files", "Upload a 2 KB encrypted test file to private storage, confirm it can't be read without a signed link, read and decrypt it, then delete it? About 5 storage operations."),
+      pz("Production file generation", "/checks/personalization/production-files", "Render a sample production file (PNG and PDF at 300 DPI) in this browser and verify it? Nothing is stored.", sampleProductionFiles),
+      pz("Shopify order validation", "/checks/personalization/orders", "Run the order check on sample orders (simulated, nothing saved) and confirm the Studio can read orders in Shopify (read-only)?"),
+      pz("Quote draft orders (simulated)", "/checks/personalization/draft-order", "Check what a quote's draft order would contain? Simulated: nothing is sent to Shopify."),
+      pz("Test quote draft order in Shopify", "/checks/personalization/draft-order/live", "LIVE: create one $1.00 test draft order in Shopify (no customer, never invoiced) and delete it immediately? Needs write_draft_orders."));
     return h("div", { class: "panel-card stack", style: "margin-top:20px" },
       h("h3", { text: "Production checks" }),
       h("p", { class: "hint", text: "Run these after a deploy. Each one asks first. Nothing is published, ordered or charged by the Studio." }),
-      h("div", { class: "chips" }, blobBtn, shopBtn, removeBtn), out);
+      h("div", { class: "chips" }, blobBtn, shopBtn, removeBtn),
+      h("h4", { text: "Personalization" }),
+      h("p", { class: "small muted", text: "Each step is labeled: [Simulated] = sample data only · [Studio data] = your database · [Live, read-only] = reads Shopify or storage · [Live] = writes a test item and deletes it." }),
+      personalization, out);
   }
 
   // ---------- AI image providers ----------

@@ -526,4 +526,4 @@ async function handleMockupsApi({ request, route, url, env, db, repo, send, read
   }
 }
 
-module.exports = { handleMockupsApi, decorationFor, orientation };
+module.exports = { handleMockupsApi, decorationFor, orientation, templateRefs, TEMPLATE_SELECT };

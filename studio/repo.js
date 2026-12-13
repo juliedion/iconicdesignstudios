@@ -455,9 +455,18 @@ function createRepo(db) {
     await q(`INSERT INTO shopify_mappings (customized_product_id, shopify_product_gid, shopify_variant_gid, fulfillment, sync_status)
              VALUES ($1, $2, NULL, $3, 'draft_created')`, [customizedId, productGid, fulfillment]);
     for (const variant of variants) {
-      await q(`INSERT INTO shopify_mappings (customized_product_id, shopify_product_gid, shopify_variant_gid, supplier_variant_id, fulfillment, sync_status)
-               VALUES ($1, $2, $3, $4, $5, 'draft_created')`, [customizedId, productGid, variant.gid, variant.supplierVariantId ?? null, fulfillment]);
+      await q(`INSERT INTO shopify_mappings (customized_product_id, shopify_product_gid, shopify_variant_gid, supplier_variant_id, fulfillment, sync_status, personalization_level)
+               VALUES ($1, $2, $3, $4, $5, 'draft_created', $6)`, [customizedId, productGid, variant.gid, variant.supplierVariantId ?? null, fulfillment, variant.level || null]);
     }
+  }
+
+  // Paid personalization price levels for a product (empty when personalization is off or free).
+  async function personalizationLevels(customizedId) {
+    const row = await one(q("SELECT enabled, levels FROM personalization_products WHERE customized_product_id = $1", [customizedId]));
+    return row?.enabled && Array.isArray(row.levels) ? row.levels : [];
+  }
+  async function markPersonalizationSynced(customizedId, labels) {
+    await q(`UPDATE personalization_products SET plan = plan || $2::jsonb, updated_at = now() WHERE customized_product_id = $1`, [customizedId, JSON.stringify({ syncedLevels: labels, syncedAt: new Date().toISOString() })]);
   }
 
   async function markWorkflowDraft(customizedId) {
@@ -484,7 +493,7 @@ function createRepo(db) {
     listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
     latestCost, recordShippingCosts, shippingCostsFresh, verifySupplierCosts, savePricing, saveRetailPrices, saveListing,
-    getShopifyMappings, saveShopifyMappings, supplierCostHistory, markWorkflowDraft,
+    getShopifyMappings, saveShopifyMappings, personalizationLevels, markPersonalizationSynced, supplierCostHistory, markWorkflowDraft,
     logApproval, logUsage, usageSummary, saveResearch, listResearch, stats
   };
 }

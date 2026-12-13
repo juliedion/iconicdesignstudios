@@ -127,15 +127,19 @@ function normalizeShopifyProduct(product) {
     title: collection.title,
     handle: collection.handle
   }));
-  const variants = (product.variants?.nodes || []).map((variant) => ({
+  // Personalized products carry a "Personalization" option whose non-Standard values are price levels used only
+  // by the customizer; the plain option list shows the Standard variants without that option.
+  const allVariants = (product.variants?.nodes || []).map((variant) => ({
     id: variant.id,
     title: variant.title,
     available: variant.availableForSale,
     price: Number(variant.price.amount),
     currency: variant.price.currencyCode,
-    options: (variant.selectedOptions || []).map((option) => `${option.name}: ${option.value}`).join(" / "),
+    options: (variant.selectedOptions || []).filter((option) => option.name !== "Personalization").map((option) => `${option.name}: ${option.value}`).join(" / "),
+    personalizationLevel: (variant.selectedOptions || []).find((option) => option.name === "Personalization")?.value || null,
     image: variant.image?.url || product.featuredImage?.url || ""
   }));
+  const variants = allVariants.filter((variant) => !variant.personalizationLevel || variant.personalizationLevel === "Standard");
   const featuredVariant = variants.find((variant) => variant.available) || variants[0];
   const category = findCategory({ collections, productType: product.productType, title: product.title });
   const minPrice = product.priceRange?.minVariantPrice;
@@ -229,10 +233,19 @@ function applyRemoteCart(cart) {
     image: line.merchandise.product.featuredImage?.url || "",
     price: Number(line.merchandise.price.amount),
     currency: line.merchandise.price.currencyCode,
-    quantity: line.quantity
+    quantity: line.quantity,
+    ...personalizationInfo(line.attributes)
   }));
   state.remoteSubtotal = cart.cost.subtotalAmount;
   renderCart();
+}
+
+// Personalized lines: show the summary; their quantity is fixed by the personalization (change it by personalizing again).
+function personalizationInfo(attributes = []) {
+  const get = (key) => attributes?.find((attribute) => attribute.key === key)?.value || "";
+  if (get("_Personalization fee for")) return { personalized: true, fixedQuantity: true, summary: "One-time setup fee" };
+  if (!get("_Personalization ID")) return {};
+  return { personalized: true, fixedQuantity: true, summary: get("Personalization"), bulk: Boolean(get("_Bulk ID")) };
 }
 
 function getVisibleProducts() {
@@ -364,7 +377,43 @@ function openProduct(productId, updateHistory = true) {
   if (firstAvailable >= 0) select.value = String(firstAvailable);
   if (options.length > 1) showSelectedVariant();
   document.querySelector("#dialog-add").disabled = product.available === false || firstAvailable < 0;
+  document.querySelector("#dialog-add").hidden = false;
   elements.dialog.showModal();
+  attachPersonalization(product);
+}
+
+// Personalization (off for customers until approved): the script is only loaded when the server says it's on,
+// or for the signed-in owner's preview. Otherwise the product dialog is exactly as before.
+let personalizationStatus = null;
+async function attachPersonalization(product) {
+  const mount = document.querySelector("#personalize-mount");
+  mount.replaceChildren();
+  try {
+    personalizationStatus ||= fetch("/api/personalize/status", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : { enabled: false })).catch(() => ({ enabled: false }));
+    if (!(await personalizationStatus).enabled) return;
+    if (!window.IconicPersonalize) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/personalize.js?v=2";
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    if (state.activeProduct?.id !== product.id) return;
+    await window.IconicPersonalize.attach(product, {
+      mount,
+      setPlainAddVisible: (visible) => { document.querySelector("#dialog-add").hidden = !visible; },
+      beforeOpen: () => elements.dialog.close(),
+      addLines: async (lines) => {
+        const result = await apiRequest("/api/cart", { method: "POST", body: JSON.stringify({ cartId: state.shopifyCartId || null, lines }) });
+        applyRemoteCart(result.cart);
+      },
+      toast: showToast
+    });
+  } catch {
+    mount.replaceChildren();
+  }
 }
 
 function showSelectedVariant() {
@@ -410,12 +459,13 @@ function renderCart() {
       <img src="${escapeHTML(item.image)}" alt="${escapeHTML(item.title)}" />
       <div class="cart-line-info">
         <h3>${escapeHTML(item.title)}</h3>
-        <p>${escapeHTML(item.variant || "One size")}</p>
-        <div class="quantity-control" aria-label="Quantity controls">
+        <p>${escapeHTML(String(item.variant || "One size").replace(/ \/ Personalized[^/]*$| \/ Standard$/, ""))}</p>
+        ${item.personalized ? `<p class="cart-personalization">${escapeHTML(item.summary)}</p>` : ""}
+        ${item.fixedQuantity ? `<p class="cart-fixed-qty">Qty ${item.quantity}</p>` : `<div class="quantity-control" aria-label="Quantity controls">
           <button type="button" data-quantity="-1" data-index="${index}" aria-label="Decrease quantity">−</button>
           <span>${item.quantity}</span>
           <button type="button" data-quantity="1" data-index="${index}" aria-label="Increase quantity">+</button>
-        </div>
+        </div>`}
       </div>
       <div class="cart-line-end"><strong>${formatPrice(item.price * item.quantity, item.currency)}</strong><button class="remove-line" type="button" data-remove="${index}">Remove</button></div>
     </article>`).join("");

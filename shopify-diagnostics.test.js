@@ -26,7 +26,7 @@ function mock({ installed, token = installed, locations = installed.includes("re
 }
 
 const env = { SHOPIFY_STORE_DOMAIN: "diag-test.myshopify.com", SHOPIFY_ADMIN_CLIENT_ID: "client-id-value", SHOPIFY_ADMIN_CLIENT_SECRET: "shpss_client_secret_value" };
-const ALL = ["write_products", "write_files", "write_shipping", "write_inventory", "read_locations", "read_publications", "write_legal_policies"];
+const ALL = ["write_products", "write_files", "write_shipping", "write_inventory", "read_locations", "read_publications", "write_legal_policies", "read_orders", "write_draft_orders"];
 
 test("diagnostics report store, app, permissions and last success without exposing secrets", async () => {
   const repo = memoryRepo();
@@ -46,9 +46,9 @@ test("missing permissions are listed, and read_locations is satisfied by a passi
   const repo = memoryRepo();
   const missing = await diagnostics(env, mock({ installed: ["write_products", "write_files", "write_shipping", "read_inventory"] }).fetchImpl, repo, { refresh: true });
   assert.equal(missing.status, "missing_permissions");
-  assert.deepEqual(missing.missing, ["write_inventory", "read_locations", "read_publications", "read_legal_policies", "write_legal_policies"]);
+  assert.deepEqual(missing.missing, ["write_inventory", "read_locations", "read_publications", "read_legal_policies", "write_legal_policies", "read_orders", "write_draft_orders"]);
   assert.equal(missing.locationTest.ok, false);
-  const probe = await diagnostics(env, mock({ installed: ["write_products", "write_files", "write_shipping", "write_inventory", "read_publications", "write_legal_policies"], locations: true }).fetchImpl, repo, { refresh: true });
+  const probe = await diagnostics(env, mock({ installed: ["write_products", "write_files", "write_shipping", "write_inventory", "read_publications", "write_legal_policies", "read_orders", "write_draft_orders"], locations: true }).fetchImpl, repo, { refresh: true });
   assert.deepEqual(probe.missing, []);
   assert.equal(probe.permissions.find((p) => p.scope === "read_locations").note, "location test passed");
 });
@@ -89,7 +89,7 @@ test("the production case: alias domain, write scopes standing in for read scope
   assert.equal(d.configuredIsAlias, true);
   assert.equal(d.storeId, "gid://shopify/Shop/101747523954");
   assert.equal(d.status, "missing_permissions");
-  assert.deepEqual(d.missing, ["write_inventory", "read_locations", "read_legal_policies", "write_legal_policies"]);
+  assert.deepEqual(d.missing, ["write_inventory", "read_locations", "read_legal_policies", "write_legal_policies", "read_orders", "write_draft_orders"]);
   assert.deepEqual(d.onlyInstalled, [], "read_files/read_products/read_shipping are covered by their write scopes");
   assert.deepEqual(d.onlyInToken, []);
   assert.equal(d.permissions.find((p) => p.scope === "read_products").onToken, true);

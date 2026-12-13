@@ -152,6 +152,11 @@ async function upsertDraftProduct(env, fetchImpl, listing, { productId = null, c
 }
 
 async function upsertDraftProductOnce(env, fetchImpl, listing, { productId = null, collectionIds = [], variantImages = true } = {}) {
+  // Shopify can't share one stock count between variants. Personalization price levels are extra variants of the
+  // same physical item, so they (and the Standard variants) must never carry their own stock counts.
+  if (listing.personalizationLevels?.length && listing.variants.some((v) => v.inventoryTracked === true)) {
+    throw new ShopifyAdminError(400, "Personalization price levels can't be used on stock-tracked variants (each variant would get its own stock count and could oversell). Keep this product made to order.");
+  }
   const input = {
     title: listing.title,
     status: "DRAFT",
@@ -181,6 +186,19 @@ async function upsertDraftProductOnce(env, fetchImpl, listing, { productId = nul
   if (result.userErrors?.length) throw new ShopifyAdminError(400, `Shopify: ${result.userErrors.map((e) => e.message).join("; ")}`, result.userErrors);
   if (result.product?.status !== "DRAFT") throw new ShopifyAdminError(500, "Safety check: Shopify product is not a draft.");
   return result.product;
+}
+
+// Every variant of a product (id, sku), paging past productSet's first 100.
+async function allVariants(env, fetchImpl, productGid) {
+  const out = [];
+  let after = null;
+  for (let page = 0; page < 12; page += 1) {
+    const data = await graphql(env, fetchImpl, `query($id: ID!, $after: String) { product(id: $id) { variants(first: 250, after: $after) { nodes { id sku } pageInfo { hasNextPage endCursor } } } }`, { id: productGid, after });
+    out.push(...data.product.variants.nodes);
+    if (!data.product.variants.pageInfo.hasNextPage) break;
+    after = data.product.variants.pageInfo.endCursor;
+  }
+  return out;
 }
 
 // Finds a collection by exact title or creates it (Shopify creates it unpublished).
@@ -250,4 +268,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };
+module.exports = { allVariants, hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };
