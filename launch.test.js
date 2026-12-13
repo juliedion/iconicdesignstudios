@@ -39,7 +39,10 @@ test("readiness groups tasks by status, links to the exact Shopify settings, and
   assert.equal(byId["store-name"].status, "completed");
   assert.equal(byId["payments"].status, "blocked");
   assert.equal(byId["payments"].link.href, "https://admin.shopify.com/store/606t75-cv/settings/payments");
-  for (const id of ["business-registration", "ein", "sales-tax", "extra-carriers"]) assert.equal(byId[id].status, "deferred", id);
+  for (const id of ["ein", "extra-carriers"]) assert.equal(byId[id].status, "deferred", id);
+  for (const id of ["business-registration", "sales-tax", "payments", "test-order", "products-published"]) assert.equal(byId[id].blocker, true, id);
+  assert.equal(byId["sales-tax"].status, "pending", "tax registration is a launch blocker, not deferred");
+  assert.deepEqual(r.blockersLeft.map((b) => b.id).sort(), ["business-registration", "payments", "products-published", "sales-tax", "test-order"]);
   assert.equal(byId["yoycol-location"].status, "pending");
   assert.equal(byId["free-shipping-profile"].status, "blocked");
   assert.equal(byId["products-published"].status, "pending");
@@ -65,15 +68,28 @@ test("saved settings mark tasks complete, and manual check-offs are limited to m
     fulfillment_locations: { routes: { yoycol: { locationId: "gid://shopify/Location/9", locationName: "Yoycol — Print on Demand", profileId: "gid://shopify/DeliveryProfile/3", profileName: "Free" } }, suppliers: {} },
     local_delivery: { enabled: true, mode: "radius", homeState: "NY", zones: [{ name: "Zone 1", upToMiles: 6, fee: 5, minOrder: 20 }, { name: "Zone 2", upToMiles: 15, fee: 20, minOrder: 20 }] }
   });
-  await launch.setManual(repo, "payments", "completed", launch.MANUAL_IDS);
-  await assert.rejects(launch.setManual(repo, "store-name", "completed", launch.MANUAL_IDS), /automatic/);
-  await assert.rejects(launch.setManual(repo, "payments", "done", launch.MANUAL_IDS), /Unknown status/);
+  await launch.setManual(repo, "payments", "completed");
+  await assert.rejects(launch.setManual(repo, "store-name", "completed"), /automatically/);
+  await assert.rejects(launch.setManual(repo, "payments", "done"), /Unknown status/);
+  await assert.rejects(launch.setManual(repo, "sales-tax", "deferred"), /launch blocker/);
+  await assert.rejects(launch.setManual(repo, "nope", "deferred"), /Unknown task/);
+  // Nonessential tasks can be deferred, automatic ones included; policy drafts stay available.
+  await launch.setManual(repo, "policy-refund_policy", "deferred");
+  await launch.setManual(repo, "checkout-branding", "deferred");
+  await launch.setManual(repo, "inventory-locations", "deferred");
   const r = await launch.readiness(env, mock(ALL).fetchImpl, repo);
   const byId = Object.fromEntries(r.tasks.map((task) => [task.id, task]));
   assert.equal(byId["yoycol-location"].status, "completed");
   assert.equal(byId["free-shipping-profile"].status, "completed");
   assert.equal(byId["payments"].status, "completed");
   assert.equal(byId["test-order"].status, "pending", "unblocked once payments are done");
+  assert.equal(byId["policy-refund_policy"].status, "deferred");
+  assert.equal(byId["policy-refund_policy"].deferredByYou, true);
+  assert.equal(byId["checkout-branding"].status, "deferred");
+  assert.equal(byId["yoycol-location"].status, "completed", "a completed task is never shown as deferred");
+  await launch.setManual(repo, "policy-refund_policy", null);
+  const again = await launch.readiness(env, mock(ALL).fetchImpl, repo);
+  assert.equal(again.tasks.find((t) => t.id === "policy-refund_policy").status, "pending");
   assert.equal(byId["local-delivery"].status, "completed");
   assert.match(byId["local-delivery"].detail, /Up to 6 mi \$5 \(min \$20\), 6–15 mi \$20 \(min \$20\)/);
 });

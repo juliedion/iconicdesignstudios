@@ -32,10 +32,22 @@ async function getManual(repo) {
   return { ...(await repo.getSetting(MANUAL_SETTING, {})) };
 }
 
-// The owner marks a manual task done (or not), or changes a deferred task's status.
-async function setManual(repo, id, status, ids) {
-  if (!ids.includes(id)) throw Object.assign(new Error("Unknown or automatic task."), { status: 400 });
-  if (status !== null && !STATUSES.includes(status)) throw Object.assign(new Error("Unknown status."), { status: 400 });
+// Launch blockers: these must be done (or confirmed not applicable) before opening, so they can't be deferred.
+const BLOCKER_IDS = ["payments", "test-order", "business-registration", "sales-tax", "products-published"];
+const MANUAL_IDS = ["store-contact", "checkout-branding", "email-templates", "privacy-additions", "return-rules", "in-house-rates", "payments", "checkout-settings", "test-order", "business-registration", "ein", "sales-tax", "extra-carriers"];
+// Automatic tasks keep their live status, but any that isn't a blocker can be deferred (and undeferred).
+const AUTO_IDS = ["app-connection", "app-permissions", "store-name", "policies", "policy-refund_policy", "policy-shipping_policy", "policy-terms_of_service", "policy-contact_information",
+  "yoycol-location", "free-shipping-profile", "inventory-locations", "local-delivery", "storefront-policies", "storefront-categories", "products-published"];
+
+const fail = (message) => Object.assign(new Error(message), { status: 400 });
+
+// The owner marks a manual task's status, or defers / undefers any task that isn't a launch blocker.
+async function setManual(repo, id, status) {
+  const isManual = MANUAL_IDS.includes(id);
+  if (!isManual && !AUTO_IDS.includes(id)) throw fail("Unknown task.");
+  if (status !== null && !STATUSES.includes(status)) throw fail("Unknown status.");
+  if (status === "deferred" && BLOCKER_IDS.includes(id)) throw fail("This is a launch blocker, so it can't be deferred. Mark it done if it doesn't apply to you.");
+  if (!isManual && status !== null && status !== "deferred") throw fail("This task updates automatically: it can only be deferred or undeferred.");
   const manual = await getManual(repo);
   if (status === null) delete manual[id];
   else manual[id] = { status, at: new Date().toISOString() };
@@ -75,8 +87,17 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
 
   const tasks = [];
   // auto: computed from live data. manual: the owner checks it off. Both can carry a link.
-  const add = (task) => tasks.push({ manual: false, ...task });
-  const addManual = (task, fallback = "pending") => tasks.push({ ...task, manual: true, status: manual[task.id]?.status || fallback, updatedAt: manual[task.id]?.at || null });
+  const blocker = (id) => BLOCKER_IDS.includes(id);
+  // A non-blocker you deferred shows as deferred until it's actually done.
+  const add = (task) => {
+    const deferred = !blocker(task.id) && manual[task.id]?.status === "deferred" && task.status !== "completed";
+    tasks.push({ manual: false, blocker: blocker(task.id), deferrable: !blocker(task.id), ...task, status: deferred ? "deferred" : task.status, deferredByYou: deferred });
+  };
+  const addManual = (task, fallback = "pending") => {
+    let status = manual[task.id]?.status || fallback;
+    if (blocker(task.id) && status === "deferred") status = fallback === "deferred" ? "pending" : fallback;
+    tasks.push({ ...task, manual: true, blocker: blocker(task.id), deferrable: !blocker(task.id), status, updatedAt: manual[task.id]?.at || null });
+  };
 
   // ---- Shopify connection ----
   add({ id: "app-connection", group: "Shopify connection", title: "Studio connected to Shopify",
@@ -176,20 +197,21 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
     detail: productStatus ? `${productStatus.active} active, ${productStatus.draft} draft. The Studio never publishes: you publish each product yourself when it's ready.` : "Product counts unavailable.",
     link: link("/products?status=draft", "Drafts in Shopify") });
 
-  // ---- Deferred on purpose ----
-  addManual({ id: "business-registration", group: "Deferred", title: "Business registration (LLC or DBA)",
-    detail: "Deferred. Not needed to use the Studio; policies work without it. When you register, add the legal name in Settings → Store policies.",
-    link: null }, "deferred");
-  addManual({ id: "ein", group: "Deferred", title: "EIN", detail: "Deferred.", link: null }, "deferred");
-  addManual({ id: "sales-tax", group: "Deferred", title: "Sales tax registration and collection",
-    detail: "Deferred. When ready, register with your state and turn on collection in Settings → Taxes and duties.",
-    link: link("/settings/taxes") }, "deferred");
-  addManual({ id: "extra-carriers", group: "Deferred", title: "Additional shipping carriers", detail: "Deferred.", link: link("/settings/shipping") }, "deferred");
+  // ---- Registrations & tax (general guidance, not legal or tax advice) ----
+  addManual({ id: "business-registration", group: "Registrations & tax", title: "Business name registration (assumed name / DBA), if it applies",
+    detail: "In New York, someone selling under a name other than their own legal name generally files an assumed name certificate (DBA) with their county clerk. An LLC is optional and not needed for the Studio. If this doesn't apply to you, mark it done. Confirm with your county clerk or an accountant.",
+    link: null });
+  addManual({ id: "sales-tax", group: "Registrations & tax", title: "Sales tax registration (Certificate of Authority)",
+    detail: "New York generally requires a Certificate of Authority before you make taxable sales (the state asks for the application at least 20 days before you start). Then turn on tax collection in Shopify → Settings → Taxes and duties. Confirm with the NYS Department of Taxation or an accountant.",
+    link: link("/settings/taxes") });
+  addManual({ id: "ein", group: "Later", title: "EIN",
+    detail: "Optional for a sole proprietor without employees. Needed later if you hire, form a multi-member LLC, or your bank asks for one.", link: null }, "deferred");
+  addManual({ id: "extra-carriers", group: "Later", title: "Additional shipping carriers", detail: "Deferred.", link: link("/settings/shipping") }, "deferred");
 
   const counts = Object.fromEntries(STATUSES.map((s) => [s, tasks.filter((t) => t.status === s).length]));
-  return { checkedAt: new Date().toISOString(), store: diag.store || null, admin, counts, tasks, manualIds: tasks.filter((t) => t.manual).map((t) => t.id) };
+  const blockersLeft = tasks.filter((t) => t.blocker && t.status !== "completed").map((t) => ({ id: t.id, title: t.title, status: t.status }));
+  return { checkedAt: new Date().toISOString(), store: diag.store || null, admin, counts, blockersLeft, tasks };
 }
 
-const MANUAL_IDS = ["store-contact", "checkout-branding", "email-templates", "privacy-additions", "return-rules", "in-house-rates", "payments", "checkout-settings", "test-order", "business-registration", "ein", "sales-tax", "extra-carriers"];
 
-module.exports = { readiness, setManual, MANUAL_IDS, MANUAL_SETTING, STATUSES, adminBase };
+module.exports = { readiness, setManual, MANUAL_IDS, AUTO_IDS, BLOCKER_IDS, MANUAL_SETTING, STATUSES, adminBase };

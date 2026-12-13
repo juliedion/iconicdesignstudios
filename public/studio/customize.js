@@ -699,7 +699,7 @@
         progress),
       h("div", { class: "panel-card stack" }, h("h3", { text: `3. Collection products (${products.length})` }),
         products.length ? productGrid : h("p", { class: "hint", text: "Coordinated drafts appear here." }),
-        h("p", { class: "hint", text: "Bulk print-file rendering and bulk Yoycol mockups unlock after the first single-product workflow is verified." }))));
+        h("p", { class: "hint", text: "For bulk print files, Yoycol mockups, pricing and Shopify drafts, use \u201cBuild all designs on these products in a workflow\u201d above: it runs every product in this collection through the same steps." }))));
   }
 
   S.registerView("customize", renderCustomizer);

@@ -256,10 +256,10 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
     await send(response, 200, await launch.readiness(env, fetchImpl, repo, { studioProducts: products }));
     return true;
   }
-  const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9-]+)$/);
+  const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9_-]+)$/);
   if (launchTask && method === "PUT") {
     const body = await readJson(request);
-    await send(response, 200, { manual: await launch.setManual(repo, launchTask[1], body.status ?? null, launch.MANUAL_IDS) });
+    await send(response, 200, { manual: await launch.setManual(repo, launchTask[1], body.status ?? null) });
     return true;
   }
 

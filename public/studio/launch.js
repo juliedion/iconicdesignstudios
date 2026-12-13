@@ -8,7 +8,7 @@
   const { h, api, toast } = S;
   const fill = (node, ...children) => { node.replaceChildren(...children.flat().filter(Boolean)); return node; };
   const LABEL = { completed: "Completed", pending: "Pending", deferred: "Deferred", blocked: "Blocked" };
-  const local = { filter: "open" };
+  const local = { filter: "blockers" };
 
   function linkFor(task) {
     if (!task.link) return null;
@@ -16,14 +16,24 @@
     return h("a", { class: "btn", href: task.link.href, "data-view": task.link.href.split("/").pop() || "overview", text: task.link.label });
   }
 
+  async function setStatus(task, status, reload) {
+    try { await api(`/launch/tasks/${task.id}`, { method: "PUT", body: JSON.stringify({ status }) }); toast(`${task.title}: ${status ? LABEL[status] : "back on the list"}.`); reload(); }
+    catch (error) { toast(error.message, true); }
+  }
+
   function manualControl(task, reload) {
-    if (!task.manual) return h("span", { class: "small muted", text: "Updates automatically" });
-    const select = h("select", { "aria-label": `Status of ${task.title}` }, Object.entries(LABEL).map(([value, text]) => h("option", { value, text })));
+    if (!task.manual) {
+      const auto = h("span", { class: "small muted", text: "Updates automatically" });
+      if (!task.deferrable || task.status === "completed") return auto;
+      return h("div", { class: "launch-manual" }, auto, task.deferredByYou
+        ? h("button", { class: "link-btn", type: "button", text: "Undefer", onclick: () => setStatus(task, null, reload) })
+        : h("button", { class: "link-btn", type: "button", text: "Defer", onclick: () => setStatus(task, "deferred", reload) }));
+    }
+    const options = Object.entries(LABEL).filter(([value]) => task.deferrable || value !== "deferred")
+      .map(([value, text]) => h("option", { value, text: task.blocker && value === "completed" ? "Done / doesn't apply" : text }));
+    const select = h("select", { "aria-label": `Status of ${task.title}` }, options);
     select.value = task.status;
-    select.addEventListener("change", async () => {
-      try { await api(`/launch/tasks/${task.id}`, { method: "PUT", body: JSON.stringify({ status: select.value }) }); toast(`${task.title}: ${LABEL[select.value]}.`); reload(); }
-      catch (error) { toast(error.message, true); select.value = task.status; }
-    });
+    select.addEventListener("change", () => setStatus(task, select.value, reload));
     return h("label", { class: "launch-manual" }, h("span", { class: "small muted", text: "You mark this:" }), select);
   }
 
@@ -33,24 +43,29 @@
     let data;
     try { data = await api("/launch"); } catch (error) { fill(root, h("p", { class: "warn", text: error.message })); return; }
     const reload = () => render();
-    const shown = data.tasks.filter((t) => local.filter === "all" || (local.filter === "open" ? t.status === "pending" || t.status === "blocked" : t.status === local.filter));
+    const shown = data.tasks.filter((t) => local.filter === "all" || (local.filter === "blockers" ? t.blocker && t.status !== "completed"
+      : local.filter === "open" ? t.status === "pending" || t.status === "blocked" : t.status === local.filter));
     const groups = [...new Set(shown.map((t) => t.group))];
     const total = data.tasks.filter((t) => t.status !== "deferred").length;
     const done = data.counts.completed;
-    const filters = [["open", "To do"], ["all", "All"], ["completed", "Completed"], ["pending", "Pending"], ["blocked", "Blocked"], ["deferred", "Deferred"]];
+    const filters = [["blockers", "Launch blockers"], ["open", "To do"], ["all", "All"], ["completed", "Completed"], ["pending", "Pending"], ["blocked", "Blocked"], ["deferred", "Deferred"]];
     fill(root,
       h("div", { class: "launch-summary" },
         ...["completed", "pending", "blocked", "deferred"].map((status) => h("button", { type: "button", class: `launch-count is-${status}${local.filter === status ? " is-active" : ""}`, onclick: () => { local.filter = status; render(); } },
           h("strong", { text: String(data.counts[status]) }), h("span", { text: LABEL[status] })))),
       h("div", { class: "launch-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done), "aria-label": "Launch tasks completed" },
         h("span", { style: `width:${total ? Math.round((done / total) * 100) : 0}%` })),
+      data.blockersLeft.length
+        ? h("p", { class: "warn", text: `Launch blockers left (${data.blockersLeft.length}): ${data.blockersLeft.map((b) => b.title).join(" · ")}. Everything else can wait or be deferred.` })
+        : h("p", { class: "ok-note", text: "No launch blockers left." }),
       h("p", { class: "hint", text: `${done} of ${total} launch tasks done (deferred tasks aren't counted). Checked ${S.when(data.checkedAt)}. Links marked ↗ open the exact Shopify settings page.` }),
       h("div", { class: "row launch-filters" }, filters.map(([value, text]) => h("button", { type: "button", class: `btn${local.filter === value ? " btn-primary" : ""}`, text, onclick: () => { local.filter = value; render(); } })),
         h("button", { type: "button", class: "btn", text: "Recheck", onclick: reload })),
       shown.length ? groups.map((group) => h("section", { class: "panel-card stack" }, h("h3", { text: group }),
         h("ul", { class: "launch-list" }, shown.filter((t) => t.group === group).map((task) => h("li", { class: `launch-task is-${task.status}` },
           h("span", { class: `launch-status is-${task.status}`, text: LABEL[task.status] }),
-          h("div", { class: "launch-body" }, h("strong", { text: task.title }), h("p", { class: "small", text: task.detail || "" })),
+          h("div", { class: "launch-body" }, h("strong", { text: task.title }), task.blocker ? h("span", { class: "chip off", style: "margin-left:8px", text: "Launch blocker" }) : null,
+            h("p", { class: "small", text: task.detail || "" })),
           h("div", { class: "launch-actions" }, linkFor(task), manualControl(task, reload)))))))
         : h("p", { class: "ok-note", text: local.filter === "open" ? "Nothing left to do here." : "No tasks with this status." }));
   }
