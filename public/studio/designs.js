@@ -1063,7 +1063,7 @@
       // Each card loads independently so one failing service can't blank the page.
       const providersCard = await aiProvidersCard().catch((error) => h("div", { class: "panel-card" }, h("p", { class: "warn", text: `AI providers couldn't load: ${error.message}` })));
       const pricingCard = await pricingSettingsCard().catch((error) => h("div", { class: "panel-card stack" }, h("h3", { text: "Pricing & Shopify" }), h("p", { class: "warn", text: `This section couldn't load: ${error.message}` })));
-      root.replaceChildren(shopifyConnectionCard(), storePoliciesCard(), pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
+      root.replaceChildren(shopifyConnectionCard(), productionChecksCard(), storePoliciesCard(), pricingCard, providersCard, h("div", { class: "cards", style: "margin-top:20px" },
         h("article", { class: "card" },
           h("h2", { text: "Yoycol design creation" }),
           h("p", { text: "Creating a design in Yoycol uploads your print files to your Yoycol account and returns real product mockups. It does not publish, order or charge anything." }),
@@ -1085,6 +1085,44 @@
     } catch (error) {
       root.replaceChildren(h("div", { class: "empty", text: error.message }));
     }
+  }
+
+  // ---------- Production checks (owner-run, each confirmed) ----------
+  function productionChecksCard() {
+    const out = h("div", { class: "stack" });
+    const showSteps = (title, result) => {
+      out.replaceChildren(
+        h("p", { class: result.ok ? "ok-note" : "warn", text: `${title}: ${result.ok ? "passed" : "did not pass"}${result.access ? ` (store access: ${result.access})` : ""}` }),
+        h("ul", { class: "plain-list" }, (result.steps || []).map((s) => h("li", {}, h("strong", { text: `${s.ok ? "✓" : "✗"} ${s.name}` }), h("div", { class: "muted small", text: `${s.detail}${s.ms != null ? ` · ${s.ms} ms` : ""}` })))),
+        result.adminUrl ? h("p", {}, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "Open the draft test product in Shopify" })) : null);
+    };
+    const run = async (button, path, question, title) => {
+      if (!window.confirm(question)) return;
+      button.disabled = true;
+      out.replaceChildren(h("div", { class: "loading", text: "Running…" }));
+      try {
+        const result = await api(path, { method: "POST", body: JSON.stringify({ confirm: true }) });
+        if (path.endsWith("/remove")) out.replaceChildren(h("p", { class: "ok-note", text: result.removed ? "Test product deleted." : result.detail }));
+        else showSteps(title, result);
+      } catch (error) {
+        out.replaceChildren(h("p", { class: "bad", text: error.message }));
+      } finally {
+        button.disabled = false;
+      }
+    };
+    const blobBtn = h("button", { class: "btn btn-sm", type: "button", text: "Test file storage" });
+    blobBtn.addEventListener("click", () => run(blobBtn, "/checks/blob",
+      "Upload a 70-byte test file to Vercel Blob, read it back and delete it? This uses 4 storage operations; Vercel only bills if your plan's included usage is already used up.", "File storage"));
+    const shopBtn = h("button", { class: "btn btn-sm", type: "button", text: "Test product & variant images" });
+    shopBtn.addEventListener("click", () => run(shopBtn, "/checks/shopify-images",
+      "Create (or update) ONE draft test product in Shopify, \"Iconic Studio test: image check\", with two colors and one image each? It stays a draft and is never published.", "Shopify images"));
+    const removeBtn = h("button", { class: "btn btn-sm", type: "button", text: "Delete the test product" });
+    removeBtn.addEventListener("click", () => run(removeBtn, "/checks/shopify-images/remove",
+      "Delete the draft test product from Shopify? Only the tagged, untouched draft test product can be deleted.", "Remove"));
+    return h("div", { class: "panel-card stack", style: "margin-top:20px" },
+      h("h3", { text: "Production checks" }),
+      h("p", { class: "hint", text: "Run these after a deploy. Each one asks first. Nothing is published, ordered or charged by the Studio." }),
+      h("div", { class: "chips" }, blobBtn, shopBtn, removeBtn), out);
   }
 
   // ---------- AI image providers ----------
