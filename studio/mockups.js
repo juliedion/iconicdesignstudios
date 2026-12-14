@@ -103,7 +103,8 @@ function cleanLayer(l = {}, i = 0) {
   return {
     key: str(l.key, 40) || `area-${i + 1}`, label: str(l.label, 40) || `Area ${i + 1}`, placement: str(l.placement, 60) || null,
     quad, warp,
-    fit: ["contain", "cover", "width"].includes(l.fit) ? l.fit : "contain",
+    // "stretch": the print area fills the quad exactly (used by Customizer live previews: the quad IS the print area).
+    fit: ["contain", "cover", "width", "stretch"].includes(l.fit) ? l.fit : "contain",
     anchor: ["center", "top"].includes(l.anchor) ? l.anchor : "center",
     scale: num(l.scale, 0.1, 2, 1), rotation: num(l.rotation, -180, 180, 0), offsetX: num(l.offsetX, -0.5, 0.5, 0), offsetY: num(l.offsetY, -0.5, 0.5, 0),
     curvature: num(l.curvature, 0, 1, warp === "cylinder" ? 0.35 : 0), bend: num(l.bend, -0.5, 0.5, 0),
@@ -112,6 +113,7 @@ function cleanLayer(l = {}, i = 0) {
     shadows: num(l.shadows, 0, 1.5, 0.85), highlights: num(l.highlights, 0, 1.5, 0.5), displacement: num(l.displacement, 0, 30, 4),
     displacementMapId: uuidOrNull(l.displacementMapId), maskId: uuidOrNull(l.maskId),
     textureId: uuidOrNull(l.textureId), textureStrength: num(l.textureStrength, 0, 1, 0.25), textureBlend: BLENDS.includes(l.textureBlend) ? l.textureBlend : "overlay",
+    clipToProduct: l.clipToProduct === true,
     widthIn: l.widthIn ? num(l.widthIn, 0.1, 120, null) : null, heightIn: l.heightIn ? num(l.heightIn, 0.1, 120, null) : null
   };
 }
@@ -160,7 +162,15 @@ function cleanExport(v = {}) {
   return { preset, format, width, height, background: hex(v.background) || "#FFFFFF", fit: v.fit === "cover" ? "cover" : "contain" };
 }
 
+// Photos a product already has (supplier display image, Product Library photos): the only URLs the Studio will copy into
+// the Mockup Library for live previews, so the import can't be pointed at arbitrary addresses.
+function productPhotoUrls(product) {
+  const urls = [product?.image_url, ...((product?.details?.photos || []).map((p) => (typeof p === "string" ? p : p?.url)))];
+  return [...new Set(urls.filter((u) => typeof u === "string" && (/^https:\/\/[^\s]+$/i.test(u) || /^\/api\/studio\/files\/studio\/[\w/.-]+$/.test(u))))].slice(0, 20);
+}
+
 module.exports = {
+  productPhotoUrls,
   VIEWS, DEFAULT_PRODUCT_TYPES, ASSET_KINDS, BASE_KINDS, WARPS, BLENDS, DECORATION_EFFECTS, EXPORT_PRESETS, FORMATS, MAX_JOB_RENDERS,
   MockupError, cleanAssetLicense, assetRights, cleanLayer, cleanSettings, renderKey, bytesPerImage, estimate, cleanExport, str, uuidOrNull, hex
 };

@@ -54,7 +54,8 @@
     const unrolled = layer.warp === "cylinder" ? qw * (A / 2) / Math.sin(half) : qw;
     const quadAspect = unrolled / Math.max(1, qh);
     let fw, fh;
-    if (layer.fit === "cover" ? artAspect < quadAspect : artAspect > quadAspect || layer.fit === "width") { fw = 1; fh = quadAspect / artAspect; } else { fh = 1; fw = artAspect / quadAspect; }
+    // "stretch": the art IS the whole print area (live previews pass the print area itself), so it fills the quad exactly.
+    if (layer.fit === "stretch") { fw = 1; fh = 1; } else if (layer.fit === "cover" ? artAspect < quadAspect : artAspect > quadAspect || layer.fit === "width") { fw = 1; fh = quadAspect / artAspect; } else { fh = 1; fw = artAspect / quadAspect; }
     fw *= layer.scale; fh *= layer.scale;
     const u0 = (1 - fw) / 2 + layer.offsetX;
     const v0 = (layer.anchor === "top" ? 0 : (1 - fh) / 2) + layer.offsetY;
@@ -161,6 +162,16 @@
     return { mask, native: false, removed: removed / (W * H), backdrop: bg };
   }
 
+  // The product's outline, retrying with tighter tolerances when a light product sits on a light backdrop.
+  function productOutline(base, tolerance = 28) {
+    let last = null;
+    for (const tol of [tolerance, 14, 7]) {
+      const pm = productMask(base, tol);
+      if (pm.native || (pm.removed > 0.03 && pm.removed < 0.9)) return pm;
+      last = pm;
+    }
+    return last;
+  }
   function maskCanvas(mask, W, H) {
     const c = canvas(W, H);
     const ctx = ctx2d(c);
@@ -465,9 +476,28 @@
     return { ratio: opaqueEdge / edge, fullyOpaque: opaqueEdge === edge };
   }
 
+  async function layerMask(url, W, H) {
+    const mc = canvas(W, H);
+    const mctx = ctx2d(mc);
+    mctx.drawImage(await load(url), 0, 0, W, H);
+    const md = mctx.getImageData(0, 0, W, H).data;
+    const mask = new Uint8ClampedArray(W * H);
+    for (let p = 0; p < W * H; p++) mask[p] = (lum(md[p * 4], md[p * 4 + 1], md[p * 4 + 2]) * md[p * 4 + 3]) / 255;
+    return mask;
+  }
+
   // ---------- main render ----------
   // payload: { template (settings, base_url, refs, base_*), design, color, colorHex, decoration, effect, export }
-  async function render(payload, { maxSide = WORK_MAX, preview = false } = {}) {
+  // Per-photo analysis reused between live renders (the photo doesn't change while artwork is adjusted).
+  const analysis = new Map();
+  function analysed(key, make) {
+    if (!analysis.has(key)) { analysis.set(key, make()); if (analysis.size > 12) analysis.delete(analysis.keys().next().value); }
+    return analysis.get(key);
+  }
+
+  // options.live: a fast in-browser preview while artwork is adjusted (no file checks, no hash).
+  // payload.layerArt: { [layer.key]: canvas } draws a different image into each print-area layer (front, back, sleeves…).
+  async function render(payload, { maxSide = WORK_MAX, preview = false, live = false } = {}) {
     const t = payload.template;
     const settings = t.settings || {};
     const refs = t.refs || {};
@@ -506,8 +536,11 @@
     if (settings.productColor?.enabled && wantRgb) recolor(base, pm.mask, wantRgb, settings.productColor.strength ?? 0.9, region);
 
     // Artwork layers.
-    const L = lumMap(original, W, H);
-    const art = await artworkFor(payload.design).catch((e) => { throw new Error(e.message || "The design image couldn't be loaded."); });
+    const L = live ? analysed(`L|${t.base_url}|${W}x${H}`, () => lumMap(original, W, H)) : lumMap(original, W, H);
+    const layerArt = payload.layerArt || null;
+    const art = layerArt ? null : await artworkFor(payload.design).catch((e) => { throw new Error(e.message || "The design image couldn't be loaded."); });
+    const anyArt = layerArt ? Object.values(layerArt).some(Boolean) : Boolean(art);
+    const sharedArt = art;
     const effectName = payload.effect?.effect || "print";
     // The artwork is drawn straight onto the product so blend modes (multiply, screen…) see the fabric underneath;
     // artLayer keeps a plain copy for the contrast check.
@@ -518,10 +551,16 @@
     pctx.drawImage(base, 0, 0);
     let modeUsed = "overlay";
     const surfaceLum = (() => { const q = settings.layers?.[0]?.quad; if (!q) return 0.5; const cx = Math.round(((q[0].x + q[2].x) / 2) * W), cy = Math.round(((q[0].y + q[2].y) / 2) * H); return (L[clamp(cy, 0, H - 1) * W + clamp(cx, 0, W - 1)] || 128) / 255; })();
-    if (art) {
-      const edge = touchesEdge(art);
-      if (edge.ratio > 0.25 && !edge.fullyOpaque) add("clipped", "Artwork cropped", "warn", "The design's artwork runs into its own edges: part of it may have been cut off.");
-      for (const layer of settings.layers || []) {
+    if (anyArt) {
+      if (art && !live) {
+        const edge = touchesEdge(art);
+        if (edge.ratio > 0.25 && !edge.fullyOpaque) add("clipped", "Artwork cropped", "warn", "The design's artwork runs into its own edges: part of it may have been cut off.");
+      }
+      for (let layer of settings.layers || []) {
+        const art = layerArt ? layerArt[layer.key] : sharedArt;
+        if (!art) continue;
+        // "stretch" only makes sense when the art is the whole print area; a plain design is fitted instead of distorted.
+        if (layer.fit === "stretch" && !layerArt) layer = { ...layer, fit: "contain" };
         const quadPx = layer.quad.map((p) => ({ x: p.x * W, y: p.y * H }));
         if (layer.quad.some((p) => p.x < -0.001 || p.x > 1.001 || p.y < -0.001 || p.y > 1.001)) add("boundary", `${layer.label}: outside the photo`, "fail", "The print area runs past the edge of the photo, so part of the design is cut off.");
         const size = quadSize(quadPx);
@@ -532,7 +571,7 @@
         const exportScale = payload.export?.width ? Math.max(payload.export.width, payload.export.height || 0) / Math.max(W, H) : 1 / k;
         const destPx = mapper.unrolledPx * mapper.fit.fw * exportScale;
         const srcPx = art.width;
-        if (srcPx < destPx * 0.5) add("resolution", `${layer.label}: low resolution`, "warn", `The design is ${Math.round(art.width)} px wide but fills about ${Math.round(destPx)} px here: it will look soft.`);
+        if (!live && srcPx < destPx * 0.5) add("resolution", `${layer.label}: low resolution`, "warn", `The design is ${Math.round(art.width)} px wide but fills about ${Math.round(destPx)} px here: it will look soft.`);
         if (mapper.fit.u0 < -0.01 || mapper.fit.v0 < -0.01 || mapper.fit.u0 + mapper.fit.fw > 1.01 || mapper.fit.v0 + mapper.fit.fh > 1.01) add("boundary_fit", `${layer.label}: outside the print area`, "warn", "With this scale and offset the design spills past the printable boundary.");
         if (layer.warp === "cylinder" && layer.wrapAngle > 180) add("wrap_hidden", `${layer.label}: wraps out of view`, "pass", "Part of the wrap is on the far side of the product (normal for a full wrap; add a back view to show it).");
         const ratio = Math.max(side(quadPx[0], quadPx[1]) / Math.max(1, side(quadPx[3], quadPx[2])), side(quadPx[3], quadPx[2]) / Math.max(1, side(quadPx[0], quadPx[1])),
@@ -549,13 +588,15 @@
         const rank = { overlay: 0, enhanced: 1, simulated: 2 };
         if (rank[layerMode] > rank[modeUsed]) modeUsed = layerMode;
         let mask = null;
-        if (layer.maskId && refs[layer.maskId]) {
-          const mc = canvas(W, H);
-          const mctx = ctx2d(mc);
-          mctx.drawImage(await load(refs[layer.maskId]), 0, 0, W, H);
-          const md = mctx.getImageData(0, 0, W, H).data;
-          mask = new Uint8ClampedArray(W * H);
-          for (let p = 0; p < W * H; p++) mask[p] = (lum(md[p * 4], md[p * 4 + 1], md[p * 4 + 2]) * md[p * 4 + 3]) / 255;
+        if (layer.maskId && refs[layer.maskId]) mask = live ? await analysed(`M|${refs[layer.maskId]}|${W}x${H}`, () => layerMask(refs[layer.maskId], W, H)) : await layerMask(refs[layer.maskId], W, H);
+        // Keep the artwork on the product: clip to the product's outline, found from the photo's plain backdrop
+        // (or its transparency). Skipped when the backdrop can't be told apart from the product.
+        if (layer.clipToProduct) {
+          const outline = analysed(`P|${t.base_url}|${W}x${H}|${bg.tolerance || 28}`, () => productOutline(original, bg.tolerance || 28));
+          if (outline.native || (outline.removed > 0.03 && outline.removed < 0.9)) {
+            if (!mask) mask = outline.mask;
+            else { const m = new Uint8ClampedArray(W * H); for (let p = 0; p < W * H; p++) m[p] = Math.min(mask[p], outline.mask[p]); mask = m; }
+          } else if (!live) add("outline", `${layer.label}: product outline not found`, "warn", "The photo's backdrop isn't plain, so the artwork isn't clipped to the product. Use a blank photo on a plain backdrop or add a mask.");
         }
         let dispL = null;
         if (layer.displacementMapId && refs[layer.displacementMapId]) dispL = lumMap(await load(refs[layer.displacementMapId]), W, H);
@@ -643,9 +684,10 @@
       if (pm.removed > 0.9) add("background", "Product removed", "fail", "Most of the image was treated as backdrop: raise the tolerance or use a transparent PNG.");
     }
 
+    if (live) return { canvas: out, transparent: transparentOut, mode: modeUsed, checks, hash: null, width: W, height: H, baseWidth: baseImg.width, baseHeight: baseImg.height };
     // ---------- checks on the finished image ----------
     const fd = octx.getImageData(0, 0, W, H).data;
-    if (art && settings.layers?.length) {
+    if (anyArt && settings.layers?.length) {
       // Contrast: the artwork against the product right under it.
       const ad = alctx.getImageData(0, 0, W, H).data;
       const od = ctx2d(base).getImageData(0, 0, W, H).data;
@@ -795,5 +837,5 @@
     return { canvas: c, width: W, height: H, hasAlpha: Boolean(alpha), note: "Flattened composite: layers and smart objects are merged as saved." };
   }
 
-  window.StudioMockup = { render, exportCanvas, toBlob, thumbnail, zip, crc32, readPsd, homography, makeMapper, meshDraw, productMask, effectLayers, load, clearCache: () => cache.clear() };
+  window.StudioMockup = { render, exportCanvas, quadSize, productOutline, toBlob, thumbnail, zip, crc32, readPsd, homography, makeMapper, meshDraw, productMask, effectLayers, load, clearCache: () => cache.clear() };
 })();

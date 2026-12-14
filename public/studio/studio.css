@@ -631,3 +631,29 @@ canvas, video, svg { max-width: 100%; }
   .stack-mobile.has-select td:nth-child(3)::before { content: none; }
   .stack-mobile.has-select td:nth-child(2) { display: block; }
 }
+
+/* ---------- Customizer: live product preview ---------- */
+.lp-box { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lp-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #FFF4D6; border: 1px solid #F1DFA8; color: #6B4E00; font-family: var(--label); font-weight: 600; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+.lp-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.lp-toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+.lp-toolbar select { min-height: 34px; max-width: 100%; }
+.lp-zoom-ctl { display: inline-flex; align-items: center; gap: 4px; }
+.lp-zoom-ctl .btn { min-width: 34px; padding: 0 10px; }
+.lp-zoom-label { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; color: var(--slate); font-size: 12px; }
+.lp-busy { color: var(--slate); font-size: 12px; min-height: 1em; }
+.lp-stage { position: relative; max-height: min(66vh, 780px); overflow: auto; overscroll-behavior: contain; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); text-align: center; }
+.lp-stage:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+.lp-zoom { position: relative; display: inline-block; max-width: none; vertical-align: top; }
+.lp-out { display: block; width: 100%; height: auto; max-width: none; border-radius: 6px; }
+.lp-overlay { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; overflow: visible; cursor: grab; touch-action: none; }
+.lp-stage.is-dragging .lp-overlay { cursor: grabbing; }
+.lp-bound { fill: none; stroke: var(--pink); stroke-width: 1.5; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.lp-safe { fill: none; stroke: var(--navy); stroke-width: 1.2; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.lp-handle { fill: #fff; stroke: var(--pink-deep); stroke-width: 2.5; vector-effect: non-scaling-stroke; cursor: grab; }
+.lp-handle.lp-move { fill: rgba(224,9,122,.18); cursor: move; }
+.lp-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.lp-foot .hint { flex: 1 1 220px; }
+.lp-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.lp-photo .cz-art-thumb img { object-fit: contain; background: #fff; }

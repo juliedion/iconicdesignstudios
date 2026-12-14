@@ -12,7 +12,9 @@
   const cz = {
     product: null, variants: [], designs: [], designsById: new Map(), images: new Map(),
     placements: {}, active: null, customizedId: null, name: "", collectionId: null, saved: [], dirty: false, record: null,
-    panel: "canvas", artQuery: "", artKind: ""
+    panel: "canvas", artQuery: "", artKind: "",
+    // Live product preview: view mode, overlays, zoom, preview color, calibration in progress.
+    lp: { mode: "product", showBounds: true, showSafe: false, zoom: 1, color: null, templateByArea: {}, calibrating: null, addingPhoto: null }
   };
   // Below this width the three panels become Products / Canvas / Artwork tabs (matches studio.css).
   const stacked = () => window.matchMedia("(max-width: 1279px)").matches;
@@ -57,20 +59,23 @@
   }
 
   // Draws one print area (canvas, print area outline and content) at scale k.
-  async function drawArea(canvas, area, placement, k, { outline = true } = {}) {
+  // printOnly: just the print area on a transparent background (what the print file holds), for the live preview.
+  async function drawArea(canvas, area, placement, k, { outline = true, printOnly = false } = {}) {
     const ctx = canvas.getContext("2d");
-    const cw = (area.canvasWidth || area.printAreaWidth) * k;
-    const ch = (area.canvasHeight || area.printAreaHeight) * k;
+    const cw = printOnly ? area.printAreaWidth * k : (area.canvasWidth || area.printAreaWidth) * k;
+    const ch = printOnly ? area.printAreaHeight * k : (area.canvasHeight || area.printAreaHeight) * k;
     canvas.width = Math.max(1, Math.round(cw));
     canvas.height = Math.max(1, Math.round(ch));
-    ctx.fillStyle = "#EFE9E1";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const left = (area.printAreaLeft || 0) * k;
-    const top = (area.printAreaTop || 0) * k;
+    const left = printOnly ? 0 : (area.printAreaLeft || 0) * k;
+    const top = printOnly ? 0 : (area.printAreaTop || 0) * k;
     const w = area.printAreaWidth * k;
     const hgt = area.printAreaHeight * k;
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(left, top, w, hgt);
+    if (!printOnly) {
+      ctx.fillStyle = "#EFE9E1";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(left, top, w, hgt);
+    }
     const design = placement?.designId ? cz.designsById.get(placement.designId) : null;
     ctx.save();
     ctx.beginPath();
@@ -80,7 +85,8 @@
     if (placement?.mode === "pattern" && design) {
       await T.fillPattern(ctx, design, {
         width: w, height: hgt, scale: placement.pattern.scale, rotation: placement.pattern.rotation,
-        phaseX: left - (placement.pattern.offsetX || 0) * k, phaseY: top - (placement.pattern.offsetY || 0) * k, pxPerUnit: T.PATTERN_UNIT_PX * k
+        // Same phase as the print file (aligned to the product canvas), so the preview repeats exactly like the print.
+        phaseX: ((area.printAreaLeft || 0) - (placement.pattern.offsetX || 0)) * k, phaseY: ((area.printAreaTop || 0) - (placement.pattern.offsetY || 0)) * k, pxPerUnit: T.PATTERN_UNIT_PX * k
       });
     } else if (placement?.mode === "artwork" && design) {
       const image = await designImage(design);
@@ -164,6 +170,7 @@
 
   async function loadProduct(supplierProductId, existing = null) {
     const { product, variants } = await api(`/products/${supplierProductId}`);
+    if (cz.product?.id !== product.id) Object.assign(cz.lp, { color: null, templateByArea: {}, calibrating: null, addingPhoto: null, zoom: 1 });
     cz.product = product;
     cz.variants = variants;
     cz.placements = {};
@@ -230,8 +237,32 @@
     const canvas = h("canvas", { width: PREVIEW, height: PREVIEW, "aria-label": `${area?.label || ""} print area preview` });
     const k = area ? PREVIEW / Math.max(area.canvasWidth || area.printAreaWidth, area.canvasHeight || area.printAreaHeight) : 1;
     let drawing = Promise.resolve();
-    const redraw = () => { drawing = drawing.then(() => area && drawArea(canvas, area, placement, k)).catch(() => {}); };
+    let live = null;
+    const productView = cz.lp.mode === "product" && area && window.StudioLivePreview && window.StudioMockup;
+    const redraw = () => {
+      if (productView) { live?.refresh(); return; }
+      drawing = drawing.then(() => area && drawArea(canvas, area, placement, k)).catch(() => {});
+    };
     redraw();
+    const liveBox = h("div", { class: "lp-box" });
+    if (productView) {
+      window.StudioLivePreview.mount(liveBox, {
+        product, variants: cz.variants, area, placements: cz.placements, state: cz.lp,
+        artFor: async (a, pl, maxPx) => { const c = T.makeCanvas(1, 1); await drawArea(c, a, pl, maxPx / Math.max(a.printAreaWidth, a.printAreaHeight), { outline: false, printOnly: true }); return c; },
+        zoneFor: (a) => T.zoneFor(product, a),
+        onMove: (dx, dy) => {
+          if (placement.mode === "artwork") { placement.transform.x += dx; placement.transform.y += dy; }
+          else if (placement.mode === "pattern") { placement.pattern.offsetX = (placement.pattern.offsetX || 0) + dx; placement.pattern.offsetY = (placement.pattern.offsetY || 0) + dy; }
+          else return;
+          placement.printFile = null;
+          cz.dirty = true;
+        },
+        onEnd: () => layoutControlsOnly(),
+        onTemplatesChanged: () => layout()
+      }).then((controller) => { live = controller; }).catch((error) => liveBox.replaceChildren(h("p", { class: "warn", text: error.message })));
+    }
+    const viewSwitch = h("div", { class: "mode-switch", role: "group", "aria-label": "Preview" }, [["product", "Product preview"], ["print", "Print area"]].map(([value, label]) =>
+      h("button", { type: "button", "aria-pressed": String(cz.lp.mode === value), onclick: () => { cz.lp.mode = value; layout(); } }, label)));
 
     // Drag to move artwork.
     let drag = null;
@@ -347,8 +378,9 @@
         h("div", {}, h("p", { class: "eyebrow", text: product.category_group ? `${product.category_group} · SPU ${product.product_code}` : `SPU ${product.product_code}` }), h("h2", { class: "cz-title", text: cz.customizedId && record ? `${record.code} · ${cz.name}` : product.name })),
         record ? h("p", { class: "hint" }, "Editing saved product ", h("strong", { text: record.code }), " · ", h("span", { class: `status ${record.status}`, text: record.status.replace(/_/g, " ") }), " · changes save to this product.") : h("p", { class: "hint", text: "New product: saving creates a new draft." }),
         tabs,
-        h("div", { class: "cz-canvas-wrap" }, canvas),
-        h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
+        h("div", { class: "actions" }, viewSwitch),
+        productView ? liveBox : h("div", { class: "cz-canvas-wrap" }, canvas),
+        productView ? null : h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
         controls,
         h("div", { class: "panel-card stack cz-save" },
           field("Product name", nameInput),
@@ -363,7 +395,8 @@
             h("dt", { text: "Colors" }), h("dd", {}, colors.length ? h("div", { class: "swatches" }, colors.slice(0, 12).map(([name, hex]) => h("span", { class: "swatch" }, h("i", { style: /^#?[0-9a-f]{3,8}$/i.test(hex || "") ? `background:${hex.startsWith("#") ? "" : "#"}${hex}` : null }), name))) : "—"),
             h("dt", { text: "Sizes" }), h("dd", { text: sizes.join(", ") || "—" }),
             h("dt", { text: "Cost" }), h("dd", { text: costs.length ? `${S.money(Math.min(...costs))}–${S.money(Math.max(...costs))} (unverified salesPrice)` : "—" }))),
-        h("div", { class: "panel-card stack" }, h("h3", { text: "Mockups" }),
+        h("div", { class: "panel-card stack" }, h("h3", { text: "Official Yoycol mockups" }),
+          h("p", { class: "hint", text: "Made by Yoycol from your print files: use them for final verification and Shopify listing images. The live product preview is a simulation drawn in this browser." }),
           mockBtn, h("p", { class: "hint", text: mockNote }),
           record?.status === "mockup_requested" ? h("button", { class: "btn", type: "button", onclick: () => pollMockups(status, true), text: "Check mockup status" }) : null,
           record?.mockups?.length ? h("div", { class: "mockups" }, record.mockups.slice(0, 12).map((m) => h("figure", {}, S.img(m.url, `${m.view_name || ""} mockup`), h("figcaption", { text: `${m.view_name || ""} ${m.variant_sku || ""}` })))) : null,

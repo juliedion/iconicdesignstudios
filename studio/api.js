@@ -320,7 +320,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
 
   if (await handleLibraryApi({ request, route, url, db, repo, send, readJson, response })) return true;
   if (await handleProductLibraryApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response })) return true;
-  if (await handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response })) return true;
+  if (await handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response, fetchImpl })) return true;
   if (await handleProductionChecks({ request, route, method, env, fetchImpl, db, repo, send, readJson, response })) return true;
   if (await handlePersonalizationStudio({ request, route, url, env, fetchImpl, db, repo, send, readJson, readBody, response })) return true;
 

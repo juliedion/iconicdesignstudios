@@ -853,5 +853,5 @@
   }
 
   S.registerView("mockups", render);
-  window.StudioMockups = { render, addAsset, runJob, renderAndReport };
+  window.StudioMockups = { render, addAsset, runJob, renderAndReport, openEditor };
 })();

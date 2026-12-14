@@ -50,7 +50,7 @@ function decorationFor(job, product, customized) {
   return first?.method || (product?.supplier_id === "yoycol" ? "dtg" : "dtf");
 }
 
-async function handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response }) {
+async function handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response, fetchImpl = fetch }) {
   if (!route.startsWith("/mockups")) return false;
   const method = request.method;
   const q = (text, params) => db.query(text, params);
@@ -122,6 +122,46 @@ async function handleMockupsApi({ request, route, url, env, db, repo, send, read
         await send(response, 201, { asset: await one(q(`${ASSET_SELECT} WHERE m.id = $1`, [row.id])) });
         return true;
       }
+    }
+    // Copies one of a product's own photos into the Mockup Library (once) so it can be a live-preview base.
+    // Browsers can't read pixels of photos on other sites, and nothing is re-downloaded on each preview.
+    if (route === "/mockups/assets/import-product-photo" && method === "POST") {
+      const b = await readJson(request);
+      const product = await repo.getSupplierProduct(Number(b.supplierProductId));
+      if (!product) throw new MockupError(404, "Product not found.");
+      const source = String(b.url || "");
+      if (!M.productPhotoUrls(product).includes(source)) throw new MockupError(400, "Choose one of this product's own photos.");
+      let body, contentType;
+      if (source.startsWith("/api/studio/files/")) {
+        ({ body, contentType } = storage.readLocalFile(source.replace("/api/studio/files/", ""), env));
+      } else {
+        const res = await fetchImpl(source, { signal: AbortSignal.timeout(30000) });
+        if (!res.ok) throw new MockupError(502, `The product photo couldn't be downloaded (HTTP ${res.status}).`);
+        contentType = String(res.headers.get("content-type") || "").split(";")[0].trim();
+        body = Buffer.from(await res.arrayBuffer());
+      }
+      if (!/^image\/(png|jpeg|webp)$/.test(contentType)) throw new MockupError(400, "The product photo isn't a PNG, JPEG or WebP image.");
+      if (body.length > 25 * 1024 * 1024) throw new MockupError(413, "The product photo is larger than 25 MB.");
+      const hash = require("node:crypto").createHash("sha256").update(body).digest("hex");
+      const existing = await one(q(`${ASSET_SELECT} WHERE m.content_hash = $1`, [hash]));
+      if (existing) {
+        if (existing.archived_at) await q("UPDATE mockup_assets SET archived_at = NULL, updated_at = now() WHERE id = $1", [existing.id]);
+        await send(response, 200, { asset: { ...existing, archived_at: null }, duplicate: true });
+        return true;
+      }
+      const file = await storage.putFile(env, { kind: "mockup_base", body, contentType });
+      const asset = await repo.createAsset({ kind: "mockup_base", ...file, width: Number(b.width) || null, height: Number(b.height) || null, hasAlpha: contentType === "image/png" ? null : false, meta: { source: "product_photo", supplierProductId: product.id } });
+      const supplier = product.supplier_id ? await one(q("SELECT kind FROM suppliers WHERE id = $1", [product.supplier_id])) : null;
+      const own = ["in_house", "handmade"].includes(supplier?.kind);
+      const row = await one(q(
+        `INSERT INTO mockup_assets (kind, name, asset_id, content_hash, width, height, has_alpha, product_type, supplier_product_id, supplier_id, color, color_hex, view, orientation, tags, license)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb) RETURNING id`,
+        [own ? "photo" : "supplier_photo", M.str(`${product.name} · ${M.VIEWS[b.view] || "Front"}`, 120), asset.id, hash, Number(b.width) || null, Number(b.height) || null, asset.has_alpha,
+          M.str(product.subcategory || product.category_group, 60) || null, product.id, product.supplier_id || null, M.str(b.color, 40) || null, M.hex(b.colorHex),
+          M.VIEWS[b.view] ? b.view : "front", orientation(Number(b.width), Number(b.height)), ["live-preview"],
+          json(M.cleanAssetLicense(own ? { source: "own" } : { source: "supplier" }))]));
+      await send(response, 201, { asset: await one(q(`${ASSET_SELECT} WHERE m.id = $1`, [row.id])) });
+      return true;
     }
     const assetMatch = route.match(new RegExp(`^/mockups/assets/(${UUID})$`));
     if (assetMatch) {

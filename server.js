@@ -45,6 +45,7 @@ const PUBLIC_FILES = new Map([
   ["/studio/mockups", "studio/index.html"],
   ["/studio/mockups.js", "studio/mockups.js"],
   ["/studio/mockup-engine.js", "studio/mockup-engine.js"],
+  ["/studio/live-preview.js", "studio/live-preview.js"],
   ["/studio/selections", "studio/index.html"],
   ["/studio/index.html", "studio/index.html"],
   ["/studio/studio.css", "studio/studio.css"],
