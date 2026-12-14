@@ -76,7 +76,7 @@
             : h("p", { class: "hint", text: "No market research yet for this product: prices use your target margin." }),
           comps?.comps?.length ? h("details", {}, h("summary", { class: "small", text: "Comparable listings" }),
             h("ul", { class: "plain-list" }, comps.comps.map((c) => h("li", { class: "small" }, h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer", text: `${c.title || c.retailer}` }), ` · ${money(c.price)}${c.outlier ? " (outlier, ignored)" : ""}`)))) : null,
-          h("div", { class: "table-wrap" }, h("table", {},
+          h("div", { class: "table-wrap stack-mobile plain" }, h("table", {},
             h("thead", {}, h("tr", {}, ["Variant", "Current", "Floor (min margin)", "Target margin", "Recommended", "Margin", ""].map((t) => h("th", { text: t })))),
             h("tbody", {}, rec.rows.map((r) => h("tr", {},
               h("td", { text: [r.color, r.size].filter(Boolean).join(" / ") || r.sku }),

@@ -487,6 +487,24 @@ function renderSelections() {
           h("button", { class: "link-btn", type: "button", onclick: () => toggleSelection(item), text: "Remove" }))))));
 }
 
+// Tables that turn into stacked cards on small screens label each cell with its column heading.
+let labelQueued = false;
+function labelStackedTables() {
+  labelQueued = false;
+  for (const table of document.querySelectorAll(".stack-mobile table, .stack-tablet table")) {
+    const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    for (const row of table.querySelectorAll("tbody tr")) {
+      [...row.children].forEach((cell, index) => { if (!cell.hasAttribute("data-label") && heads[index]) cell.setAttribute("data-label", heads[index]); });
+    }
+  }
+}
+new MutationObserver(() => { if (!labelQueued) { labelQueued = true; requestAnimationFrame(labelStackedTables); } }).observe(document.documentElement, { childList: true, subtree: true });
+
+function setNavOpen(open) {
+  $("#nav-toggle").setAttribute("aria-expanded", String(open));
+  $(".sidebar").classList.toggle("is-open", open);
+}
+
 // ---------- Product drawer ----------
 function openDrawer() {
   $("#overlay").hidden = false;
@@ -722,8 +740,12 @@ function bindEvents() {
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
     closeDrawer();
+    setNavOpen(false);
     showView(link.dataset.view);
   });
+  // Small screens: the sidebar collapses into a Menu button.
+  $("#nav-toggle").addEventListener("click", () => setNavOpen($("#nav-toggle").getAttribute("aria-expanded") !== "true"));
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && $("#nav-toggle").getAttribute("aria-expanded") === "true") { setNavOpen(false); $("#nav-toggle").focus(); } });
   $("#drawer-close").addEventListener("click", closeDrawer);
   $("#overlay").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });

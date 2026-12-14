@@ -140,15 +140,15 @@
           h("td", { class: "lib-thumb" }, S.img(p.photo, p.name)),
           h("td", {}, h("button", { class: "link-btn lib-name", type: "button", text: p.name, onclick: () => openProduct(p.id) }),
             h("div", { class: "small muted", text: [d.internalSku || p.product_code, d.supplierSku ? `supplier ${d.supplierSku}` : null, [p.category_group, p.subcategory].filter(Boolean).join(" › ")].filter(Boolean).join(" · ") })),
-          h("td", {}, h("div", { text: p.supplier?.name || p.supplier_id }), h("div", { class: "small muted", text: local.options.sourceTypes[p.source_type] || "" })),
-          h("td", { text: String(p.variant_count) }),
-          h("td", {}, costChip(p.cost_range)),
-          h("td", { text: d.inventoryMode === "stocked" ? `${p.on_hand ?? "—"} on hand` : STOCK_SHORT[d.inventoryMode] || "—" }),
-          h("td", { text: String(p.listing_count || 0) }));
+          h("td", { "data-label": "Supplier" }, h("div", { text: p.supplier?.name || p.supplier_id }), h("div", { class: "small muted", text: local.options.sourceTypes[p.source_type] || "" })),
+          h("td", { "data-label": "Variants", text: String(p.variant_count) }),
+          h("td", { "data-label": "Unit cost" }, costChip(p.cost_range)),
+          h("td", { "data-label": "Stock", text: d.inventoryMode === "stocked" ? `${p.on_hand ?? "—"} on hand` : STOCK_SHORT[d.inventoryMode] || "—" }),
+          h("td", { "data-label": "Listings", text: String(p.listing_count || 0) }));
       });
       const pages = Math.ceil(local.total / PAGE);
       fill(list,
-        h("div", { class: "table-wrap" }, h("table", { class: "data-table lib-table" },
+        h("div", { class: "table-wrap stack-mobile has-select" }, h("table", { class: "data-table lib-table" },
           h("thead", {}, h("tr", {}, h("th", {}, all), h("th", { text: "" }), h("th", { text: "Product" }), h("th", { text: "Supplier" }), h("th", { text: "Variants" }), h("th", { text: "Unit cost" }), h("th", { text: "Stock" }), h("th", { text: "Listings" }))),
           h("tbody", {}, rows))),
         pages > 1 ? h("div", { class: "actions" },

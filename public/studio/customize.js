@@ -11,16 +11,26 @@
 
   const cz = {
     product: null, variants: [], designs: [], designsById: new Map(), images: new Map(),
-    placements: {}, active: null, customizedId: null, name: "", collectionId: null, saved: [], dirty: false, record: null
+    placements: {}, active: null, customizedId: null, name: "", collectionId: null, saved: [], dirty: false, record: null,
+    panel: "canvas", artQuery: "", artKind: ""
   };
+  // Below this width the three panels become Products / Canvas / Artwork tabs (matches studio.css).
+  const stacked = () => window.matchMedia("(max-width: 1279px)").matches;
 
   // ---------- shared helpers ----------
   const fillNode = (node, ...children) => { node.replaceChildren(...children.flat().filter(Boolean)); return node; };
   async function loadDesigns() {
-    const { designs } = await api("/designs");
+    const { designs } = await api("/designs?limit=500");
     cz.designs = designs.filter((design) => design.status !== "rejected");
     cz.designsById = new Map(cz.designs.map((design) => [design.id, design]));
     return cz.designs;
+  }
+
+  async function ensureDesigns(placements) {
+    const missing = [...new Set((placements || []).map((p) => p.designId).filter((id) => id && !cz.designsById.has(id)))];
+    for (const id of missing) {
+      try { const { design } = await api(`/designs/${id}`); cz.designs.push(design); cz.designsById.set(design.id, design); } catch { /* deleted design: placement shows empty */ }
+    }
   }
 
   async function designImage(design) {
@@ -126,7 +136,9 @@
       return;
     }
     const selections = S.selections();
-    if (!selections.length) {
+    const requestedCustomized = S.state.customizeCustomizedId;
+    S.state.customizeCustomizedId = null;
+    if (!selections.length && !requestedCustomized && !cz.product) {
       root.replaceChildren(h("div", { class: "empty" }, h("p", { text: "Select products from the Yoycol catalog first, then customize them here." }), h("a", { class: "btn btn-primary", href: "/studio/catalog", "data-view": "catalog", text: "Browse the catalog" })));
       return;
     }
@@ -134,7 +146,17 @@
     const requestedDesign = S.state.customizeDesignId;
     S.state.customizeProductId = null;
     S.state.customizeDesignId = null;
-    if (requestedProduct) await loadProduct(Number(requestedProduct));
+    if (requestedCustomized) {
+      // "Open in Customizer" on an existing product: load its saved artwork and placements, and save back to it.
+      try {
+        const { product: existing } = await api(`/customized/${requestedCustomized}`);
+        await loadProduct(existing.supplier_product_id, existing);
+        cz.panel = "canvas";
+      } catch (error) {
+        root.replaceChildren(h("div", { class: "empty", text: error.message }));
+        return;
+      }
+    } else if (requestedProduct) await loadProduct(Number(requestedProduct));
     else if (!cz.product) await loadProduct(selections[0].supplierProductId);
     if (requestedDesign && cz.active) applyDesign(requestedDesign);
     layout();
@@ -147,6 +169,7 @@
     cz.placements = {};
     for (const area of product.print_areas || []) cz.placements[area.placement] = emptyPlacement(area);
     if (existing) {
+      await ensureDesigns(existing.placements);
       for (const saved of existing.placements || []) if (cz.placements[saved.placement]) cz.placements[saved.placement] = { ...cz.placements[saved.placement], ...saved };
       cz.customizedId = existing.id;
       cz.record = existing;
@@ -158,7 +181,8 @@
       cz.name = product.name;
       cz.collectionId = null;
     }
-    cz.active = primaryArea(product)?.placement || null;
+    const used = existing && Object.values(cz.placements).find((p) => p.mode !== "none" && p.designId);
+    cz.active = used?.placement || primaryArea(product)?.placement || null;
     cz.dirty = false;
   }
 
@@ -190,10 +214,10 @@
 
     // Left: products and saved work.
     const productList = h("div", { class: "cz-list" }, S.selections().map((item) =>
-      h("button", { type: "button", class: `cz-item${item.supplierProductId === product.id && !cz.customizedId ? " is-active" : ""}`, onclick: async () => { await loadProduct(item.supplierProductId); layout(); } },
+      h("button", { type: "button", class: `cz-item${item.supplierProductId === product.id && !cz.customizedId ? " is-active" : ""}`, onclick: async () => { await loadProduct(item.supplierProductId); cz.panel = "canvas"; layout(); } },
         S.img(item.image, item.name), h("span", { text: item.name }))));
     const savedList = h("div", { class: "cz-list" }, cz.saved.length ? cz.saved.map((item) =>
-      h("button", { type: "button", class: `cz-item${item.id === cz.customizedId ? " is-active" : ""}`, onclick: async () => { await loadProduct(item.supplier_product_id, item); layout(); } },
+      h("button", { type: "button", class: `cz-item${item.id === cz.customizedId ? " is-active" : ""}`, onclick: async () => { try { const { product: full } = await api(`/customized/${item.id}`); await loadProduct(full.supplier_product_id, full); cz.panel = "canvas"; layout(); } catch (error) { toast(error.message, true); } } },
         S.img(item.mockups?.[0]?.url || item.product_image, item.name),
         h("span", {}, h("strong", { text: item.code }), " ", item.name, h("br"), h("span", { class: `status ${item.status}`, text: item.status.replace(/_/g, " ") })))) : [h("p", { class: "hint", text: "Saved products appear here." })]);
 
@@ -249,7 +273,7 @@
           return h("label", { class: "field" }, h("span", {}, label, " · ", out), input);
         };
         items.push(
-          design ? h("p", { class: "hint", text: `Artwork: ${design.code} ${design.name} (${design.image_width || "?"} × ${design.image_height || "?"} px). Drag on the preview to move it.` }) : h("p", { class: "hint", text: "Pick a design from the list on the right." }),
+          design ? h("p", { class: "hint", text: `Artwork: ${design.code} ${design.name} (${design.image_width || "?"} × ${design.image_height || "?"} px). Drag on the preview to move it.` }) : h("p", { class: "hint", text: "Pick a design from the Artwork library." }),
           slider("Size", Math.round(t.scale * 1000) / 10, 1, 400, 0.5, (v) => { t.scale = v / 100; }, (v) => `${v}%`),
           slider("Rotation", t.rotation, -180, 180, 1, (v) => { t.rotation = v; }, (v) => `${v}°`),
           h("div", { class: "actions" },
@@ -275,13 +299,24 @@
     layoutControlsOnly();
 
     // Right: designs + product info + actions.
-    const designFilter = h("select", {}, h("option", { value: "", text: "All designs" }), h("option", { value: "pattern", text: "Patterns" }), h("option", { value: "art", text: "Artwork & typography" }));
-    const designGrid = h("div", { class: "pick-grid" });
-    const fillDesigns = () => designGrid.replaceChildren(...cz.designs.filter((design) => !designFilter.value || (designFilter.value === "pattern" ? design.kind === "pattern" : design.kind !== "pattern")).map((design) =>
-      h("button", { type: "button", class: `pick${placement?.designId === design.id ? " is-checked" : ""}`, title: `${design.code} ${design.name}`, onclick: () => { applyDesign(design.id); layout(); } },
-        h("div", { class: design.kind === "pattern" ? "" : "checker" }, S.img(design.image_url, design.name)),
-        h("span", { text: design.name }), window.StudioDesigns?.statusChip(design.status))));
-    designFilter.addEventListener("change", fillDesigns);
+    const designFilter = h("select", { "aria-label": "Design type" }, h("option", { value: "", text: "All designs" }), h("option", { value: "pattern", text: "Patterns" }), h("option", { value: "art", text: "Artwork & typography" }));
+    designFilter.value = cz.artKind;
+    const designSearch = h("input", { type: "search", placeholder: "Search artwork…", "aria-label": "Search artwork", value: cz.artQuery });
+    const designGrid = h("div", { class: "cz-art-grid" });
+    const designCount = h("p", { class: "hint" });
+    const fillDesigns = () => {
+      const q = designSearch.value.trim().toLowerCase();
+      const shown = cz.designs.filter((design) => (!designFilter.value || (designFilter.value === "pattern" ? design.kind === "pattern" : design.kind !== "pattern"))
+        && (!q || `${design.code} ${design.name} ${(design.tags || []).join(" ")}`.toLowerCase().includes(q)));
+      designCount.textContent = `${shown.length} of ${cz.designs.length} designs${placement ? ` · tap one to place it on ${placement.label}` : ""}`;
+      designGrid.replaceChildren(...shown.map((design) =>
+        h("button", { type: "button", class: `cz-art${placement?.designId === design.id ? " is-checked" : ""}`, title: `${design.code} ${design.name}`, "aria-pressed": String(placement?.designId === design.id),
+          onclick: () => { applyDesign(design.id); if (stacked()) cz.panel = "canvas"; layout(); } },
+          h("div", { class: `cz-art-thumb${design.kind === "pattern" ? "" : " checker"}` }, S.img(design.image_url, "")),
+          h("span", { class: "cz-art-name", text: design.name }), window.StudioDesigns?.statusChip(design.status))));
+    };
+    designFilter.addEventListener("change", () => { cz.artKind = designFilter.value; fillDesigns(); });
+    designSearch.addEventListener("input", () => { cz.artQuery = designSearch.value; fillDesigns(); });
     fillDesigns();
 
     const colors = [...new Map(cz.variants.map((v) => [v.color, v.color_hex])).entries()].filter(([name]) => name);
@@ -293,7 +328,7 @@
     const record = cz.record;
     const services = S.state.services || {};
 
-    const saveBtn = h("button", { class: "btn", type: "button", text: cz.customizedId ? "Save changes" : "Save draft", onclick: () => saveProduct(status) });
+    const saveBtn = h("button", { class: "btn btn-navy", type: "button", text: cz.customizedId ? "Save changes" : "Save as new draft", onclick: () => saveProduct(status) });
     const renderBtn = h("button", { class: "btn btn-primary", type: "button", text: "Render print files", onclick: () => renderPrintFiles(status) });
     const canMockup = record && ["print_files_ready", "mockup_failed", "mockup_ready"].includes(record.status) && !cz.dirty;
     const mockBtn = h("button", { class: "btn btn-navy", type: "button", text: "Create Yoycol mockups", disabled: !canMockup || !services.yoycol?.templatesAllowed || services.storage?.mode !== "blob", onclick: () => requestMockups(status) });
@@ -301,30 +336,36 @@
       : services.storage?.mode !== "blob" ? "Yoycol needs public file links: connect Vercel Blob first."
       : !canMockup ? "Save and render print files first." : "Uploads this design to your Yoycol account for real mockups (asks to confirm; no order or charge).";
 
-    root.replaceChildren(h("div", { class: "cz-layout" },
-      h("div", { class: "stack" },
-        h("h3", { class: "eyebrow", text: "Selected products" }), productList,
-        h("h3", { class: "eyebrow", text: "Saved customized products" }), savedList),
-      h("div", { class: "stack" },
-        h("div", {}, h("p", { class: "eyebrow", text: product.category_group ? `${product.category_group} · SPU ${product.product_code}` : `SPU ${product.product_code}` }), h("h2", { class: "drawer-title-like", style: "margin:0;font-family:var(--serif);font-weight:500;font-size:26px;color:var(--navy)", text: product.name })),
+    const switcher = h("div", { class: "cz-switch", role: "tablist", "aria-label": "Customizer panels" }, [["products", "Products"], ["canvas", "Canvas"], ["artwork", "Artwork"]].map(([key, label]) =>
+      h("button", { type: "button", role: "tab", "data-panel": key, "aria-selected": String(cz.panel === key), onclick: () => { cz.panel = key; layout(); } }, label)));
+
+    root.replaceChildren(switcher, h("div", { class: "cz-layout", "data-show": cz.panel },
+      h("section", { class: "cz-panel stack", "data-panel": "products", "aria-label": "Products" },
+        h("h3", { class: "eyebrow", text: "Saved customized products" }), savedList,
+        h("h3", { class: "eyebrow", text: "Start new from a selected product" }), productList),
+      h("section", { class: "cz-panel stack", "data-panel": "canvas", "aria-label": "Canvas" },
+        h("div", {}, h("p", { class: "eyebrow", text: product.category_group ? `${product.category_group} · SPU ${product.product_code}` : `SPU ${product.product_code}` }), h("h2", { class: "cz-title", text: cz.customizedId && record ? `${record.code} · ${cz.name}` : product.name })),
+        record ? h("p", { class: "hint" }, "Editing saved product ", h("strong", { text: record.code }), " · ", h("span", { class: `status ${record.status}`, text: record.status.replace(/_/g, " ") }), " · changes save to this product.") : h("p", { class: "hint", text: "New product: saving creates a new draft." }),
         tabs,
         h("div", { class: "cz-canvas-wrap" }, canvas),
         h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
-        controls),
-      h("div", { class: "stack" },
-        h("div", { class: "panel-card stack" }, h("h3", { text: "Designs" }), designFilter, designGrid,
+        controls,
+        h("div", { class: "panel-card stack cz-save" },
+          field("Product name", nameInput),
+          h("div", { class: "actions" }, saveBtn, renderBtn),
+          status)),
+      h("section", { class: "cz-panel stack", "data-panel": "artwork", "aria-label": "Artwork" },
+        h("div", { class: "panel-card stack cz-library" }, h("h3", { text: "Artwork library" }),
+          h("div", { class: "cz-art-tools" }, designSearch, designFilter), designCount, designGrid,
           h("a", { class: "btn", href: "/studio/designs", "data-view": "designs", text: "Create a new design" })),
         h("div", { class: "panel-card stack" }, h("h3", { text: "Product" }),
           h("dl", { class: "facts" },
             h("dt", { text: "Colors" }), h("dd", {}, colors.length ? h("div", { class: "swatches" }, colors.slice(0, 12).map(([name, hex]) => h("span", { class: "swatch" }, h("i", { style: /^#?[0-9a-f]{3,8}$/i.test(hex || "") ? `background:${hex.startsWith("#") ? "" : "#"}${hex}` : null }), name))) : "—"),
             h("dt", { text: "Sizes" }), h("dd", { text: sizes.join(", ") || "—" }),
-            h("dt", { text: "Cost" }), h("dd", { text: costs.length ? `${S.money(Math.min(...costs))}–${S.money(Math.max(...costs))} (unverified salesPrice)` : "—" })),
-          field("Product name", nameInput)),
-        h("div", { class: "panel-card stack" }, h("h3", { text: "Save & mockups" }),
-          record ? h("p", { class: "hint" }, `${record.code} · `, h("span", { class: `status ${record.status}`, text: record.status.replace(/_/g, " ") })) : null,
-          h("div", { class: "actions" }, saveBtn, renderBtn), mockBtn, h("p", { class: "hint", text: mockNote }),
+            h("dt", { text: "Cost" }), h("dd", { text: costs.length ? `${S.money(Math.min(...costs))}–${S.money(Math.max(...costs))} (unverified salesPrice)` : "—" }))),
+        h("div", { class: "panel-card stack" }, h("h3", { text: "Mockups" }),
+          mockBtn, h("p", { class: "hint", text: mockNote }),
           record?.status === "mockup_requested" ? h("button", { class: "btn", type: "button", onclick: () => pollMockups(status, true), text: "Check mockup status" }) : null,
-          status,
           record?.mockups?.length ? h("div", { class: "mockups" }, record.mockups.slice(0, 12).map((m) => h("figure", {}, S.img(m.url, `${m.view_name || ""} mockup`), h("figcaption", { text: `${m.view_name || ""} ${m.variant_sku || ""}` })))) : null,
           record?.quality?.yoycolDpi?.length ? h("p", { class: "hint", text: `Yoycol DPI check: ${record.quality.yoycolDpi.map((p) => `${p.placement} ${p.layers?.map((l) => l.dpi).join("/")}`).join(", ")}` }) : null))));
   }

@@ -1345,7 +1345,7 @@
     return h("div", { class: "panel-card stack", style: "margin-top:20px" },
       h("h3", { text: "AI image providers (optional)" }),
       h("p", { class: "hint", text: "Everything else in the Studio works without these. To connect one: add its key in Vercel → Environment Variables (IDEOGRAM_API_KEY, RECRAFT_API_KEY or BFL_API_KEY), redeploy, then switch it on here. Every generation shows its price first." }),
-      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Provider", "Key", "Enabled", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))));
+      h("div", { class: "table-wrap stack-mobile plain wrap-cells" }, h("table", {}, h("thead", {}, h("tr", {}, ["Provider", "Key", "Enabled", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))));
   }
 
   // ---------- Shopify connection diagnostics ----------

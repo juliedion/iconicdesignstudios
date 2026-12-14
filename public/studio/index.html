@@ -12,18 +12,18 @@
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Raleway:wght@500;600;700&family=Poppins:wght@300;400;500&display=swap" rel="stylesheet" />
     <!-- Typefaces available to the typography designer (professional, no brush scripts). -->
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;700&family=Bodoni+Moda:wght@500;700&family=DM+Serif+Display&family=Cinzel:wght@500;700&family=Libre+Baskerville:wght@400;700&family=Montserrat:wght@500;700;800&family=Josefin+Sans:wght@500;700&family=Oswald:wght@500;700&family=Bebas+Neue&family=Archivo+Black&family=Graduate&family=Alfa+Slab+One&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/studio/studio.css?v=7" />
+    <link rel="stylesheet" href="/studio/studio.css?v=8" />
     <script src="/studio/vendor/blob-upload.js?v=2" defer></script>
     <script src="/studio/design-tools.js?v=4" defer></script>
-    <script src="/studio/studio.js?v=12" defer></script>
+    <script src="/studio/studio.js?v=13" defer></script>
     <script src="/studio/library-tools.js?v=2" defer></script>
-    <script src="/studio/designs.js?v=18" defer></script>
-    <script src="/studio/customize.js?v=6" defer></script>
-    <script src="/studio/products.js?v=6" defer></script>
-    <script src="/studio/workflows.js?v=6" defer></script>
-    <script src="/studio/automation.js?v=7" defer></script>
+    <script src="/studio/designs.js?v=19" defer></script>
+    <script src="/studio/customize.js?v=7" defer></script>
+    <script src="/studio/products.js?v=7" defer></script>
+    <script src="/studio/workflows.js?v=7" defer></script>
+    <script src="/studio/automation.js?v=8" defer></script>
     <script src="/studio/launch.js?v=3" defer></script>
-    <script src="/studio/product-library.js?v=1" defer></script>
+    <script src="/studio/product-library.js?v=2" defer></script>
     <script src="/studio/mockup-engine.js?v=1" defer></script>
     <script src="/studio/mockups.js?v=1" defer></script>
     <script src="/personalize.js?v=2" defer></script>
@@ -48,7 +48,11 @@
     <!-- App -->
     <div class="app" id="app-view" hidden>
       <aside class="sidebar">
-        <div class="wordmark light"><span class="wordmark-main">ICONIC</span><span class="wordmark-sub"><span class="rule"></span>STUDIO<span class="rule"></span></span></div>
+        <div class="sidebar-head">
+          <div class="wordmark light"><span class="wordmark-main">ICONIC</span><span class="wordmark-sub"><span class="rule"></span>STUDIO<span class="rule"></span></span></div>
+          <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="studio-nav"><span class="nav-toggle-bars" aria-hidden="true"></span>Menu</button>
+        </div>
+        <div class="sidebar-menu" id="studio-nav">
         <nav class="nav" aria-label="Studio">
           <a href="/studio" data-view="overview">Overview</a>
           <a href="/studio/launch" data-view="launch">Launch readiness</a>
@@ -75,6 +79,7 @@
         <div class="sidebar-foot">
           <a href="/" target="_blank" rel="noopener">View storefront ↗</a>
           <button type="button" class="link-btn" id="logout">Sign out</button>
+        </div>
         </div>
       </aside>
 
