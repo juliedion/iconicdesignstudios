@@ -71,3 +71,40 @@ test("spreadsheets: semicolon CSVs, quoted fields and code-only rows for updatin
   assert.equal(codeRows.length, 1);
   assert.match(L.templateCsv(), /^file,name,tags,source,license,collection,themes,recipients,interests,occasions/);
 });
+
+test("spreadsheet pattern rows: Pattern maker types and repeat artwork with settings", () => {
+  assert.deepEqual(plain(L.parseSettings("background=#FFFFFF; size=22; intensity=0.5; doubleLine=yes")), { background: "#FFFFFF", size: 22, intensity: 0.5, doubleLine: true });
+  assert.deepEqual(plain(L.parseSettings('{"layout":"brick","spacing":150}')), { layout: "brick", spacing: 150 });
+  assert.deepEqual(plain(L.parseSettings("")), {});
+  assert.throws(() => L.parseSettings("{not json"), /valid JSON/);
+  const gingham = L.patternFields({ name: "Navy Gingham", pattern: "Gingham", pattern_settings: "color=#1B3F66", tags: "gingham, for-pillow", collection: "The Iconic Collection" });
+  assert.equal(gingham.patternType, "gingham");
+  assert.deepEqual(plain(gingham.params), { color: "#1B3F66" });
+  assert.deepEqual(plain(gingham.tags), ["gingham", "for-pillow"]);
+  assert.equal(gingham.collection, "The Iconic Collection");
+  const toss = L.patternFields({ name: "Bow Toss", pattern: "repeat", motif: "Bow motif.png", pattern_settings: "layout=half-drop; motifSize=88; transparent=no" });
+  assert.equal(toss.patternType, "motif");
+  assert.equal(toss.motif, "Bow motif.png");
+  assert.equal(toss.params.transparent, false);
+  assert.equal(L.patternFields({ file: "art.png", pattern: "gingham" }), null, "a row with a file is artwork, not a pattern");
+  assert.equal(L.patternFields({ name: "Plain" }), null);
+});
+
+test("planned pairings: for- tags map designs to one chosen product per type", () => {
+  assert.deepEqual(plain(L.plannedKeys(["bow", "for-tote", "FOR-Mug", "for-", "for-tote"])), ["tote", "mug"]);
+  const products = [
+    { supplierProductId: 1, name: "All-Over Print Hoodie" }, { supplierProductId: 2, name: "Unisex Crewneck Sweatshirt" },
+    { supplierProductId: 3, name: "Square Throw Pillow" }, { supplierProductId: 4, name: "Flannel Fleece Throw Blanket" },
+    { supplierProductId: 5, name: "Travel Mug" }, { supplierProductId: 6, name: "Ceramic Mug 11oz" }, { supplierProductId: 7, name: "Canvas Tote Bag" }
+  ];
+  assert.equal(L.guessProduct("sweatshirt", products), 2, "hoodie is not a sweatshirt match");
+  assert.equal(L.guessProduct("hoodie", products), 1);
+  assert.equal(L.guessProduct("blanket", products), 4);
+  assert.equal(L.guessProduct("pillow", products), 3);
+  assert.equal(L.guessProduct("mug", products), 6, "travel mug skipped");
+  assert.equal(L.guessProduct("tote", products), 7);
+  assert.equal(L.guessProduct("phone", products), null);
+  const pairs = [{ designId: "a", productId: 7 }, { designId: "a", productId: 6 }, { designId: "b", productId: 6 }, { designId: "b", productId: 3 }];
+  const kept = L.plannedPairs(pairs, { a: ["for-tote"], b: ["for-mug", "for-pillow"] }, { tote: 7, mug: 6, pillow: null });
+  assert.deepEqual(plain(kept), [{ designId: "a", productId: 7 }, { designId: "b", productId: 6 }]);
+});

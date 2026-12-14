@@ -234,7 +234,7 @@
 
   function patternTileUnits(design) {
     if (design.spec?.patternType && PATTERNS[design.spec.patternType]) return patternSvg(design.spec.patternType, design.spec.params || {}).width;
-    if (design.spec?.patternType === "motif") return num(design.spec.params?.spacing, 20, 2000, 120);
+    if (design.spec?.patternType === "motif") return motifLayout(design.spec.params || {}).width;
     return 120;
   }
 
@@ -250,30 +250,57 @@
     ctx.restore();
   }
 
-  // Repeats a transparent motif (logo, icon, AI artwork) on an optional background.
-  function renderMotifTile(motif, { spacing = 120, motifSize = 80, background = "", layout = "half-drop", rotation = 0, tilePx = 120 }) {
-    const units = num(spacing, 20, 2000, 120);
-    const scale = tilePx / units;
-    const canvas = makeCanvas(tilePx, tilePx);
+  // ---------- Repeat artwork (a transparent motif from the library, repeated seamlessly) ----------
+  // Units are pattern units (60 = 1 in at 100%). `spacing` is the distance between neighbouring motifs,
+  // `motifSize` the motif's longest side. Straight: a plain grid. Staggered: every other row shifted
+  // half a step (brick). Half-drop: every other column dropped half a step.
+  const MOTIF_LAYOUTS = { grid: "Straight", brick: "Staggered (brick)", "half-drop": "Half-drop" };
+  const MOTIF_DEFAULTS = { layout: "half-drop", spacing: 150, motifSize: 90, rotation: 0, alternate: false, background: "#FBF8F3", transparent: false };
+  function motifLayout(params = {}) {
+    const s = num(params.spacing, 12, 1200, MOTIF_DEFAULTS.spacing);
+    const layout = MOTIF_LAYOUTS[params.layout] ? params.layout : MOTIF_DEFAULTS.layout;
+    // Points as fractions of the tile, with the rotation direction for "alternate" (second motif mirrored).
+    if (layout === "grid") return { layout, width: s, height: s, points: [[0.5, 0.5, 1]] };
+    if (layout === "brick") return { layout, width: s, height: 2 * s, points: [[0.5, 0.25, 1], [0, 0.75, -1]] };
+    return { layout, width: 2 * s, height: s, points: [[0.25, 0.5, 1], [0.75, 0, -1]] };
+  }
+
+  // Repeats a transparent motif on a transparent or colored background. `tilePx` is the tile width in
+  // pixels; the tile height follows the layout. Motifs that cross an edge are drawn with their wrapped
+  // copies, so the tile repeats with no seams or gaps.
+  function renderMotifTile(motif, params = {}) {
+    const p = { ...MOTIF_DEFAULTS, ...params };
+    const { width, height, points } = motifLayout(p);
+    const tilePx = Math.max(2, Number(p.tilePx) || width);
+    const scale = tilePx / width;
+    const canvas = makeCanvas(tilePx, height * scale);
     const ctx = canvas.getContext("2d");
-    if (background) {
-      ctx.fillStyle = color(background, "#FBF8F3");
+    // Older specs used an empty background for "transparent".
+    if (!p.transparent && p.background) {
+      ctx.fillStyle = color(p.background, "#FBF8F3");
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    const size = num(motifSize, 4, units, 80) * scale;
-    const aspect = motif.naturalHeight / motif.naturalWidth;
-    const draw = (x, y) => {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate((num(rotation, -360, 360, 0) * Math.PI) / 180);
-      ctx.drawImage(motif, -size / 2, (-size * aspect) / 2, size, size * aspect);
-      ctx.restore();
-    };
-    // Draw each motif plus its wrapped copies so motifs crossing an edge tile seamlessly.
-    const s = canvas.width;
-    const points = layout === "grid" ? [[s / 2, s / 2]] : [[s / 2, s / 2], [0, 0]];
-    for (const [x, y] of points) {
-      for (const dx of [-s, 0, s]) for (const dy of [-s, 0, s]) draw(x + dx, y + dy);
+    const W = canvas.width;
+    const H = canvas.height;
+    const long = num(p.motifSize, 2, 2400, MOTIF_DEFAULTS.motifSize) * scale;
+    const mw = motif.naturalWidth || motif.width;
+    const mh = motif.naturalHeight || motif.height;
+    const fitScale = long / Math.max(mw, mh);
+    const rotation = (num(p.rotation, -360, 360, 0) * Math.PI) / 180;
+    ctx.imageSmoothingQuality = "high";
+    // Enough wrapped copies for a motif up to twice the tile, at any rotation.
+    const reach = Math.ceil((long * 0.75) / Math.min(W, H)) + 1;
+    for (const [fx, fy, sign] of points) {
+      for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) {
+        const x = fx * W + i * W;
+        const y = fy * H + j * H;
+        if (x + long < 0 || x - long > W || y + long < 0 || y - long > H) continue;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(p.alternate ? rotation * sign : rotation);
+        ctx.drawImage(motif, (-mw * fitScale) / 2, (-mh * fitScale) / 2, mw * fitScale, mh * fitScale);
+        ctx.restore();
+      }
     }
     return canvas;
   }
@@ -568,7 +595,7 @@
   window.StudioTools = {
     PATTERN_UNIT_PX, BASE_DPI, FONTS, PALETTES, PATTERNS, TYPE_LAYOUTS,
     patternSvg, svgImage, loadImage, makeCanvas, canvasToBlob, hasTransparency,
-    fillPattern, renderMotifTile, renderTypography, trimCanvas,
+    fillPattern, renderMotifTile, motifLayout, MOTIF_LAYOUTS, MOTIF_DEFAULTS, renderTypography, trimCanvas,
     autoPlace, profileFor, zoneFor, isWrapArea, visualHash, sha256Hex, estimateDpi, dpiRating, renderPrintFile, esc
   };
 })();

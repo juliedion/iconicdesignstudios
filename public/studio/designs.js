@@ -101,7 +101,23 @@
 
   // Renders a concept (typography, monogram or seamless pattern spec) with the Studio's own tools and
   // saves it to the library. Free: no AI provider. Identical artwork already in the library is reused.
-  async function designFromConcept(concept, { collectionId = null, tags = [], status = "needs_review", extraSpec = {} } = {}) {
+  async function designFromConcept(concept, { collectionId = null, tags = [], status = "needs_review", extraSpec = {}, source, attributes } = {}) {
+    if (concept.kind === "pattern" && concept.spec?.patternType === "motif") {
+      // Repeat artwork: the library tile is a swatch at 300 DPI print scale; the motif stays the master file.
+      const params = { ...T.MOTIF_DEFAULTS, ...(concept.spec.params || {}) };
+      const spec = { ...concept.spec, params };
+      const { width, height } = T.motifLayout(params);
+      const tileW = Math.round(width * T.PATTERN_UNIT_PX);
+      const tileH = Math.round(height * T.PATTERN_UNIT_PX);
+      const swatch = T.makeCanvas(Math.min(2400, Math.max(600, tileW * 2)), Math.min(2400, Math.max(600, tileH * 2)));
+      await T.fillPattern(swatch.getContext("2d"), { spec }, { width: swatch.width, height: swatch.height, pxPerUnit: T.PATTERN_UNIT_PX });
+      const blob = await T.canvasToBlob(swatch, "image/png");
+      return saveDesign({
+        name: concept.name, kind: "pattern", blob, filename: concept.name, width: swatch.width, height: swatch.height, hasAlpha: Boolean(params.transparent), image: swatch,
+        spec: { ...spec, tileUnits: { width, height }, unitPx: T.PATTERN_UNIT_PX, ...extraSpec },
+        tags: ["pattern", "repeat", ...tags], collectionId, status, source, attributes
+      });
+    }
     if (concept.kind === "pattern") {
       const { svg, width, height } = T.patternSvg(concept.spec.patternType, concept.spec.params || {});
       const tilePx = Math.max(64, Math.round(width * T.PATTERN_UNIT_PX));
@@ -111,7 +127,7 @@
       return saveDesign({
         name: concept.name, kind: "pattern", blob, filename: concept.name, width: swatch.width, height: swatch.height, hasAlpha: false, image: swatch,
         svgBlob: new Blob([svg], { type: "image/svg+xml" }), spec: { ...concept.spec, tileUnits: { width, height }, unitPx: T.PATTERN_UNIT_PX, ...extraSpec },
-        tags: ["pattern", concept.spec.patternType, ...tags], collectionId, status
+        tags: ["pattern", concept.spec.patternType, ...tags], collectionId, status, source, attributes
       });
     }
     const canvas = await T.renderTypography(concept.spec, { size: 4800 });
@@ -427,9 +443,36 @@
       return;
     }
     const chosen = new Set((opts.productIds || []).map(Number));
+    const boxes = new Map();
+    body.replaceChildren(h("p", { class: "loading", text: "Reading the designs…" }));
+    // Planned pairings: designs tagged for-tote, for-mug… are built only on the product chosen for that type.
+    const designTags = {};
+    for (let i = 0; i < designIds.length; i += 8) {
+      await Promise.all(designIds.slice(i, i + 8).map(async (id) => { try { designTags[id] = (await api(`/designs/${id}`)).design.tags || []; } catch { designTags[id] = []; } }));
+    }
+    const L = window.StudioLibrary;
+    const plannedTypes = [...new Set(Object.values(designTags).flatMap((tags) => L.plannedKeys(tags)))].sort();
+    const mapping = {};
+    for (const key of plannedTypes) { mapping[key] = L.guessProduct(key, products); if (mapping[key]) chosen.add(mapping[key]); }
+    const usePlan = h("input", { type: "checkbox", checked: plannedTypes.length > 0 });
+    const planCard = plannedTypes.length ? h("div", { class: "panel-card stack" },
+      h("strong", { text: `Planned products for ${plannedTypes.length} product type${plannedTypes.length === 1 ? "" : "s"}` }),
+      h("p", { class: "hint", text: "These designs carry the products they were planned for. Check the product chosen for each type (matched by name; change any that are wrong)." }),
+      h("div", { class: "form-grid" }, plannedTypes.map((key) => {
+        const count = Object.values(designTags).filter((tags) => L.plannedKeys(tags).includes(key)).length;
+        const select = h("select", {}, h("option", { value: "", text: "Not this batch" }), products.map((p) => h("option", { value: String(p.supplierProductId), text: `${p.name}${p.supplier ? ` · ${p.supplier}` : ""}` })));
+        select.value = mapping[key] ? String(mapping[key]) : "";
+        select.addEventListener("change", () => {
+          mapping[key] = select.value ? Number(select.value) : null;
+          if (mapping[key]) { chosen.add(mapping[key]); const box = boxes.get(mapping[key]); if (box) { box.checked = true; box.parentElement.classList.add("is-checked"); } }
+        });
+        return field(`${key.replace(/-/g, " ")} (${count} design${count === 1 ? "" : "s"})`, select);
+      })),
+      h("label", { class: "check" }, usePlan, " Build only the planned pairings")) : null;
     const productFilter = h("input", { type: "search", placeholder: "Filter products…", "aria-label": "Filter products" });
     const picker = h("div", { class: "pick-grid" }, products.map((item) => {
       const box = h("input", { type: "checkbox", checked: chosen.has(item.supplierProductId) });
+      boxes.set(item.supplierProductId, box);
       const label = h("label", { class: `pick${box.checked ? " is-checked" : ""}` }, box, item.image ? S.img(item.image, item.name) : h("span", { class: "pick-ph", "aria-hidden": "true" }), h("span", { text: item.name }), item.supplier ? h("span", { class: "small muted", text: item.supplier }) : null);
       label.dataset.search = `${item.name} ${item.supplier}`.toLowerCase();
       box.addEventListener("change", () => { if (box.checked) chosen.add(item.supplierProductId); else chosen.delete(item.supplierProductId); label.classList.toggle("is-checked", box.checked); });
@@ -454,7 +497,9 @@
     });
     const icon = { ok: "✓", warn: "!", block: "✕" };
     function renderMatrix() {
-      const { pairs, summary } = lastCheck;
+      const planned = usePlan.checked && plannedTypes.length;
+      const pairs = planned ? L.plannedPairs(lastCheck.pairs, designTags, mapping) : lastCheck.pairs;
+      const summary = planned ? { ok: pairs.filter((p) => p.status === "ok").length, warn: pairs.filter((p) => p.status === "warn").length, block: pairs.filter((p) => p.status === "block").length } : lastCheck.summary;
       const productIds = [...new Set(pairs.map((p) => p.productId))];
       const designRows = [...new Map(pairs.map((p) => [p.designId, p])).values()];
       const cell = (designId, productId) => pairs.find((p) => p.designId === designId && p.productId === productId);
@@ -481,16 +526,17 @@
         h("div", { class: "table-wrap" }, h("table", { class: "data-table compat" },
           h("thead", {}, h("tr", {}, h("th", { text: "Design" }), productIds.map((id) => h("th", { text: (pairs.find((p) => p.productId === id)?.productName || "").split("|")[0].trim() })))),
           h("tbody", {}, designRows.map((d) => h("tr", {}, h("th", { text: `${d.designCode} ${d.designName}` }),
-            productIds.map((pid) => { const c = cell(d.designId, pid); return h("td", { class: `compat-${c.status}`, title: c.reasons.join(" "), text: icon[c.status] }); })))))),
+            productIds.map((pid) => { const c = cell(d.designId, pid); return c ? h("td", { class: `compat-${c.status}`, title: c.reasons.join(" "), text: icon[c.status] }) : h("td", { class: "muted", text: "–" }); })))))),
         h("label", { class: "check" }, includeWarn, " Include combinations with notes (for example ≈200 DPI)"),
         h("div", { class: "form-grid" }, field("Workflow name", name), field("Collection (optional)", coll)),
         build,
         summary.block ? h("details", {}, h("summary", { text: "Why some can't be made" }), h("ul", {}, pairs.filter((p) => p.status === "block").slice(0, 50).map((p) => h("li", { class: "small", text: `${p.designCode} on ${p.productName.split("|")[0].trim()}: ${p.reasons[0]}` })))) : null);
       includeWarn.onchange = renderMatrix;
+      usePlan.onchange = renderMatrix;
     }
     body.replaceChildren(h("div", { class: "stack" },
       h("p", { class: "hint", text: "Choose products from your Product Library. The Studio checks each design against each product's main print area (size, resolution, shape, background), its decoration methods and the design's license, then builds only the combinations you keep." }),
-      products.length > 12 ? productFilter : null, picker, check, out));
+      planCard, products.length > 12 ? productFilter : null, picker, check, out));
   }
 
   // ---------- Licenses ----------
@@ -663,6 +709,47 @@
         apply));
     }
 
+    // Spreadsheet rows with a "pattern" column create patterns with the Studio's own renderer (free).
+    // Repeat artwork uses a motif uploaded in the same drop (by file name) or a library design code.
+    async function createPatterns(patternRows, savedByStem, base, savedIds) {
+      let made = 0;
+      for (const row of patternRows) {
+        const label = pickName(row);
+        const line = h("p", { class: "progress", text: `Creating pattern ${label}…` });
+        log.prepend(line);
+        try {
+          const f = L.patternFields(row);
+          if (!f.name) throw new Error("Name the pattern (name column).");
+          let spec;
+          if (f.patternType === "motif") {
+            if (!f.motif) throw new Error("Repeat artwork needs a motif: a file in this upload or a design code.");
+            let motif = savedByStem.get(L.stem(f.motif));
+            if (!motif) {
+              const { designs } = await api(`/designs?limit=20&q=${encodeURIComponent(f.motif)}`);
+              motif = designs.find((d) => d.code?.toLowerCase() === f.motif.toLowerCase());
+            }
+            if (!motif?.image_url) throw new Error(`Motif "${f.motif}" isn't in this upload or your library.`);
+            spec = { patternType: "motif", motifDesignId: motif.id, motifUrl: motif.image_url, motifName: `${motif.code} ${motif.name}`, params: f.params };
+          } else {
+            if (!T.PATTERNS[f.patternType]) throw new Error(`Unknown pattern "${f.patternType}". Use ${Object.keys(T.PATTERNS).join(", ")} or repeat.`);
+            spec = { patternType: f.patternType, params: { ...T.PATTERNS[f.patternType].defaults, ...f.params } };
+          }
+          const collectionId = f.collection ? await collectionIdFor(f.collection) : base.collectionId;
+          const design = await designFromConcept({ kind: "pattern", name: f.name, spec }, {
+            collectionId, tags: [...base.tags, ...f.tags], status: "draft", source: sourceKey(f.source) || base.source, attributes: f.attributes
+          });
+          if (!design.reused) { savedIds.push(design.id); made += 1; }
+          line.className = design.reused ? "muted small" : "ok-note";
+          line.textContent = design.reused ? `${label}: already in your library as ${design.code}.` : `${design.code} ${f.name}: pattern saved.`;
+        } catch (error) {
+          line.className = "warn";
+          line.textContent = `${label}: ${error.message}`;
+        }
+      }
+      return made;
+    }
+    const pickName = (row) => row.name || row.title || row.pattern || "Pattern";
+
     async function handle(dropped) {
       if (!dropped.length) return;
       let expanded;
@@ -673,10 +760,12 @@
       }
       const files = expanded.images;
       const { unmatchedRows, codeRows } = L.matchRows(files, rows);
+      const patternRows = rows.filter((row) => (row.pattern || row.pattern_type) && !(row.file || row.filename || row.file_name || row.image || row.image_file));
+      const savedByStem = new Map();
       if (expanded.skipped.length) log.prepend(h("p", { class: "muted small", text: `Skipped ${expanded.skipped.length} non-image file(s): ${expanded.skipped.slice(0, 5).join(", ")}${expanded.skipped.length > 5 ? " …" : ""}` }));
       if (unmatchedRows.length) log.prepend(h("p", { class: "warn", text: `${unmatchedRows.length} spreadsheet row(s) didn't match a file name: ${unmatchedRows.slice(0, 5).map((r) => r.file || r.filename || r.file_name || r.image).join(", ")}${unmatchedRows.length > 5 ? " …" : ""}` }));
       if (codeRows.length) await updateExisting(codeRows).catch((error) => toast(error.message, true));
-      if (!files.length) return;
+      if (!files.length && !patternRows.length) return;
       if (files.length > MAX_FILES) { toast(`Up to ${MAX_FILES} images at a time (this drop has ${files.length}). Split the ZIP and try again.`, true); return; }
       await loadLicenses().catch(() => {});
       stop = false;
@@ -699,6 +788,7 @@
           log.prepend(row);
           try {
             const { design, width, height, hasAlpha } = await uploadOne(item, base);
+            savedByStem.set(L.stem(item.path || item.file?.name || ""), design);
             if (design.reused) { totals.skipped += 1; row.className = "muted small"; row.textContent = `${label}: already in your library as ${design.code}.`; }
             else {
               totals.saved += 1;
@@ -718,6 +808,7 @@
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
       stopBtn.hidden = true;
+      if (patternRows.length && !stop) totals.saved += await createPatterns(patternRows, savedByStem, base, savedIds);
       // Free, rule-based suggestions (themes, recipients, interests, occasions) for the new designs.
       if (autoSuggest.checked && savedIds.length) {
         for (let i = 0; i < savedIds.length; i += 500) await api("/designs/bulk", { method: "POST", body: JSON.stringify({ ids: savedIds.slice(i, i + 500), action: "apply_suggestions" }) }).catch(() => {});
@@ -731,7 +822,7 @@
       h("label", { class: "field check-field" }, nameTags, h("span", { text: "Tag each design with the words in its file name" })),
       h("label", { class: "field check-field" }, folderTags, h("span", { text: "Tag designs with their folder names inside ZIPs" })),
       h("label", { class: "field check-field" }, autoSuggest, h("span", { text: "Add suggested themes, recipients, interests and occasions" })),
-      h("p", { class: "hint" }, "Spreadsheet columns: file, name, tags, source, license, collection, themes, recipients, interests, occasions. A row's values override the batch settings. A spreadsheet with a ", h("strong", { text: "code" }), " column (and no files) updates existing designs instead. ", template, "."),
+      h("p", { class: "hint" }, "Spreadsheet columns: file, name, tags, source, license, collection, themes, recipients, interests, occasions. A row's values override the batch settings. A spreadsheet with a ", h("strong", { text: "code" }), " column (and no files) updates existing designs instead. Rows with a ", h("strong", { text: "pattern" }), " column and no file create patterns (pattern_settings; motif for repeat artwork). Tags like for-tote record the products a design is planned for. ", template, "."),
       counter, stopBtn, log));
   }
 
@@ -739,9 +830,13 @@
   function renderPatternMaker(panel) {
     const seed = local.editSpec?.patternType ? local.editSpec : null;
     local.editSpec = null;
-    let type = seed?.patternType || "pinstripe";
-    let params = { ...T.PATTERNS[type].defaults, ...(seed?.params || {}) };
-    const typeSelect = h("select", {}, Object.entries(T.PATTERNS).map(([value, def]) => h("option", { value, text: def.label })));
+    let type = seed?.patternType === "motif" || T.PATTERNS[seed?.patternType] ? seed.patternType : "pinstripe";
+    const defaultsFor = (t) => (t === "motif" ? T.MOTIF_DEFAULTS : T.PATTERNS[t].defaults);
+    let params = { ...defaultsFor(type), ...(seed?.params || {}) };
+    // Repeat artwork: a transparent design from the library, repeated by the same seamless renderer.
+    let motif = seed?.patternType === "motif" && seed.motifUrl ? { id: seed.motifDesignId || null, url: seed.motifUrl, name: seed.motifName || "Saved artwork" } : null;
+    let motifSize = null;
+    const typeSelect = h("select", {}, Object.entries(T.PATTERNS).map(([value, def]) => h("option", { value, text: def.label })), h("option", { value: "motif", text: "Repeat artwork" }));
     typeSelect.value = type;
     const fields = h("div", { class: "form-grid" });
     const preview = T.makeCanvas(720, 720);
@@ -755,14 +850,79 @@
       const token = ++renderToken;
       const ctx = preview.getContext("2d");
       ctx.clearRect(0, 0, preview.width, preview.height);
+      const across = `Preview shows about ${(720 / 1.5 / 60 / Number(scaleInput.value)).toFixed(1)} in across.`;
+      if (type === "motif") {
+        if (!motif) { tileInfo.textContent = "Choose the artwork to repeat (a transparent PNG works best)."; return; }
+        const design = { spec: { patternType: "motif", motifUrl: motif.url, params } };
+        try { await T.fillPattern(ctx, design, { width: preview.width, height: preview.height, scale: Number(scaleInput.value), pxPerUnit: 1.5 }); }
+        catch (error) { if (token === renderToken) tileInfo.textContent = error.message; return; }
+        if (token !== renderToken) return;
+        const { width, height } = T.motifLayout(params);
+        const inches = (u) => (u / 60).toFixed(2);
+        const dpi = motifSize ? Math.round(motifSize / (Number(params.motifSize) / 60)) : null;
+        tileInfo.textContent = `Repeat ${inches(width)} × ${inches(height)} in at 100%; motif ${inches(params.motifSize)} in${dpi ? `, prints at ≈${dpi} DPI${dpi < 250 ? " (use larger artwork or a smaller motif for 300)" : ""}` : ""}. Fills every print area edge to edge at any product size. ${across}`;
+        return;
+      }
       const design = { spec: { patternType: type, params } };
       await T.fillPattern(ctx, design, { width: preview.width, height: preview.height, scale: Number(scaleInput.value), pxPerUnit: 1.5 });
       if (token !== renderToken) return;
       const { width } = T.patternSvg(type, params);
-      tileInfo.textContent = `Repeat size at 100%: ${(width * T.PATTERN_UNIT_PX / T.BASE_DPI).toFixed(2)} in. Preview shows about ${(720 / 1.5 / 60 / Number(scaleInput.value)).toFixed(1)} in across.`;
+      tileInfo.textContent = `Repeat size at 100%: ${(width * T.PATTERN_UNIT_PX / T.BASE_DPI).toFixed(2)} in. ${across}`;
+    }
+
+    async function chooseMotif(design) {
+      motif = { id: design.id, url: design.image_url, name: `${design.code} ${design.name}` };
+      motifSize = null;
+      if (!name.value.trim()) name.value = `${design.name} repeat`;
+      buildFields();
+      draw();
+      try { const image = await T.loadImage(design.image_url); motifSize = Math.max(image.naturalWidth, image.naturalHeight); draw(); } catch { /* DPI note only */ }
+    }
+
+    // Repeat-artwork controls. Sizes are shown in inches and stored in pattern units (60 = 1 in).
+    function motifFields() {
+      const picker = h("div", { class: "pick-grid", hidden: true });
+      const search = h("input", { type: "search", placeholder: "Search your library…", hidden: true });
+      const loadPicker = async () => {
+        const { designs } = await api(`/designs?limit=60${search.value.trim() ? `&q=${encodeURIComponent(search.value.trim())}` : ""}`);
+        picker.replaceChildren(...designs.filter((d) => d.kind !== "pattern" && d.status !== "rejected" && d.image_url).map((d) =>
+          h("button", { type: "button", class: "pick", onclick: () => chooseMotif(d) }, h("div", { class: "checker" }, S.img(d.image_url, d.name)), h("span", { class: "small", text: `${d.code} ${d.name}` }))));
+      };
+      let timer;
+      search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(loadPicker, 250); });
+      const choose = h("button", { class: "btn", type: "button", text: motif ? "Change artwork" : "Choose artwork", onclick: () => { picker.hidden = !picker.hidden; search.hidden = picker.hidden; if (!picker.hidden) loadPicker(); } });
+      const inchRange = (key, label, min, max) => {
+        const control = h("input", { type: "range", min: String(min), max: String(max), step: "0.05", value: String((Number(params[key]) / 60).toFixed(2)) });
+        const value = h("span", { class: "value", text: `${control.value} in` });
+        control.addEventListener("input", () => { params[key] = Math.round(Number(control.value) * 60 * 100) / 100; value.textContent = `${control.value} in`; draw(); });
+        return h("label", { class: "field" }, h("span", {}, label, " · ", value), control);
+      };
+      const layout = h("select", {}, Object.entries(T.MOTIF_LAYOUTS).map(([value, text]) => h("option", { value, text })));
+      layout.value = T.motifLayout(params).layout;
+      layout.addEventListener("input", () => { params.layout = layout.value; draw(); });
+      const rotation = h("input", { type: "range", min: "-180", max: "180", step: "1", value: String(params.rotation || 0) });
+      const rotationValue = h("span", { class: "value", text: `${rotation.value}°` });
+      rotation.addEventListener("input", () => { params.rotation = Number(rotation.value); rotationValue.textContent = `${rotation.value}°`; draw(); });
+      const alternate = h("input", { type: "checkbox", checked: Boolean(params.alternate) });
+      alternate.addEventListener("change", () => { params.alternate = alternate.checked; draw(); });
+      const transparent = h("input", { type: "checkbox", checked: Boolean(params.transparent) });
+      const background = h("input", { type: "color", value: params.background || "#FBF8F3", disabled: Boolean(params.transparent) });
+      transparent.addEventListener("change", () => { params.transparent = transparent.checked; background.disabled = transparent.checked; draw(); });
+      background.addEventListener("input", () => { params.background = background.value; draw(); });
+      return [
+        h("div", { class: "field" }, h("span", { text: "Artwork" }), h("span", { class: "small", text: motif ? motif.name : "None chosen" }), choose, search, picker),
+        field("Repeat", layout),
+        inchRange("motifSize", "Motif size", 0.25, 10),
+        inchRange("spacing", "Spacing", 0.5, 14),
+        h("label", { class: "field" }, h("span", {}, "Rotation · ", rotationValue), rotation),
+        h("label", { class: "field check-field" }, alternate, h("span", { text: "Mirror the rotation on alternate motifs" })),
+        h("label", { class: "field check-field" }, transparent, h("span", { text: "Transparent background (the product color shows through)" })),
+        field("Background", background)
+      ];
     }
 
     function buildFields() {
+      if (type === "motif") { fields.replaceChildren(...motifFields()); return; }
       const def = T.PATTERNS[type];
       fields.replaceChildren(...def.fields.map(([key, kind, label, a, b, c]) => {
         let control;
@@ -784,21 +944,29 @@
     const palettes = h("div", { class: "palette-row" }, Object.entries(T.PALETTES).map(([label, colors]) =>
       h("button", { type: "button", class: "palette-btn", onclick: () => applyPalette(colors) }, colors.map((c) => h("i", { style: `background:${c}` })), label)));
     function applyPalette(colors) {
-      const colorKeys = T.PATTERNS[type].fields.filter(([, kind]) => kind === "color").map(([key]) => key);
+      if (type === "motif") params.transparent = false;
+      const colorKeys = type === "motif" ? ["background"] : T.PATTERNS[type].fields.filter(([, kind]) => kind === "color").map(([key]) => key);
       colorKeys.forEach((key, index) => { if (colors[index % colors.length]) params[key] = colors[index % colors.length]; });
       buildFields();
       draw();
     }
 
-    typeSelect.addEventListener("change", () => { type = typeSelect.value; params = { ...T.PATTERNS[type].defaults }; buildFields(); draw(); });
+    typeSelect.addEventListener("change", () => { type = typeSelect.value; params = { ...defaultsFor(type) }; buildFields(); draw(); });
     scaleInput.addEventListener("input", draw);
 
     const save = h("button", { class: "btn btn-primary", type: "button", text: "Save pattern" });
     save.addEventListener("click", async () => {
       if (!name.value.trim()) { toast("Name the pattern first.", true); name.focus(); return; }
+      if (type === "motif" && !motif) { toast("Choose the artwork to repeat first.", true); return; }
       save.disabled = true;
       save.textContent = "Saving…";
       try {
+        if (type === "motif") {
+          const design = await designFromConcept({ kind: "pattern", name: name.value.trim(), spec: { patternType: "motif", motifDesignId: motif.id, motifUrl: motif.url, motifName: motif.name, params: { ...params } } }, { collectionId: coll.value || null, status: "draft", tags: [T.motifLayout(params).layout] });
+          toast(design.reused ? `This exact pattern is already in your library as ${design.code}.` : `${design.code} saved to your library`);
+          name.value = "";
+          return;
+        }
         const { svg, width, height } = T.patternSvg(type, params);
         // Library tile: the SVG rendered at 300 DPI print scale (crisp swatch); the SVG is the master file.
         const tilePx = Math.max(64, Math.round(width * T.PATTERN_UNIT_PX));
@@ -832,7 +1000,7 @@
         fields,
         field("Name", name),
         field("Add to collection", coll),
-        h("p", { class: "hint", text: "Patterns are vector tiles, so they stay sharp and seamless at any print size and can be applied across every print panel." }),
+        h("p", { class: "hint", text: "Patterns repeat seamlessly and fill every print panel of any product size. Stripes, plaids and ginghams are vector tiles; Repeat artwork repeats a design from your library. Use Edit as new on a saved pattern to reuse its settings." }),
         save)));
     draw();
   }

@@ -245,15 +245,22 @@
     }));
     const priceTargets = items.filter((item) => reached(item.stage, "mockups") && !reached(item.stage, "priced") && !["rejected", "failed"].includes(item.stage));
     const priceBtn = h("button", { class: "btn btn-primary", type: "button", text: `Price products (${priceTargets.length})`, disabled: !priceTargets.length });
-    priceBtn.addEventListener("click", guard(async () => {
-      await each(priceTargets, async (item) => {
-        try {
-          const { pricing, review } = await api(`/workflows/${runId}/items/${item.id}/price`, { method: "POST", body: "{}" });
-          const row = pricing.rows[0];
-          note(`${shortName(item.product_name)}: ${money(row?.price)} · profit ${money(row?.evaluation?.profit)} (${Math.round((row?.evaluation?.margin || 0) * 100)}%) · quality ${review?.status || "n/a"}`, row?.evaluation?.belowMinimum || review?.status === "fail" ? "warn" : "ok-note");
-        } catch (error) { note(`${shortName(item.product_name)}: ${error.message}`, "warn"); }
-      });
-    }));
+    // Prices from the supplier's own cost with your pricing rules, then the automatic quality review.
+    const priceOne = async (item) => {
+      try {
+        const { pricing, review } = await api(`/workflows/${runId}/items/${item.id}/price`, { method: "POST", body: "{}" });
+        const row = pricing.rows[0];
+        note(`${shortName(item.product_name)}: ${money(row?.price)} · profit ${money(row?.evaluation?.profit)} (${Math.round((row?.evaluation?.margin || 0) * 100)}%) · quality ${review?.status || "n/a"}`, row?.evaluation?.belowMinimum || review?.status === "fail" ? "warn" : "ok-note");
+      } catch (error) { note(`${shortName(item.product_name)}: ${error.message}`, "warn"); }
+    };
+    const mockupOne = async (item, throttle) => {
+      if (item.supplier_id !== "yoycol") return runStudioMockup(runId, item, note);
+      if (!yoycolReady) return;
+      await runMockup(runId, item, note);
+      // Stay well under Yoycol's limit of 30 design creations per minute.
+      if (throttle) await new Promise((resolve) => setTimeout(resolve, 3000));
+    };
+    priceBtn.addEventListener("click", guard(async () => { await each(priceTargets, priceOne); }));
     // Market research for each distinct product in the batch (cached 30 days; only missing ones are researched).
     const productIds = [...new Set(items.map((i) => i.supplier_product_id))];
     const marketBtn = h("button", { class: "btn", type: "button", text: `Research market prices (${productIds.length} product${productIds.length === 1 ? "" : "s"}, ≤${productIds.length}¢)`, disabled: !productIds.length });
@@ -289,6 +296,28 @@
         try { await api(`/workflows/${runId}/items/${item.id}/approval`, { method: "POST", body: JSON.stringify({ status: "approved" }) }); }
         catch (error) { note(`${shortName(item.product_name)}: ${error.message}`, "warn"); }
       });
+    }));
+    // One click for every free step up to your review: print files, mockups, prices and quality review.
+    // Stops before approval; nothing is published, ordered or charged. Pausing keeps the progress.
+    const readyForReview = items.filter((item) => !["rejected", "failed"].includes(item.stage) && !reached(item.stage, "priced"));
+    const prepareBtn = h("button", { class: "btn btn-navy", type: "button", text: `Prepare all for review (${readyForReview.length})`, disabled: !readyForReview.length });
+    prepareBtn.addEventListener("click", guard(async () => {
+      const yoycolCount = readyForReview.filter((item) => item.supplier_id === "yoycol" && !reached(item.stage, "mockups")).length;
+      if (!window.confirm(`Prepare ${readyForReview.length} product(s) for your review?\n\n1. Artwork placements and print files\n2. Mockups${yoycolCount && yoycolReady ? ` (creates ${yoycolCount} design(s) in your Yoycol account for real mockups)` : ""}\n3. Prices from supplier costs and your pricing rules, plus the quality review\n\nFree. It stops before approval. Nothing is published, ordered or charged.`)) return;
+      const fresh = async () => (await api(`/workflows/${runId}`)).items.filter((item) => !["rejected", "failed"].includes(item.stage));
+      let list = await fresh();
+      const build = list.filter((item) => !reached(item.stage, "print_files"));
+      if (build.length) { note(`Step 1 of 3: print files for ${build.length} product(s)…`); await each(build, (item) => runBuild(run, item, conceptByKey, note)); }
+      if (stopRequested) return;
+      list = await fresh();
+      const mocks = list.filter((item) => reached(item.stage, "print_files") && !reached(item.stage, "mockups"));
+      if (mocks.length) { note(`Step 2 of 3: mockups for ${mocks.length} product(s)…`); await each(mocks, (item) => mockupOne(item, mocks.length > 20)); }
+      if (stopRequested) return;
+      list = await fresh();
+      const prices = list.filter((item) => reached(item.stage, "mockups") && !reached(item.stage, "priced"));
+      if (prices.length) { note(`Step 3 of 3: prices and quality review for ${prices.length} product(s)…`); await each(prices, priceOne); }
+      const waiting = (await fresh()).filter((item) => !reached(item.stage, "priced")).length;
+      note(waiting ? `${waiting} product(s) still need attention (see their notes), the rest are ready for your review.` : "Everything is ready for your review: check the mockups and prices, then approve.", waiting ? "warn" : "ok-note");
     }));
     const approved = items.filter((item) => item.stage === "approved");
     const draftBtn = h("button", { class: "btn btn-navy", type: "button", text: `Create Shopify drafts (${approved.length} approved)`, disabled: !approved.length || !services.shopify?.configured });
@@ -392,7 +421,8 @@
         concepts.length ? conceptCards : h("p", { class: "hint", text: "Concepts are rendered with the Studio's typography, pattern and monogram tools, or reuse designs from your library." }),
         rejectedConcepts.length ? h("details", {}, h("summary", { class: "small warn", text: `${rejectedConcepts.length} concept(s) rejected automatically` }), h("p", { class: "small", text: rejectedConcepts.map((r) => `${r.name} (${r.reason})`).join("; ") })) : null),
       h("div", { class: "panel-card stack" }, h("h3", { text: `3. Products & automation${target ? ` (${items.length} of ${target} planned)` : ""}` }),
-        h("div", { class: "actions" }, planBtn, buildBtn, mockBtn, marketBtn, priceBtn, repriceBtn),
+        h("div", { class: "actions" }, planBtn, prepareBtn),
+        h("div", { class: "actions" }, buildBtn, mockBtn, marketBtn, priceBtn, repriceBtn),
         !services.yoycol?.templatesAllowed ? h("p", { class: "hint", text: "Yoycol mockups are off in Settings." }) : null,
         items.length ? h("div", { class: "actions" }, field("Show", stageFilter), approvePassingBtn) : null,
         items.length ? h("div", { class: "table-wrap" }, h("table", {},
@@ -408,7 +438,7 @@
     try {
       const ctx = canvas.getContext("2d");
       if (concept.kind === "pattern") {
-        await T.fillPattern(ctx, { spec: { patternType: concept.spec.patternType, params: concept.spec.params } }, { width: 220, height: 220, pxPerUnit: 1.2 });
+        await T.fillPattern(ctx, { spec: concept.spec }, { width: 220, height: 220, pxPerUnit: 1.2 });
       } else {
         const art = await T.renderTypography(concept.spec, { size: 900 });
         const scale = Math.min(200 / art.width, 200 / art.height);

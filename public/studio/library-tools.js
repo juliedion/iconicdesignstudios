@@ -199,9 +199,60 @@
 
   // A spreadsheet template with every supported column.
   function templateCsv() {
-    return "file,name,tags,source,license,collection,themes,recipients,interests,occasions\n" +
-      "anchor-monogram.png,Anchor Monogram,\"anchor, monogram\",licensed,Coastal Bundle 2026,Coastal Club,\"Coastal, Monogram\",Mom,Boating,Summer\n";
+    return "file,name,tags,source,license,collection,themes,recipients,interests,occasions,pattern,pattern_settings,motif\n" +
+      "anchor-monogram.png,Anchor Monogram,\"anchor, monogram, for-tote\",licensed,Coastal Bundle 2026,Coastal Club,\"Coastal, Monogram\",Mom,Boating,Summer,,,\n" +
+      ",Navy Gingham,\"gingham, for-pillow\",original,,Coastal Club,,,,,gingham,\"background=#FFFFFF; color=#1B3F66; size=22\",\n" +
+      ",Anchor Toss,\"for-tumbler\",original,,Coastal Club,,,,,repeat,\"layout=half-drop; spacing=150; motifSize=90; background=#FBF8F3\",anchor-monogram.png\n";
   }
 
-  window.StudioLibrary = { zipEntries, zipEntryBlob, expand, readSheet, matchRows, rowFields, folderTags, templateCsv, stem };
+  // ---------- Patterns from a spreadsheet ----------
+  // A row with a "pattern" column (and no file) creates a pattern: a Pattern maker type (pinstripe,
+  // stripes, gingham, tartan…) or "repeat" for repeat artwork, whose "motif" is a file in the same drop
+  // or a library design code. Settings come from "pattern_settings": JSON or "key=value; key=value".
+  const REPEAT_WORDS = new Set(["repeat", "motif", "repeat artwork", "repeat_artwork", "toss"]);
+  function parseSettings(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return {};
+    if (raw.startsWith("{")) {
+      try { const value = JSON.parse(raw); if (value && typeof value === "object" && !Array.isArray(value)) return value; } catch { /* fall through */ }
+      throw new Error("pattern_settings isn't valid JSON.");
+    }
+    const out = {};
+    for (const part of raw.split(/[;\n]/)) {
+      const at = part.search(/[=:]/);
+      if (at < 1) continue;
+      const key = part.slice(0, at).trim();
+      const value = part.slice(at + 1).trim();
+      out[key] = /^(true|yes)$/i.test(value) ? true : /^(false|no)$/i.test(value) ? false : value !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+    }
+    return out;
+  }
+  function patternFields(row = {}) {
+    const type = pick(row, "pattern", "pattern_type").trim().toLowerCase();
+    if (!type || pick(row, "file", "filename", "file_name", "image", "image_file")) return null;
+    const repeat = REPEAT_WORDS.has(type);
+    return { ...rowFields(row), patternType: repeat ? "motif" : type, params: parseSettings(pick(row, "pattern_settings", "settings")), motif: repeat ? pick(row, "motif", "motif_file", "artwork") : "" };
+  }
+
+  // ---------- Planned pairings ----------
+  // Designs tagged "for-tote", "for-mug"… carry the products they were planned for. When applying them,
+  // each planned type is matched to one chosen product, and only the planned pairs are built.
+  const PLAN_HINTS = {
+    tote: [/tote/i], "cosmetic-bag": [/cosmetic|makeup|make-up|zipper pouch/i], pouch: [/pouch|cosmetic/i],
+    sweatshirt: [/sweatshirt|crewneck|crew neck/i, /hood/i], hoodie: [/hoodie|hooded/i], tshirt: [/t-?shirt|\btee\b/i],
+    tumbler: [/tumbler/i], mug: [/\bmug\b/i, /travel/i], pillow: [/pillow|cushion/i], blanket: [/blanket/i, /pillow/i],
+    travel: [/toiletry|travel (bag|pouch|case)|wash bag|dopp/i], phone: [/phone|iphone|samsung/i], notebook: [/notebook|journal|diary/i]
+  };
+  const plannedKeys = (tags = []) => [...new Set(tags.map((t) => String(t).toLowerCase().trim()).filter((t) => t.startsWith("for-") && t.length > 4).map((t) => t.slice(4)))];
+  function guessProduct(key, products = []) {
+    const [match, not] = PLAN_HINTS[key] || [new RegExp(key.replace(/[^a-z0-9]+/g, "[^a-z0-9]*"), "i")];
+    const hit = products.find((p) => match.test(p.name || "") && !(not && not.test(p.name || "")));
+    return hit ? hit.supplierProductId : null;
+  }
+  // Keeps the pairs whose design was planned for the product type mapped to that product.
+  function plannedPairs(pairs, designTags, mapping) {
+    return pairs.filter((pair) => plannedKeys(designTags[pair.designId] || []).some((key) => mapping[key] && Number(mapping[key]) === Number(pair.productId)));
+  }
+
+  window.StudioLibrary = { zipEntries, zipEntryBlob, expand, readSheet, matchRows, rowFields, folderTags, templateCsv, stem, parseSettings, patternFields, plannedKeys, guessProduct, plannedPairs };
 })();
