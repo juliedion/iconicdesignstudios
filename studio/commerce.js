@@ -379,7 +379,25 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const { listing } = await listingContext(env, fetchImpl, repo, customized, prices);
     if (listing.missingPrices.length) throw new CommerceError(400, `Set a retail price for every variant first (${listing.missingPrices.length} missing).`);
     if (!listing.images.length) throw new CommerceError(400, "Select at least one mockup image.");
-    const existing = (await repo.getShopifyMappings(id)).find((row) => row.shopify_product_gid);
+    let existing = (await repo.getShopifyMappings(id)).find((row) => row.shopify_product_gid);
+    const syncKey = `shopify_sync:${id}`;
+    if (existing) {
+      const current = await shopify.syncState(env, fetchImpl, existing.shopify_product_gid);
+      if (!current) existing = null; // deleted in Shopify: a fresh draft is made (no duplicate exists)
+      else if (current.status !== "DRAFT") {
+        throw new CommerceError(409, `This product is ${current.status === "ACTIVE" ? "live" : String(current.status).toLowerCase()} in Shopify, so the Studio won't change it (it never unpublishes or edits live products). Make changes in Shopify admin.`);
+      } else {
+        const last = await repo.getSetting(syncKey, null);
+        const changes = last ? shopify.syncDifferences(last, shopify.syncSnapshot(current)) : null;
+        if ((!last || changes.length) && body.overwrite !== true) {
+          const error = new CommerceError(409, last
+            ? `This draft was edited in Shopify since the Studio last synced it (${changes.map((c) => c.label.toLowerCase()).join(", ")}). Updating would replace those edits.`
+            : "The Studio has no record of this draft's last sync, so it can't tell whether it was edited in Shopify. Updating would replace what's in Shopify now.");
+          error.conflict = { changes: changes || [], noBaseline: !last, adminUrl: shopify.adminProductUrl(env, existing.shopify_product_gid) };
+          throw error;
+        }
+      }
+    }
     const collectionIds = [];
     for (const title of listing.collections) collectionIds.push((await shopify.ensureCollection(env, fetchImpl, title)).id);
     listing.fulfillmentRoute = routeFor(customized);
@@ -389,7 +407,12 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
     const nodes = listing.variants.length > product.variants.nodes.length ? await shopify.allVariants(env, fetchImpl, product.id) : product.variants.nodes;
     await repo.saveShopifyMappings(id, product.id, nodes.map((node) => ({ gid: node.id, supplierVariantId: bySku.get(node.sku)?.supplierVariantId ?? null, level: bySku.get(node.sku)?.personalizationLevel || null })), customized.fulfillment);
     if (listing.personalizationLevels && repo.markPersonalizationSynced) await repo.markPersonalizationSynced(id, listing.personalizationLevels.map((l) => l.label));
-    await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id });
+    // Snapshot of what Shopify now holds, so the next sync can detect edits made in Shopify.
+    try {
+      const after = await shopify.syncState(env, fetchImpl, product.id);
+      if (after) await repo.setSetting(syncKey, { ...shopify.syncSnapshot(after), productGid: product.id, at: new Date().toISOString() });
+    } catch (error) { console.warn(`Sync snapshot not saved for ${customized.code}: ${error.message}`); }
+    await repo.logApproval("customized_product", id, existing ? "update_shopify_draft" : "create_shopify_draft", "approved", null, { productGid: product.id, ...(body.overwrite === true ? { overwroteShopifyEdits: true } : {}) });
     await repo.markWorkflowDraft(id);
     // Stock the draft at its provider's Shopify location and put it in that provider's shipping profile.
     const fulfillmentAssignment = await assignNewDraft(env, fetchImpl, repo, { code: customized.code, name: customized.name, supplier_id: customized.supplier_id, supplier_kind: customized.supplier_kind, fulfillment: customized.fulfillment, productGid: product.id });

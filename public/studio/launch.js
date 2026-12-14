@@ -44,11 +44,12 @@
     try { data = await api("/launch"); } catch (error) { fill(root, h("p", { class: "warn", text: error.message })); return; }
     const reload = () => render();
     const shown = data.tasks.filter((t) => local.filter === "all" || (local.filter === "blockers" ? t.blocker && t.status !== "completed"
+      : local.filter === "later" ? !t.blocker && t.status !== "completed"
       : local.filter === "open" ? t.status === "pending" || t.status === "blocked" : t.status === local.filter));
     const groups = [...new Set(shown.map((t) => t.group))];
     const total = data.tasks.filter((t) => t.status !== "deferred").length;
     const done = data.counts.completed;
-    const filters = [["blockers", "Launch blockers"], ["open", "To do"], ["all", "All"], ["completed", "Completed"], ["pending", "Pending"], ["blocked", "Blocked"], ["deferred", "Deferred"]];
+    const filters = [["blockers", "Launch blockers"], ["later", "After launch"], ["open", "To do"], ["all", "All"], ["completed", "Completed"], ["pending", "Pending"], ["blocked", "Blocked"], ["deferred", "Deferred"]];
     fill(root,
       h("div", { class: "launch-summary" },
         ...["completed", "pending", "blocked", "deferred"].map((status) => h("button", { type: "button", class: `launch-count is-${status}${local.filter === status ? " is-active" : ""}`, onclick: () => { local.filter = status; render(); } },
@@ -56,7 +57,7 @@
       h("div", { class: "launch-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done), "aria-label": "Launch tasks completed" },
         h("span", { style: `width:${total ? Math.round((done / total) * 100) : 0}%` })),
       data.blockersLeft.length
-        ? h("p", { class: "warn", text: `Launch blockers left (${data.blockersLeft.length}): ${data.blockersLeft.map((b) => b.title).join(" · ")}. Everything else can wait or be deferred.` })
+        ? h("p", { class: "warn", text: `Launch blockers left (${data.blockersLeft.length}): ${data.blockersLeft.map((b) => b.title).join(" · ")}. Everything under After launch can wait or be deferred.` })
         : h("p", { class: "ok-note", text: "No launch blockers left." }),
       h("p", { class: "hint", text: `${done} of ${total} launch tasks done (deferred tasks aren't counted). Checked ${S.when(data.checkedAt)}. Links marked ↗ open the exact Shopify settings page.` }),
       h("div", { class: "row launch-filters" }, filters.map(([value, text]) => h("button", { type: "button", class: `btn${local.filter === value ? " btn-primary" : ""}`, text, onclick: () => { local.filter = value; render(); } })),

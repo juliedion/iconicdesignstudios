@@ -122,7 +122,7 @@ async function api(path, options = {}) {
     showLogin();
     throw new Error("Please sign in again.");
   }
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw Object.assign(new Error(payload.error || `Request failed (${response.status}).`), { status: response.status, conflict: payload.conflict || null });
   return payload;
 }
 

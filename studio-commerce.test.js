@@ -73,6 +73,7 @@ test("listing uses supplier facts only, strips size-guide styling and flags stag
 
 test("pricing → cost verification → listing → approval-gated Shopify DRAFT, updated (not duplicated) on rerun", async (context) => {
   const log = [];
+  const shopifyState = new Map();
   const shopifyProducts = [];
   const bulkCostUpdates = [];
   const env = {
@@ -114,9 +115,12 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
         assert.equal(input.status, "DRAFT");
         const id = variables.identifier?.id || `gid://shopify/Product/${100 + shopifyProducts.length}`;
         if (!variables.identifier) shopifyProducts.push(id);
+        shopifyState.set(id, { id, status: "DRAFT", title: input.title, descriptionHtml: input.descriptionHtml, productType: input.productType, tags: input.tags,
+          seo: input.seo, variants: { nodes: input.variants.map((v) => ({ sku: v.sku, price: v.price })) } });
         return Response.json({ data: { productSet: { product: { id, handle: "tote", status: "DRAFT", title: input.title,
           variants: { nodes: input.variants.map((v, i) => ({ id: `gid://shopify/ProductVariant/${i + 1}`, sku: v.sku, price: v.price, selectedOptions: [] })) } }, userErrors: [] } } });
       }
+      if (/product\(id: \$id\)/.test(query)) return Response.json({ data: { product: shopifyState.get(variables.id) || null } });
       if (/shop \{/.test(query)) return Response.json({ data: { shop: { name: "Iconic", myshopifyDomain: "iconic-test.myshopify.com", currencyCode: "USD", plan: { displayName: "Basic" } },
         currentAppInstallation: { app: { title: "Iconic Studio" }, accessScopes: [{ handle: "write_products" }, { handle: "write_files" }] } } });
     }
@@ -201,7 +205,40 @@ test("pricing → cost verification → listing → approval-gated Shopify DRAFT
   assert.equal(again.status, 200);
   assert.equal(again.updated, true);
   assert.equal(shopifyProducts.length, 1);
-  assert.ok(log.every((e) => !/publishablePublish|ACTIVE/.test(e.body || "")));
+
+  // Edits made in Shopify since the last sync are found and shown, never silently replaced.
+  const gid = "gid://shopify/Product/100";
+  shopifyState.get(gid).title = "Owner's own title";
+  shopifyState.get(gid).variants.nodes[0].price = "99.00";
+  const setsBefore = log.filter((e) => /productSet/.test(e.body || "")).length;
+  const conflict = await call(`/customized/${customized.id}/shopify-draft`, "POST", { confirm: true });
+  assert.equal(conflict.status, 409);
+  assert.match(conflict.error, /edited in Shopify/);
+  assert.deepEqual(conflict.conflict.changes.map((c) => c.field), ["title", "prices"]);
+  assert.match(conflict.conflict.changes[1].shopify, /\$99\.00/);
+  assert.equal(log.filter((e) => /productSet/.test(e.body || "")).length, setsBefore);
+  // Replacing them takes an explicit overwrite.
+  const overwritten = await call(`/customized/${customized.id}/shopify-draft`, "POST", { confirm: true, overwrite: true });
+  assert.equal(overwritten.status, 200);
+  assert.notEqual(shopifyState.get(gid).title, "Owner's own title");
+
+  // A live (or archived) product is never changed, even with overwrite.
+  shopifyState.get(gid).status = "ACTIVE";
+  const live = await call(`/customized/${customized.id}/shopify-draft`, "POST", { confirm: true, overwrite: true });
+  assert.equal(live.status, 409);
+  assert.match(live.error, /live in Shopify/);
+  assert.equal(shopifyState.get(gid).status, "ACTIVE");
+
+  // Launch readiness counts this approved, priced, collected and synced product toward the launch catalog.
+  const counts = await require("./studio/launch").catalogCounts(await getDatabase(env));
+  assert.equal(counts.built, 1);
+  assert.equal(counts.approved, 1);
+  assert.equal(counts.with_mockups, 1);
+  assert.equal(counts.unpriced, 0);
+  assert.equal(counts.no_collection, 0);
+  assert.equal(counts.synced, 1);
+  assert.equal(counts.collections, 1);
+  assert.ok(log.every((e) => !/publishablePublish|"ACTIVE"/.test(e.body || "")));
 });
 
 test("extra supplier charges and cost buffer are included in price and profit", () => {

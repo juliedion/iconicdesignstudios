@@ -33,10 +33,21 @@ async function getManual(repo) {
 }
 
 // Launch blockers: these must be done (or confirmed not applicable) before opening, so they can't be deferred.
-const BLOCKER_IDS = ["payments", "test-order", "business-registration", "sales-tax", "products-published"];
+// Everything else is "after launch": useful, but the store can open without it.
+const BLOCKER_IDS = [
+  "app-connection", "store-contact",
+  "policy-refund_policy", "policy-shipping_policy", "policy-terms_of_service", "policy-contact_information", "privacy-policy", "privacy-additions",
+  "yoycol-location", "free-shipping-profile", "inventory-locations",
+  "payments", "checkout-settings", "test-order", "business-registration", "sales-tax",
+  "catalog-pricing", "catalog-collections", "catalog-drafts", "products-published"
+];
+// Launch catalog size is a merchandising goal, not a technical blocker: a minimum of 25 approved products, aiming
+// for 50–100. Whatever is approved must still be priced, in a collection and synced as a draft (those are blockers).
+const CATALOG_MINIMUM = 25;
+const CATALOG_TARGET = [50, 100];
 const MANUAL_IDS = ["store-contact", "checkout-branding", "email-templates", "privacy-additions", "return-rules", "in-house-rates", "payments", "checkout-settings", "test-order", "business-registration", "ein", "sales-tax", "extra-carriers"];
 // Automatic tasks keep their live status, but any that isn't a blocker can be deferred (and undeferred).
-const AUTO_IDS = ["app-connection", "app-permissions", "store-name", "policies", "policy-refund_policy", "policy-shipping_policy", "policy-terms_of_service", "policy-contact_information",
+const AUTO_IDS = ["privacy-policy", "catalog-products", "catalog-pricing", "catalog-collections", "catalog-drafts", "app-connection", "app-permissions", "store-name", "policies", "policy-refund_policy", "policy-shipping_policy", "policy-terms_of_service", "policy-contact_information",
   "yoycol-location", "free-shipping-profile", "inventory-locations", "local-delivery", "storefront-policies", "storefront-categories", "products-published"];
 
 const fail = (message) => Object.assign(new Error(message), { status: 400 });
@@ -55,7 +66,24 @@ async function setManual(repo, id, status) {
   return manual;
 }
 
-async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
+// Launch catalog counts from the Studio database (non-archived products). Read-only.
+async function catalogCounts(db) {
+  const [row] = await db.query(`SELECT
+      count(*)::int AS built,
+      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM mockups m WHERE m.customized_product_id = cp.id))::int AS with_mockups,
+      count(*) FILTER (WHERE cp.approval_status = 'pending')::int AS awaiting_approval,
+      count(*) FILTER (WHERE cp.approval_status = 'pending' AND cp.quality_review->>'status' = 'fail')::int AS failed_review,
+      count(*) FILTER (WHERE cp.approval_status = 'approved')::int AS approved,
+      count(*) FILTER (WHERE cp.approval_status = 'approved' AND (cp.pricing->'prices' IS NULL OR cp.pricing->'prices' = '{}'::jsonb))::int AS unpriced,
+      count(*) FILTER (WHERE cp.approval_status = 'approved' AND EXISTS (SELECT 1 FROM workflow_items wi WHERE wi.customized_id = cp.id AND wi.error LIKE 'Below minimum margin%'))::int AS below_margin,
+      count(*) FILTER (WHERE cp.approval_status = 'approved' AND cp.collection_id IS NULL)::int AS no_collection,
+      count(*) FILTER (WHERE cp.approval_status = 'approved' AND EXISTS (SELECT 1 FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_product_gid IS NOT NULL))::int AS synced,
+      count(DISTINCT cp.collection_id) FILTER (WHERE cp.approval_status = 'approved')::int AS collections
+    FROM customized_products cp WHERE cp.status <> 'archived'`, []);
+  return row;
+}
+
+async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = null } = {}) {
   const [diag, config, ldStored, policies, manual] = await Promise.all([
     diagnostics.diagnostics(env, fetchImpl, repo).catch((error) => ({ connected: false, error: error.message, missing: [] })),
     locations.getConfig(repo),
@@ -99,6 +127,33 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
     tasks.push({ ...task, manual: true, blocker: blocker(task.id), deferrable: !blocker(task.id), status, updatedAt: manual[task.id]?.at || null });
   };
 
+  // ---- Launch catalog (counted from the Studio; nothing here writes to Shopify) ----
+  const c = catalog;
+  const none = "Catalog counts unavailable.";
+  const products = studio("/studio/workflows", "Bulk Merchandise Builder");
+  add({ id: "catalog-products", group: "Launch catalog", title: `Launch catalog: ${CATALOG_MINIMUM} products minimum, ${CATALOG_TARGET[0]}–${CATALOG_TARGET[1]} target`,
+    status: !c ? "pending" : c.approved >= CATALOG_MINIMUM ? "completed" : "pending",
+    detail: !c ? none : `${c.approved} approved of ${c.built} built${c.approved >= CATALOG_MINIMUM && c.approved < CATALOG_TARGET[0] ? ` (minimum reached; ${CATALOG_TARGET[0] - c.approved} more to the ${CATALOG_TARGET[0]}–${CATALOG_TARGET[1]} target)` : ""}. ${c.with_mockups} have mockups; ${c.awaiting_approval} await your review${c.failed_review ? ` (${c.failed_review} failed quality review)` : ""}. A merchandising goal, not a technical requirement: you decide when the catalog is ready.`,
+    link: products });
+  add({ id: "catalog-pricing", group: "Launch catalog", title: "Every approved product priced at or above your minimum margin",
+    status: !c ? "pending" : c.approved && !c.unpriced && !c.below_margin ? "completed" : "pending",
+    detail: !c ? none : !c.approved ? "Waiting on approved products." : c.unpriced || c.below_margin
+      ? `${c.unpriced} without prices, ${c.below_margin} below your minimum margin. Use Price products / Re-price in the workflow, or the product's Pricing section.`
+      : `All ${c.approved} approved products are priced above your minimum margin.`,
+    link: products });
+  add({ id: "catalog-collections", group: "Launch catalog", title: "Every approved product is in a collection",
+    status: !c ? "pending" : c.approved && !c.no_collection ? "completed" : "pending",
+    detail: !c ? none : !c.approved ? "Waiting on approved products." : c.no_collection
+      ? `${c.no_collection} approved product(s) have no collection. Assign one in the product's details, then update its draft.`
+      : `${c.approved} approved products across ${c.collections} collection(s). The Shopify collections are created with the drafts.`,
+    link: studio("/studio/collections", "Collections") });
+  add({ id: "catalog-drafts", group: "Launch catalog", title: "Approved products synced to Shopify as drafts",
+    status: !c ? "pending" : c.approved && c.synced >= c.approved ? "completed" : "pending",
+    detail: !c ? none : !c.approved ? "Waiting on approved products." : c.synced >= c.approved
+      ? `All ${c.approved} approved products are hidden drafts in Shopify, ready for your review.`
+      : `${c.approved - c.synced} approved product(s) aren't in Shopify yet. Use Create Shopify drafts in the workflow (drafts stay hidden).`,
+    link: products });
+
   // ---- Shopify connection ----
   add({ id: "app-connection", group: "Shopify connection", title: "Studio connected to Shopify",
     status: connected ? "completed" : "blocked",
@@ -141,6 +196,10 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
             : "Draft: review, edit and approve it in Settings → Store policies.",
         link: studio("/studio/settings", "Review policy") });
     }
+    add({ id: "privacy-policy", group: "Policies", title: "Privacy policy in Shopify",
+      status: o.privacy.exists ? "completed" : "pending",
+      detail: o.privacy.exists ? "Shopify's privacy policy is in place (Shopify manages its text)." : "Create it in Shopify → Settings → Policies (Shopify's automated privacy policy). It's legally required before you collect customer data.",
+      link: link("/settings/legal") });
     addManual({ id: "privacy-additions", group: "Policies", title: "Privacy policy additions reviewed and added",
       detail: o.privacy.additions.status === "approved"
         ? "Approved in the Studio. Paste them at the end of the privacy policy in Shopify (Settings → Policies), then mark this done."
@@ -171,7 +230,7 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
     detail: ldStored ? describeDelivery(localDelivery.normalize(ldStored)) : "Check the pre-filled zones and press Save in Shipping & fulfillment → Local delivery. (Shopify stays the source of truth.)",
     link: studio("/studio/fulfillment", "Local delivery") });
   addManual({ id: "in-house-rates", group: "Shipping & fulfillment", title: "In-house shipping rates set",
-    detail: "Settings → Shipping and delivery → the in-house profile (Shop location): add the rates you want to charge. The Studio never changes rates.",
+    detail: "Only needed if you launch with in-house products. Settings → Shipping and delivery → the in-house profile (Shop location): add the rates you want to charge. The Studio never changes rates.",
     link: link("/settings/shipping") });
 
   // ---- Payments & checkout ----
@@ -194,7 +253,7 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
     detail: "Pillows, throws, blankets and other home goods appear under Home & Living.", link: { href: "/collections/home-living", label: "View category", external: true } });
   add({ id: "products-published", group: "Storefront", title: "Products reviewed and published",
     status: productStatus ? (productStatus.active ? "completed" : "pending") : "pending",
-    detail: productStatus ? `${productStatus.active} active, ${productStatus.draft} draft. The Studio never publishes: you publish each product yourself when it's ready.` : "Product counts unavailable.",
+    detail: productStatus ? `${productStatus.active} active, ${productStatus.draft} draft. The Studio never publishes: when you approve the launch, select the reviewed drafts in Shopify → Products, set them Active, and make sure they and their collections are on the sales channel the storefront uses.` : "Product counts unavailable.",
     link: link("/products?status=draft", "Drafts in Shopify") });
 
   // ---- Registrations & tax (general guidance, not legal or tax advice) ----
@@ -214,4 +273,4 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [] } = {}) {
 }
 
 
-module.exports = { readiness, setManual, MANUAL_IDS, AUTO_IDS, BLOCKER_IDS, MANUAL_SETTING, STATUSES, adminBase };
+module.exports = { catalogCounts, CATALOG_MINIMUM, CATALOG_TARGET, readiness, setManual, MANUAL_IDS, AUTO_IDS, BLOCKER_IDS, MANUAL_SETTING, STATUSES, adminBase };

@@ -249,7 +249,8 @@ async function handleStudioRequest(request, response, url, env, fetchImpl) {
       send(response, status, {
         error: status === 500 ? `Unexpected server error while handling ${request.method} ${studioRouteLabel(url)} (reference ${requestId}). Details are in the Vercel runtime logs.` : redact(error.message),
         ...(requestId ? { requestId } : {}),
-        ...(error instanceof YoycolError && error.code ? { yoycolCode: error.code } : {})
+        ...(error instanceof YoycolError && error.code ? { yoycolCode: error.code } : {}),
+        ...(status === 409 && error?.conflict ? { conflict: error.conflict } : {})
       });
     } else {
       response.end();

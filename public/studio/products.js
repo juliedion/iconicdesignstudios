@@ -249,18 +249,32 @@
     if (!data.listing.images.length) blockers.push("Select at least one image.");
     const button = h("button", { class: "btn btn-navy", type: "button", disabled: blockers.length > 0, text: mapping ? "Update Shopify draft" : "Create Shopify draft" });
     const out = h("div", { class: "stack" });
-    button.addEventListener("click", async () => {
-      if (!window.confirm(`${mapping ? "Update" : "Create"} a DRAFT product in Shopify?\n\n${data.listing.title}\n${data.listing.variants.length} variant(s), ${data.listing.images.length} image(s)\n\nDrafts are hidden from customers. Nothing is published.`)) return;
+    const sync = async (overwrite) => {
       button.disabled = true;
-      fill(out, h("p", { class: "progress", text: "Creating Shopify draft…" }));
+      fill(out, h("p", { class: "progress", text: mapping ? "Updating Shopify draft…" : "Creating Shopify draft…" }));
       try {
-        const result = await api(`/customized/${id}/shopify-draft`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+        const result = await api(`/customized/${id}/shopify-draft`, { method: "POST", body: JSON.stringify({ confirm: true, ...(overwrite ? { overwrite: true } : {}) }) });
         fill(out, h("p", { class: "ok-note" }, `Shopify draft ${result.updated ? "updated" : "created"}: `, h("a", { href: result.adminUrl, target: "_blank", rel: "noopener", text: "open in Shopify admin ↗" })));
         loadListing(id, product, sections);
       } catch (error) {
-        fill(out, h("p", { class: "warn", text: error.message }));
         button.disabled = false;
+        if (error.status !== 409 || !error.conflict) { fill(out, h("p", { class: "warn", text: error.message })); return; }
+        // Edits made in Shopify since the last sync: show them, and only replace them on a separate, explicit click.
+        const { changes, adminUrl: conflictUrl } = error.conflict;
+        const replace = h("button", { class: "btn", type: "button", text: "Replace Shopify edits with the Studio listing" });
+        replace.addEventListener("click", () => {
+          if (window.confirm("Replace the edits made in Shopify with the Studio's listing?\n\nThe product stays a hidden draft. This can't be undone from the Studio.")) sync(true);
+        });
+        fill(out, h("div", { class: "stack" },
+          h("p", { class: "warn", text: error.message }),
+          changes.length ? h("ul", { class: "plain-list" }, changes.map((c) => h("li", { class: "small", text: `${c.label} in Shopify now: ${c.shopify || "(empty)"}` }))) : null,
+          h("p", { class: "hint", text: "To keep the Shopify edits, copy them into the Studio listing above first, or leave this draft as it is." }),
+          h("div", { class: "actions" }, conflictUrl ? h("a", { class: "btn", href: conflictUrl, target: "_blank", rel: "noopener", text: "Review in Shopify admin ↗" }) : null, replace)));
       }
+    };
+    button.addEventListener("click", () => {
+      if (!window.confirm(`${mapping ? "Update" : "Create"} a DRAFT product in Shopify?\n\n${data.listing.title}\n${data.listing.variants.length} variant(s), ${data.listing.images.length} image(s)\n\nDrafts are hidden from customers. Nothing is published.${mapping ? "\n\nIf the draft was edited in Shopify, you'll see those edits first and nothing is replaced." : ""}`)) return;
+      sync(false);
     });
     fill(sections.shopify, 
       h("p", { class: "hint", text: "Creates or updates a DRAFT product (hidden from customers) with the listing, variants, SKUs, prices, images and collection above. Publishing stays manual in Shopify." }),

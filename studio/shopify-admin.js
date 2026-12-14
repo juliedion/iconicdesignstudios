@@ -188,6 +188,46 @@ async function upsertDraftProductOnce(env, fetchImpl, listing, { productId = nul
   return result.product;
 }
 
+// ---- Safe re-sync ----
+// What the Studio controls on a draft, read back from Shopify. After each sync the Studio keeps this snapshot; before
+// the next one it reads the product again, so edits made in Shopify in between are found and shown, never silently
+// overwritten. Live (ACTIVE) and ARCHIVED products are never changed by the Studio at all.
+async function syncState(env, fetchImpl, productGid) {
+  const data = await graphql(env, fetchImpl, `query($id: ID!) {
+    product(id: $id) {
+      id status title descriptionHtml productType tags seo { title description }
+      variants(first: 250) { nodes { sku price } }
+    }
+  }`, { id: productGid });
+  return data.product || null;
+}
+
+const plainText = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+
+function syncSnapshot(product) {
+  return {
+    title: String(product.title || "").trim(),
+    description: plainText(product.descriptionHtml),
+    productType: String(product.productType || ""),
+    tags: [...(product.tags || [])].map(String).sort(),
+    seoTitle: String(product.seo?.title || ""),
+    seoDescription: String(product.seo?.description || ""),
+    prices: Object.fromEntries((product.variants?.nodes || []).map((v) => [String(v.sku || ""), Number(v.price).toFixed(2)]))
+  };
+}
+
+// Fields that differ between the snapshot taken at the last sync and Shopify now (empty: nothing was edited).
+function syncDifferences(last, now) {
+  const out = [];
+  const LABELS = { title: "Title", description: "Description", productType: "Product type", seoTitle: "SEO title", seoDescription: "SEO description" };
+  for (const [key, label] of Object.entries(LABELS)) if ((last[key] ?? "") !== (now[key] ?? "")) out.push({ field: key, label, shopify: String(now[key] ?? "").slice(0, 160) });
+  if ((last.tags || []).join("|") !== (now.tags || []).join("|")) out.push({ field: "tags", label: "Tags", shopify: (now.tags || []).join(", ").slice(0, 160) });
+  const skus = [...new Set([...Object.keys(last.prices || {}), ...Object.keys(now.prices || {})])];
+  const priced = skus.filter((sku) => (last.prices || {})[sku] !== (now.prices || {})[sku]);
+  if (priced.length) out.push({ field: "prices", label: "Variants or prices", shopify: priced.slice(0, 6).map((sku) => `${sku || "(no SKU)"}: ${now.prices?.[sku] ? `$${now.prices[sku]}` : "removed"}`).join(", ") + (priced.length > 6 ? ` and ${priced.length - 6} more` : "") });
+  return out;
+}
+
 // Every variant of a product (id, sku), paging past productSet's first 100.
 async function allVariants(env, fetchImpl, productGid) {
   const out = [];
@@ -268,4 +308,4 @@ function adminProductUrl(env, productGid) {
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { allVariants, hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };
+module.exports = { syncState, syncSnapshot, syncDifferences, allVariants, hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };

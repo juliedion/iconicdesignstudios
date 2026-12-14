@@ -253,7 +253,8 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
   // ---- Launch readiness: completed / pending / deferred / blocked, with links to Shopify settings ----
   if (route === "/launch" && method === "GET") {
     const products = await studioShopifyProducts(db).catch(() => []);
-    await send(response, 200, await launch.readiness(env, fetchImpl, repo, { studioProducts: products }));
+    const catalog = await launch.catalogCounts(db).catch((error) => { console.warn(`Launch catalog counts unavailable: ${error.message}`); return null; });
+    await send(response, 200, await launch.readiness(env, fetchImpl, repo, { studioProducts: products, catalog }));
     return true;
   }
   const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9_-]+)$/);
