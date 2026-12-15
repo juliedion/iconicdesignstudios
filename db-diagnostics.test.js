@@ -21,3 +21,24 @@ test("connection strings are scrubbed from logs", () => {
   const out = redact("failed: postgresql://neondb_owner:npg_Secret123@ep-cool-1.us-east-2.aws.neon.tech/neondb?sslmode=require");
   assert.ok(!/npg_Secret123|neondb_owner/.test(out), out);
 });
+
+test("start-up upgrade can run again on a database holding every asset kind", async () => {
+  const crypto = require("node:crypto");
+  const { getDatabase, migrate } = require("./studio/db");
+  const { createRepo } = require("./studio/repo");
+  const db = await getDatabase({ STUDIO_DB_MEMORY: "1", STUDIO_DB_INSTANCE: crypto.randomUUID() });
+  const repo = createRepo(db);
+  for (const kind of ["mockup_base", "mockup_render", "thumbnail", "license_proof", "upload"]) {
+    await repo.createAsset({ kind, storage: "local", key: `studio/${kind}/x.png`, url: `/api/studio/files/studio/${kind}/x.png`, contentType: "image/png" });
+  }
+  await migrate(db); // every cold start runs this; it must never reject existing rows
+  await migrate(db);
+  const n = (await db.query("SELECT count(*)::int AS n FROM assets", []))[0].n;
+  assert.equal(n, 5, "no rows changed");
+});
+
+test("each check constraint is defined once in the start-up statements", () => {
+  const { STATEMENTS } = require("./studio/schema");
+  const names = STATEMENTS.join("\n").match(/ADD CONSTRAINT (\w+)/g) || [];
+  assert.equal(new Set(names).size, names.length, `duplicates: ${names}`);
+});

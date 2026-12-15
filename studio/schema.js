@@ -325,8 +325,8 @@ const STATEMENTS = [
   `ALTER TABLE designs ADD COLUMN IF NOT EXISTS attributes jsonb NOT NULL DEFAULT '{}'::jsonb`,
   `CREATE INDEX IF NOT EXISTS designs_license_idx ON designs (license_id)`,
   `UPDATE designs SET source = 'ai_generated' WHERE kind = 'ai' AND source = 'original'`,
-  `ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_kind_check`,
-  `ALTER TABLE assets ADD CONSTRAINT assets_kind_check CHECK (kind IN ('upload', 'ai', 'typography', 'pattern_tile', 'pattern_svg', 'print_file', 'mockup', 'preview', 'research', 'license_proof'))`,
+  // (assets_kind_check is set once, with every kind, in the v7 block below. Re-adding an older, shorter list here
+  // made start-up fail as soon as a mockup photo existed.)
 
   // v6: Universal Product Library. Every product source is a supplier row (Yoycol, other print-on-demand, wholesale,
   // blank apparel, in-house, handmade, retail, digital); every base product is a supplier_products row, so pricing,
