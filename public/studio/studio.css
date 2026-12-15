@@ -656,4 +656,11 @@ canvas, video, svg { max-width: 100%; }
 .lp-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 .lp-foot .hint { flex: 1 1 220px; }
 .lp-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.lp-promo { display: block; min-width: 0; padding: 10px 12px; border-radius: 8px; background: #FFF8E6; border: 1px solid #F1DFA8; color: #4A3700; font-size: 13px; line-height: 1.45; }
+.lp-promo .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.lp-promo-photos { min-width: 0; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; }
+.lp-promo-photos > summary { cursor: pointer; font-size: 13px; color: var(--warn); }
+.lp-promo-photos[open] > summary { margin-bottom: 8px; }
+.lp-promo-photos .lp-photos { margin-top: 8px; }
+.lp-upload { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .lp-photo .cz-art-thumb img { object-fit: contain; background: #fff; }

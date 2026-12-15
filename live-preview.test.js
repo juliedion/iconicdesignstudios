@@ -79,6 +79,31 @@ test("product photo import: copies once, refuses other URLs, makes a reusable pr
   const recal = await call(`/mockups/templates/${created.template.id}`, "PUT", { settings: { ...listed.templates[0].settings, layers: [{ ...layer, quad: layer.quad.map((p) => ({ x: p.x + 0.01, y: p.y })) }] } });
   assert.equal(recal.template.version, 2, "recalibrating makes a new template version");
 
+  // Supplier listing photos are flagged as promotional (they often carry sample artwork and "Add your design" text).
+  assert.deepEqual(first.asset.tags, ["live-preview", "promotional"]);
+  assert.equal(listed.templates[0].base_kind, "supplier_photo", "the preview knows what kind of photo a template is built on");
+  assert.deepEqual(listed.templates[0].base_tags, ["live-preview", "promotional"]);
+
+  // Replace preview photo: a clean upload gets its own template carrying the same calibration; the old one is untouched.
+  const clean = await repo.createAsset({ kind: "mockup_base", storage: "local", storageKey: "studio/mockup_base/clean.png", url: "/api/studio/files/studio/mockup_base/clean.png", bytes: 10, contentType: "image/png", width: 1, height: 1 });
+  const cleanBase = await call("/mockups/assets", "POST", { assetId: clean.id, kind: "photo", name: "Tote blank", supplierProductId: tote.id, view: "front", color: "Natural", tags: ["live-preview", "blank"], license: { source: "own" } });
+  assert.equal(cleanBase.status, 201);
+  const before = (await call(`/mockups/templates/${created.template.id}`)).template;
+  const replaced = await call("/mockups/templates", "POST", { name: "Canvas Tote Bag · Front · Natural", baseId: cleanBase.asset.id, supplierProductId: tote.id, view: "front", status: "ready", settings: before.settings });
+  assert.equal(replaced.status, 201);
+  assert.deepEqual(replaced.template.settings.layers[0].quad, before.settings.layers[0].quad, "calibration carries over to the clean photo");
+  assert.deepEqual(replaced.template.base_tags, ["live-preview", "blank"]);
+  const after = await call(`/mockups/templates?product=${tote.id}`);
+  assert.equal(after.templates.length, 2, "the promotional template is kept, not deleted");
+  assert.equal(after.templates.find((t) => t.id === created.template.id).version, 2, "…and unchanged");
+
+  // A supplier photo that is actually blank can be marked clean; nothing else about it changes.
+  const marked = await call(`/mockups/assets/${first.asset.id}`, "PUT", { tags: ["live-preview", "blank"] });
+  assert.deepEqual(marked.asset.tags, ["live-preview", "blank"]);
+  assert.equal(marked.asset.kind, "supplier_photo");
+  assert.equal(marked.asset.license.source, "supplier");
+  assert.equal(marked.asset.color, "Natural");
+
   const notImage = await repo.upsertSupplierProduct("yoycol", { id: 502, spuCode: "X", name: "X", group: "Bags", subcategory: "Totes", image: "https://cdn.supplier.example/page.html", placements: [] });
   assert.equal((await call("/mockups/assets/import-product-photo", "POST", { supplierProductId: notImage.id, url: "https://cdn.supplier.example/page.html" })).status, 400, "only images are stored");
 });

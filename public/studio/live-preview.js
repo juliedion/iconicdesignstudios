@@ -35,10 +35,33 @@
     const keys = [norm(area.placement), norm(area.label)];
     return (template?.settings?.layers || []).find((l) => l.placement && keys.includes(norm(l.placement))) || null;
   }
-  // Prefer a photo in the chosen variant color, then templates marked ready.
+  // Supplier listing photos usually carry sample artwork and "Add your design" text: they are never the default.
+  // A photo is promotional when tagged so, or when it is a supplier photo nobody has marked blank.
+  function isPromo(item) {
+    const tags = item?.base_tags || item?.tags || [];
+    const kind = item?.base_kind || item?.kind;
+    return tags.includes("promotional") || (kind === "supplier_photo" && !tags.includes("blank"));
+  }
+  // Prefer clean photos, then the chosen variant color, then templates marked ready.
   function rank(list, color) {
     const c = norm(color);
-    return list.slice().sort((a, b) => (c ? (norm(b.base_color) === c) - (norm(a.base_color) === c) : 0) || (b.status === "ready") - (a.status === "ready"));
+    return list.slice().sort((a, b) => isPromo(a) - isPromo(b) || (c ? (norm(b.base_color) === c) - (norm(a.base_color) === c) : 0) || (b.status === "ready") - (a.status === "ready"));
+  }
+  const hexOf = (hex) => (hex ? (hex.startsWith("#") ? hex : `#${hex}`) : null);
+
+  // Uploads a clean product photo to the Mockup Library (tagged blank, your own photo).
+  async function uploadClean(file, product, meta, onStatus) {
+    return (await window.StudioMockups.addAsset(file, { kind: "auto", supplierProductId: product.id, supplierId: product.supplier_id || null, view: meta.view, color: meta.color || null, colorHex: hexOf(meta.colorHex), tags: ["live-preview", "blank"], license: { source: "own" } }, onStatus)).asset;
+  }
+  // Calibration for a replacement photo: every print area's corners, surface and shading carry over from the old
+  // template (photo-specific masks and displacement maps do not). Saved as a new template; the old one is kept.
+  function replacementCalibration(from, asset, area) {
+    const settings = structuredClone(from.settings || {});
+    settings.layers = (settings.layers || []).map((l) => ({ ...l, maskId: null, displacementMapId: null }));
+    if (settings.productColor) settings.productColor = { ...settings.productColor, maskId: null };
+    const template = { id: null, base_id: asset.id, base_url: asset.url, base_name: asset.name, base_color: asset.color || from.base_color, base_kind: asset.kind, base_tags: asset.tags, view: from.view, name: from.name, settings };
+    const layer = structuredClone(layerFor(template, area));
+    return { area: area.placement, template, templateId: null, baseId: asset.id, view: from.view, color: asset.color || from.base_color || null, layer, isNew: true, replaces: from.id };
   }
   function areaOf(product, layer) {
     const k = norm(layer.placement);
@@ -104,10 +127,13 @@
     try { templates = await templatesFor(product.id); } catch (error) { container.replaceChildren(h("p", { class: "warn", text: error.message })); return { refresh() {} }; }
     const forArea = rank(templates.filter((t) => layerFor(t, area)), state.color?.name);
     const chosenId = state.templateByArea?.[area.placement];
-    const listed = forArea.find((t) => t.id === chosenId) || forArea[0] || null;
+    const chosen = forArea.find((t) => t.id === chosenId) || null;
+    const listed = chosen || forArea[0] || null;
     if (state.calibrating && state.calibrating.area !== area.placement) state.calibrating = null;
     if (state.addingPhoto && state.addingPhoto !== area.placement) state.addingPhoto = null;
     if ((!listed || state.addingPhoto) && !state.calibrating) return setup(container, ctx, templates);
+    // Only a promotional photo so far: ask for a clean one instead of showing sample artwork by default.
+    if (!state.calibrating && !chosen && isPromo(listed)) return setup(container, ctx, templates, { promo: listed });
 
     let template = state.calibrating ? state.calibrating.template : await fullTemplate(listed.id);
     let work = structuredClone(template);
@@ -277,7 +303,7 @@
       colorPick.value = state.color?.name || "";
       colorPick.addEventListener("change", () => { const hex = colors.find(([n]) => n === colorPick.value)?.[1]; state.color = colorPick.value ? { name: colorPick.value, hex: hex ? (hex.startsWith("#") ? hex : `#${hex}`) : null } : null; ctx.onTemplatesChanged(); });
     }
-    const photoPick = forArea.length > 1 && !state.calibrating ? h("select", { "aria-label": "Product photo" }, forArea.map((t) => h("option", { value: t.id, text: `${VIEWS[t.view] || t.view || "Photo"}${t.base_color ? ` · ${t.base_color}` : ""} · ${t.name}` }))) : null;
+    const photoPick = forArea.length > 1 && !state.calibrating ? h("select", { "aria-label": "Product photo" }, forArea.map((t) => h("option", { value: t.id, text: `${VIEWS[t.view] || t.view || "Photo"}${t.base_color ? ` · ${t.base_color}` : ""} · ${t.name}${isPromo(t) ? " · promotional" : ""}` }))) : null;
     if (photoPick) {
       photoPick.value = listed.id;
       photoPick.addEventListener("change", () => { state.templateByArea = { ...(state.templateByArea || {}), [area.placement]: photoPick.value }; ctx.onTemplatesChanged(); });
@@ -323,16 +349,17 @@
           const layers = work.settings.layers.map((x) => (x.key === l.key ? { ...l } : x));
           let saved;
           if (c.templateId) saved = (await api(`/mockups/templates/${c.templateId}`, { method: "PUT", body: JSON.stringify({ settings: { ...work.settings, layers }, status: "ready" }) })).template;
-          else saved = (await api("/mockups/templates", { method: "POST", body: JSON.stringify({ name: `${product.name} · ${VIEWS[c.view] || c.view}${c.color ? ` · ${c.color}` : ""}`, baseId: c.baseId, supplierProductId: product.id, view: c.view, status: "ready", settings: { layers, background: { mode: "original" }, productColor: { enabled: false } } }) })).template;
+          else saved = (await api("/mockups/templates", { method: "POST", body: JSON.stringify({ name: `${product.name} · ${VIEWS[c.view] || c.view}${c.color ? ` · ${c.color}` : ""}`, baseId: c.baseId, supplierProductId: product.id, view: c.view, status: "ready", settings: { background: { mode: "original" }, productColor: { enabled: false }, ...work.settings, layers } }) })).template;
           forget(product.id, saved.id);
           state.templateByArea = { ...(state.templateByArea || {}), [area.placement]: saved.id };
           state.calibrating = null;
-          toast(`Preview saved for ${area.label || area.placement}: it works for every design on this product.`);
+          toast(c.replaces ? "Clean preview photo saved with your calibration. The previous photo is still in the Mockup Library." : `Preview saved for ${area.label || area.placement}: it works for every design on this product.`);
           ctx.onTemplatesChanged();
         } catch (error) { save.disabled = false; toast(error.message, true); }
       } });
       return h("div", { class: "panel-card stack lp-calibrate" },
         h("h3", { text: `Calibrate ${area.label || area.placement}` }),
+        c.replaces ? h("p", { class: "hint", text: "New photo, same calibration: the corners, surface and shading from the previous photo are applied. If the new photo is framed differently, drag the corners or use Auto-fit, then save." }) : null,
         h("p", { class: "hint", text: "Drag the four corners onto the printable area of the product (hold Shift to keep a rectangle) or drag the middle handle to move it. The preview updates as you go. This is saved once per product photo and reused for every design." }),
         h("label", { class: "field" }, h("span", { text: "Surface" }), warp), extra,
         h("label", { class: "check" }, clip, " Keep artwork on the product (clip to its outline; needs a plain or transparent backdrop)"),
@@ -342,12 +369,41 @@
         c.templateId ? h("button", { class: "link-btn", type: "button", text: "Masks, textures and recoloring: open in the Mockup Generator", onclick: () => { state.calibrating = null; S.showView("mockups"); setTimeout(() => window.StudioMockups?.openEditor?.(c.templateId), 60); } }) : null);
     }
 
+    const replaceInput = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", class: "sr-only", "aria-label": "Replace preview photo", tabindex: "-1" });
+    const replaceBtn = h("button", { class: "btn btn-sm", type: "button", text: "Replace preview photo", title: "Upload a clean, blank photo of this product. Your calibration is kept.", onclick: () => replaceInput.click() });
+    replaceInput.addEventListener("change", async () => {
+      const f = replaceInput.files[0];
+      if (!f) return;
+      replaceBtn.disabled = true;
+      busyNote.textContent = "Uploading…";
+      try {
+        const asset = await uploadClean(f, product, { view: template.view, color: template.base_color, colorHex: template.base_color_hex }, (m) => { busyNote.textContent = m; });
+        state.calibrating = replacementCalibration(template, asset, area);
+        ctx.onTemplatesChanged();
+      } catch (error) { busyNote.textContent = ""; replaceBtn.disabled = false; toast(error.message, true); }
+    });
+    const promo = !state.calibrating && isPromo(template);
+    const markBlank = async () => {
+      try {
+        await api(`/mockups/assets/${template.base_id}`, { method: "PUT", body: JSON.stringify({ tags: [...new Set([...(template.base_tags || []).filter((t) => t !== "promotional"), "blank"])] }) });
+        forget(product.id, template.id);
+        toast("Marked as a clean product photo.");
+        ctx.onTemplatesChanged();
+      } catch (error) { toast(error.message, true); }
+    };
+    const promoNote = promo ? h("div", { class: "lp-promo", role: "note" },
+      h("strong", { text: "Promotional supplier photo." }),
+      h("span", { text: " It may show sample artwork or “Add your design” text, so it isn't used by default. Upload a clean, blank photo to replace it: your calibration is kept." }),
+      h("span", { class: "actions" }, h("button", { class: "btn btn-sm btn-primary", type: "button", text: "Replace preview photo", onclick: () => replaceInput.click() }),
+        h("button", { class: "link-btn", type: "button", text: "This photo is actually blank", onclick: markBlank }))) : null;
+
     const footer = state.calibrating ? calibrationPanel() : h("div", { class: "lp-foot" },
-      h("span", { class: "hint", text: `Photo: ${template.base_name || template.name}${template.base_color ? ` · ${template.base_color}` : ""} · ${VIEWS[template.view] || template.view || ""}` }),
+      h("span", { class: "hint", text: `Photo: ${template.base_name || template.name}${template.base_color ? ` · ${template.base_color}` : ""} · ${VIEWS[template.view] || template.view || ""}${promo ? " · promotional" : ""}` }),
+      replaceBtn, replaceInput,
       h("button", { class: "link-btn", type: "button", text: "Calibrate", onclick: () => { state.calibrating = { area: area.placement, template, templateId: template.id, layer: structuredClone(layerFor(template, area)), isNew: false }; ctx.onTemplatesChanged(); } }),
       h("button", { class: "link-btn", type: "button", text: "Add photo (other view or color)", onclick: () => { state.addingPhoto = area.placement; ctx.onTemplatesChanged(); } }));
 
-    container.replaceChildren(...[h("div", { class: "lp-head" }, badge), toolbar, stage, colorNote, footer].filter(Boolean));
+    container.replaceChildren(...[h("div", { class: "lp-head" }, badge), promoNote, toolbar, stage, colorNote, footer].filter(Boolean));
     applyZoom();
     new ResizeObserver(() => applyZoom()).observe(stage);
     await refresh();
@@ -355,7 +411,9 @@
   }
 
   // ---------- first-time setup: choose a product photo for this print area ----------
-  async function setup(container, ctx, templates) {
+  // opts.promo: the best saved template for this area is on a promotional photo. A clean upload then replaces it
+  // and keeps its calibration; the promotional one can still be chosen deliberately.
+  async function setup(container, ctx, templates, opts = {}) {
     const { product, area, state } = ctx;
     container.replaceChildren(h("p", { class: "loading", text: "Looking for product photos…" }));
     let assets = [];
@@ -388,28 +446,42 @@
         await begin(asset);
       } catch (error) { status.textContent = ""; toast(error.message, true); }
     }
-    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", "aria-label": "Upload a product photo" });
+    const promoTpl = opts.promo ? await fullTemplate(opts.promo.id).catch(() => null) : null;
+    if (promoTpl) { view.value = promoTpl.view || view.value; if (!color.value && colors.some(([n]) => n === promoTpl.base_color)) color.value = promoTpl.base_color; }
+    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", "aria-label": "Upload a clean product photo" });
     file.addEventListener("change", async () => {
       if (!file.files[0]) return;
       status.textContent = "Uploading…";
       try {
-        const colorName = color.value || null;
-        const hex = colors.find(([n]) => n === colorName)?.[1];
-        const result = await window.StudioMockups.addAsset(file.files[0], { kind: "auto", supplierProductId: product.id, supplierId: product.supplier_id || null, view: view.value, color: colorName, colorHex: hex ? (hex.startsWith("#") ? hex : `#${hex}`) : null, tags: ["live-preview"], license: { source: "own" } }, (m) => { status.textContent = m; });
-        await begin(result.asset);
+        const colorName = color.value || promoTpl?.base_color || null;
+        const asset = await uploadClean(file.files[0], product, { view: view.value, color: colorName, colorHex: colors.find(([n]) => n === colorName)?.[1] || (colorName === promoTpl?.base_color ? promoTpl?.base_color_hex : null) }, (m) => { status.textContent = m; });
+        if (promoTpl && layerFor(promoTpl, area)) { state.addingPhoto = null; state.calibrating = replacementCalibration(promoTpl, asset, area); ctx.onTemplatesChanged(); }
+        else await begin(asset);
       } catch (error) { status.textContent = ""; toast(error.message, true); }
     });
+    // Clean photos first; supplier listing photos (often promotional) are tucked away and labelled.
+    const cleanAssets = assets.filter((a) => !isPromo(a));
+    const promoAssets = assets.filter(isPromo);
     const card = (src, label, onclick) => h("button", { type: "button", class: "cz-art lp-photo", onclick }, h("div", { class: "cz-art-thumb" }, S.img(src, "")), h("span", { class: "cz-art-name", text: label }));
+    const promoCount = promoAssets.length + photoUrls.length;
+    const promoSection = promoCount ? h("details", { class: "lp-promo-photos", ...(cleanAssets.length || opts.promo ? {} : { open: "" }) },
+      h("summary", { text: `Supplier listing photos (${promoCount}): may show sample artwork or “Add your design” text` }),
+      h("p", { class: "hint", text: "Use one only if nothing cleaner is available. You can mark a photo blank later if it has no sample artwork." }),
+      promoAssets.length ? h("div", { class: "lp-photos" }, promoAssets.map((a) => card(a.thumb_url || a.url, `${a.name}${a.color ? ` · ${a.color}` : ""} · in library`, () => begin(a)))) : null,
+      photoUrls.length ? h("div", { class: "lp-photos" }, photoUrls.map((u, i) => card(u, i ? `Listing photo ${i + 1}` : "Supplier display photo", () => importPhoto(u)))) : null) : null;
     container.replaceChildren(h("div", { class: "panel-card stack lp-setup" },
       h("h3", { text: `Product preview for ${area.label || area.placement}` }),
-      h("p", { class: "hint", text: "Choose a product photo, ideally a blank one, for this print area. You'll line the print area up with the photo once; after that every design shows on the real product as you adjust it. Nothing is sent to Yoycol." }),
+      opts.promo ? h("div", { class: "lp-promo", role: "note" },
+        h("strong", { text: "This preview needs a clean product photo." }),
+        h("span", { text: " The only photo calibrated for this print area is the supplier's promotional image, which shows sample artwork. Upload a clean, blank photo below: your saved calibration is applied to it automatically." }),
+        h("span", { class: "actions" }, h("button", { class: "link-btn", type: "button", text: "Use the promotional photo for now", onclick: () => { state.templateByArea = { ...(state.templateByArea || {}), [area.placement]: opts.promo.id }; ctx.onTemplatesChanged(); } })))
+        : h("p", { class: "hint", text: "Choose a clean, blank product photo for this print area. You'll line the print area up with the photo once; after that every design shows on the real product as you adjust it. Nothing is sent to Yoycol." }),
       h("div", { class: "form-grid" }, h("label", { class: "field" }, h("span", { text: "View" }), view), colors.length ? h("label", { class: "field" }, h("span", { text: "Variant color in the photo" }), color) : null),
-      assets.length ? h("p", { class: "eyebrow", text: "Mockup Library photos for this product" }) : null,
-      assets.length ? h("div", { class: "lp-photos" }, assets.map((a) => card(a.thumb_url || a.url, `${a.name}${a.color ? ` · ${a.color}` : ""}`, () => begin(a)))) : null,
-      photoUrls.length ? h("p", { class: "eyebrow", text: "Product photos" }) : null,
-      photoUrls.length ? h("div", { class: "lp-photos" }, photoUrls.map((u, i) => card(u, i ? `Photo ${i + 1}` : "Supplier display photo", () => importPhoto(u)))) : null,
-      h("label", { class: "field" }, h("span", { text: "Or upload your own blank product photo" }), file),
+      h("label", { class: "field lp-upload" }, h("span", { text: opts.promo ? "Upload a clean product photo (replaces the promotional one)" : "Upload a clean, blank product photo (recommended)" }), file),
       status,
+      cleanAssets.length ? h("p", { class: "eyebrow", text: "Clean photos in the Mockup Library" }) : null,
+      cleanAssets.length ? h("div", { class: "lp-photos" }, cleanAssets.map((a) => card(a.thumb_url || a.url, `${a.name}${a.color ? ` · ${a.color}` : ""}`, () => (promoTpl && layerFor(promoTpl, area) ? (state.calibrating = replacementCalibration(promoTpl, a, area), ctx.onTemplatesChanged()) : begin(a))))) : null,
+      promoSection,
       state.addingPhoto ? h("button", { class: "btn", type: "button", text: "Cancel", onclick: () => { state.addingPhoto = null; ctx.onTemplatesChanged(); } }) : null,
       !assets.length && !photoUrls.length ? h("p", { class: "hint", text: "This product has no photo yet: upload a blank photo, or add one in the Product Library." }) : null));
     return { refresh() {} };

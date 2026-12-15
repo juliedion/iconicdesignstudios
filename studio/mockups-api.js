@@ -19,7 +19,7 @@ const ASSET_SELECT = `SELECT m.*, a.url, a.bytes, a.content_type, t.url AS thumb
   FROM mockup_assets m JOIN assets a ON a.id = m.asset_id LEFT JOIN assets t ON t.id = m.thumb_asset_id
   LEFT JOIN supplier_products p ON p.id = m.supplier_product_id LEFT JOIN suppliers s ON s.id = m.supplier_id`;
 const TEMPLATE_SELECT = `SELECT t.*, b.name AS base_name, b.kind AS base_kind, b.width AS base_width, b.height AS base_height, b.color AS base_color, b.color_hex AS base_color_hex,
-    b.license AS base_license, b.has_alpha AS base_has_alpha, ba.url AS base_url, bt.url AS base_thumb_url, p.name AS product_name, p.supplier_id,
+    b.license AS base_license, b.has_alpha AS base_has_alpha, b.tags AS base_tags, ba.url AS base_url, bt.url AS base_thumb_url, p.name AS product_name, p.supplier_id,
     (SELECT count(*)::int FROM mockup_renders r WHERE r.template_id = t.id) AS render_count
   FROM mockup_templates t JOIN mockup_assets b ON b.id = t.base_id JOIN assets ba ON ba.id = b.asset_id LEFT JOIN assets bt ON bt.id = b.thumb_asset_id
   LEFT JOIN supplier_products p ON p.id = t.supplier_product_id`;
@@ -125,6 +125,8 @@ async function handleMockupsApi({ request, route, url, env, db, repo, send, read
     }
     // Copies one of a product's own photos into the Mockup Library (once) so it can be a live-preview base.
     // Browsers can't read pixels of photos on other sites, and nothing is re-downloaded on each preview.
+    // Supplier listing photos are tagged "promotional": they often show sample artwork, so the live preview never
+    // picks one by default (mark it "blank" in the Customizer or the Mockup Library if it is actually clean).
     if (route === "/mockups/assets/import-product-photo" && method === "POST") {
       const b = await readJson(request);
       const product = await repo.getSupplierProduct(Number(b.supplierProductId));
@@ -158,7 +160,7 @@ async function handleMockupsApi({ request, route, url, env, db, repo, send, read
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb) RETURNING id`,
         [own ? "photo" : "supplier_photo", M.str(`${product.name} · ${M.VIEWS[b.view] || "Front"}`, 120), asset.id, hash, Number(b.width) || null, Number(b.height) || null, asset.has_alpha,
           M.str(product.subcategory || product.category_group, 60) || null, product.id, product.supplier_id || null, M.str(b.color, 40) || null, M.hex(b.colorHex),
-          M.VIEWS[b.view] ? b.view : "front", orientation(Number(b.width), Number(b.height)), ["live-preview"],
+          M.VIEWS[b.view] ? b.view : "front", orientation(Number(b.width), Number(b.height)), own ? ["live-preview"] : ["live-preview", "promotional"],
           json(M.cleanAssetLicense(own ? { source: "own" } : { source: "supplier" }))]));
       await send(response, 201, { asset: await one(q(`${ASSET_SELECT} WHERE m.id = $1`, [row.id])) });
       return true;
