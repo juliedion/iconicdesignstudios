@@ -78,7 +78,7 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
 
   // Public upgrade check: schema version and whether the last upgrade kept every record (no counts or data).
   if (method === "GET" && route === "/health") {
-    const { getDatabase } = require("./db");
+    const { getDatabase, describeDbError } = require("./db");
     try {
       const db = await getDatabase(env);
       const rows = await db.query("SELECT key, value FROM settings WHERE key IN ('schema_version', 'migration_log')", []);
@@ -86,7 +86,11 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
       const log = value("migration_log");
       return send(response, 200, { ok: true, schemaVersion: Number(value("schema_version")), lastUpgrade: log ? { from: log.from, to: log.to, at: log.at, backupTables: (log.backupTables || []).length, recordsPreserved: log.preserved === true } : null });
     } catch (error) {
-      return send(response, 503, { ok: false, error: "Database unavailable." });
+      // Public: only the kind of failure and the Postgres error code. Server log: the redacted message.
+      const info = describeDbError(error);
+      const { redact } = require("./redact");
+      console.error(`[studio] database unavailable: reason=${info.reason} stage=${info.stage} code=${info.code} status=${info.status} message=${redact(error?.message).slice(0, 300)}${error?.sourceError ? ` source=${redact(error.sourceError.message).slice(0, 200)}` : ""}`);
+      return send(response, 503, { ok: false, error: "Database unavailable.", reason: info.reason, stage: info.stage, code: info.code, status: info.status });
     }
   }
 

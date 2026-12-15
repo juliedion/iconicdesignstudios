@@ -7,8 +7,9 @@
 const PATTERNS = [
   // Query strings of any URL (signed Blob links carry their signature there).
   [/(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>]*/gi, "$1?[redacted]"],
-  // Credentials embedded in a URL (user:password@host).
+  // Credentials embedded in a URL (user:password@host), including database connection strings.
   [/(https?:\/\/)[^\s/@"'<>]+:[^\s/@"'<>]+@/gi, "$1[redacted]@"],
+  [/(postgres(?:ql)?:\/\/)[^\s"'<>]*/gi, "$1[redacted]"],
   // Known token formats: Vercel Blob, Shopify, bearer tokens, JWTs.
   [/vercel_blob_[a-z]+_[A-Za-z0-9_-]+/g, "[redacted-token]"],
   [/\bshp(?:at|ss|ca|pa|ua)_[A-Za-z0-9]+/g, "[redacted-token]"],

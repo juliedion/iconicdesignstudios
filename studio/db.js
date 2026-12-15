@@ -102,13 +102,40 @@ async function migrate(db) {
   );
 }
 
+// What kind of failure a database error is, without its text: safe to show publicly and to compare across
+// deploys. The full (redacted) message goes to the server log only.
+function describeDbError(error) {
+  const source = error?.sourceError || error?.cause;
+  const text = `${error?.message || ""} ${source?.message || ""} ${source?.code || ""} ${error?.code || ""}`;
+  const code = /^[0-9A-Z]{5}$/.test(String(error?.code || "")) ? error.code : null;
+  const reason =
+    /isn't connected yet|No DATABASE_URL/i.test(text) ? "not_configured"
+      : code === "28P01" || code === "28000" || /password authentication failed|authentication failed|invalid password|role .* does not exist/i.test(text) ? "auth_failed"
+        : /quota|data transfer limit|compute time|exceeded/i.test(text) ? "quota_exceeded"
+          : /endpoint .*(disabled|suspended|not found|does not exist)|project .*(disabled|suspended|not found|deleted)|branch .*(not found|deleted)|database .* does not exist/i.test(text) || code === "3D000" ? "endpoint_unavailable"
+            : code === "53300" || /too many connections|remaining connection slots/i.test(text) ? "too_many_connections"
+              : /timeout|timed out|ETIMEDOUT|aborted/i.test(text) ? "timeout"
+                : /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|network|socket|TLS|certificate/i.test(text) ? "network"
+                  : code && /^(42|23|22)/.test(code) ? "query_failed"
+                    : "unknown";
+  return { reason, code, stage: error?.dbStage || null, status: Number(source?.status || error?.status) || null };
+}
+
 async function getDatabase(env = process.env) {
   const key = databaseUrl(env) || (env.STUDIO_DB_MEMORY === "1" ? `memory:${env.STUDIO_DB_INSTANCE || "default"}` : "local");
   if (!handles.has(key)) {
     const ready = (async () => {
-      const db = await openDatabase(env);
-      await migrate(db);
-      return db;
+      let stage = "connect";
+      try {
+        const db = await openDatabase(env);
+        await db.query("SELECT 1", []);
+        stage = "upgrade";
+        await migrate(db);
+        return db;
+      } catch (error) {
+        if (error && typeof error === "object") error.dbStage = stage;
+        throw error;
+      }
     })();
     handles.set(key, ready);
     ready.catch(() => handles.delete(key));
@@ -124,4 +151,4 @@ async function closeAll() {
   handles.clear();
 }
 
-module.exports = { getDatabase, closeAll, DatabaseUnavailableError, databaseUrl, migrate, PROTECTED_TABLES };
+module.exports = { getDatabase, closeAll, DatabaseUnavailableError, databaseUrl, migrate, describeDbError, PROTECTED_TABLES };
