@@ -50,7 +50,7 @@ function decorationFor(job, product, customized) {
   return first?.method || (product?.supplier_id === "yoycol" ? "dtg" : "dtf");
 }
 
-async function handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response, fetchImpl = fetch }) {
+async function handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response, fetchImpl = fetch, yoycolBlankWriter = null }) {
   if (!route.startsWith("/mockups")) return false;
   const method = request.method;
   const q = (text, params) => db.query(text, params);
@@ -165,6 +165,86 @@ async function handleMockupsApi({ request, route, url, env, db, repo, send, read
       await send(response, 201, { asset: await one(q(`${ASSET_SELECT} WHERE m.id = $1`, [row.id])) });
       return true;
     }
+    // ---------- clean official photos from Yoycol ----------
+    // One artwork-free Yoycol design per product (Yoycol: "a template without images"); its mockups are Yoycol's own
+    // photos of the blank product per color and view, imported here as clean preview photos. Creating it is free and
+    // places no order; it needs an explicit confirmation each time, and is never repeated for the same product.
+    // State lives in the yoycol_blank_designs setting so product records are untouched.
+    if (route === "/mockups/blank-photos" && method === "GET") {
+      const all = (await repo.getSetting("yoycol_blank_designs", {})) || {};
+      const id = Number(url.searchParams.get("product"));
+      await send(response, 200, { blank: id ? all[id] || null : all });
+      return true;
+    }
+    if ((route === "/mockups/blank-photos" || route === "/mockups/blank-photos/refresh") && method === "POST") {
+      const b = await readJson(request);
+      const product = await repo.getSupplierProduct(Number(b.supplierProductId));
+      if (!product) throw new MockupError(404, "Product not found.");
+      if (product.supplier_id !== "yoycol") throw new MockupError(400, "Official blank photos come from Yoycol; this product isn't a Yoycol product. Upload a clean photo instead.");
+      if (!yoycolBlankWriter) throw new MockupError(503, "Yoycol isn't connected.");
+      const all = (await repo.getSetting("yoycol_blank_designs", {})) || {};
+      const state = all[product.id] || null;
+      const save = async (next) => { const fresh = (await repo.getSetting("yoycol_blank_designs", {})) || {}; fresh[product.id] = next; await repo.setSetting("yoycol_blank_designs", fresh); return next; };
+      if (route === "/mockups/blank-photos") {
+        if (b.confirm !== true) throw new MockupError(400, "Confirm that you want to create one artwork-free design in your Yoycol account (free, no order).");
+        if (state && state.status !== "failed") { await send(response, 200, { blank: state, existing: true }); return true; }
+        const writer = yoycolBlankWriter();
+        const { taskId } = await writer.createBlankTemplate({ spuCode: product.product_code });
+        const next = await save({ taskId: String(taskId), status: "processing", spuCode: product.product_code, requestedAt: new Date().toISOString(), imported: 0 });
+        await repo.logApproval("supplier_product", String(product.id), "create_blank_supplier_template", "approved", null, { taskId: String(taskId) });
+        await repo.logUsage("yoycol", "create_blank_template", { meta: { supplierProductId: product.id, taskId: String(taskId) } });
+        await send(response, 202, { blank: next });
+        return true;
+      }
+      if (!state?.taskId) throw new MockupError(400, "No blank design has been requested for this product.");
+      const writer = yoycolBlankWriter();
+      if (state.status !== "success") {
+        const [task] = await writer.queryTasks([state.taskId]);
+        if (!task || task.status === "PROCESSING") { await send(response, 200, { blank: state, pending: true }); return true; }
+        if (task.status !== "SUCCESS") {
+          await send(response, 200, { blank: await save({ ...state, status: "failed", failure: (task.failureReasons || []).map((f) => M.str(f.failureReason || f.reason || JSON.stringify(f), 200)).slice(0, 5) }) });
+          return true;
+        }
+        const found = await writer.listTemplates({ keyword: task.designCode, spuCode: product.product_code });
+        const match = (found?.records || []).find((r) => r.designCode === task.designCode);
+        Object.assign(state, { status: "success", designCode: task.designCode, templateId: match?.id ? String(match.id) : null });
+      }
+      if (!state.templateId) {
+        const found = await writer.listTemplates({ keyword: state.designCode, spuCode: product.product_code });
+        const match = (found?.records || []).find((r) => r.designCode === state.designCode);
+        state.templateId = match?.id ? String(match.id) : null;
+      }
+      if (!state.templateId) { await send(response, 200, { blank: await save(state), pending: true, note: "Yoycol finished the design but hasn't listed it yet. Check again in a minute." }); return true; }
+      const detail = await writer.getTemplate(state.templateId);
+      const images = M.blankMockupImages(detail);
+      if (!images.length) { await send(response, 200, { blank: await save({ ...state, checkedAt: new Date().toISOString() }), pending: true, note: "Yoycol hasn't produced the product photos yet. Check again in a minute." }); return true; }
+      let imported = 0;
+      const assets = [];
+      for (const img of images) {
+        const res = await fetchImpl(img.url, { signal: AbortSignal.timeout(30000) });
+        if (!res.ok) continue;
+        const contentType = String(res.headers.get("content-type") || "").split(";")[0].trim();
+        const body = Buffer.from(await res.arrayBuffer());
+        if (!/^image\/(png|jpeg|webp)$/.test(contentType) || body.length > 25 * 1024 * 1024) continue;
+        const hash = require("node:crypto").createHash("sha256").update(body).digest("hex");
+        const existing = await one(q(`${ASSET_SELECT} WHERE m.content_hash = $1`, [hash]));
+        if (existing) { assets.push(existing.id); continue; }
+        const file = await storage.putFile(env, { kind: "mockup_base", body, contentType });
+        const asset = await repo.createAsset({ kind: "mockup_base", ...file, hasAlpha: contentType === "image/png" ? null : false, meta: { source: "yoycol_blank_template", supplierProductId: product.id } });
+        const row = await one(q(
+          `INSERT INTO mockup_assets (kind, name, asset_id, content_hash, product_type, supplier_product_id, supplier_id, color, color_hex, view, tags, license)
+           VALUES ('supplier_photo', $1, $2, $3, $4, $5, 'yoycol', $6, $7, $8, $9, $10::jsonb) RETURNING id`,
+          [M.str(`${product.name} · ${M.VIEWS[img.view] || img.view}${img.color ? ` · ${img.color}` : ""} · Yoycol blank`, 120), asset.id, hash,
+            M.str(product.subcategory || product.category_group, 60) || null, product.id, M.str(img.color, 40) || null, M.hex(img.colorHex), img.view,
+            ["live-preview", "blank", "yoycol-official"], json(M.cleanAssetLicense({ source: "supplier" }))]));
+        assets.push(row.id);
+        imported += 1;
+      }
+      const next = await save({ ...state, imported: (state.imported || 0) + imported, photos: assets.length, importedAt: new Date().toISOString() });
+      await send(response, 200, { blank: next, imported });
+      return true;
+    }
+
     const assetMatch = route.match(new RegExp(`^/mockups/assets/(${UUID})$`));
     if (assetMatch) {
       const current = await one(q(`${ASSET_SELECT} WHERE m.id = $1`, [assetMatch[1]]));

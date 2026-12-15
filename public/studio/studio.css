@@ -662,5 +662,7 @@ canvas, video, svg { max-width: 100%; }
 .lp-promo-photos > summary { cursor: pointer; font-size: 13px; color: var(--warn); }
 .lp-promo-photos[open] > summary { margin-bottom: 8px; }
 .lp-promo-photos .lp-photos { margin-top: 8px; }
+.lp-blank { display: block; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 13px; }
+.lp-blank .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .lp-upload { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .lp-photo .cz-art-thumb img { object-fit: contain; background: #fff; }

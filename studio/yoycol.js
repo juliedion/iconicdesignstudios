@@ -218,6 +218,14 @@ function createYoycolTemplateWriter(options, { approved = false } = {}) {
       const data = await request("POST", "/product_templates", {}, body);
       return { taskId: data?.taskId ?? data?.id ?? data, request: body };
     },
+    // An artwork-free design: Yoycol documents `placements: []` as "a template without images". Its mockups are
+    // Yoycol's own photos of the blank product, by color and view. Free (Yoycol charges only for orders).
+    async createBlankTemplate({ spuCode }) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(spuCode || ""))) throw new YoycolError("Invalid product code.", { status: 400 });
+      const body = { spuCode, placements: [] };
+      const data = await request("POST", "/product_templates", {}, body);
+      return { taskId: data?.taskId ?? data?.id ?? data, request: body };
+    },
     queryTasks: async (taskIds) => request("POST", "/product_templates/tasks/query", {}, { taskIds: taskIds.map(Number) }),
     listTemplates: async ({ keyword, spuCode, page = 1, size = 20 } = {}) =>
       request("GET", "/product_templates", { page, size, keyword, spu_code: spuCode }),

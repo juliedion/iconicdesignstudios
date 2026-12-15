@@ -49,6 +49,46 @@
   }
   const hexOf = (hex) => (hex ? (hex.startsWith("#") ? hex : `#${hex}`) : null);
 
+  // Yoycol products: request Yoycol's own photos of the blank product (one artwork-free design, free, no order),
+  // then import them as clean preview photos. onImported() reloads the photo list.
+  function blankPhotosPanel(product, onImported) {
+    const box = h("div", { class: "lp-blank", role: "group", "aria-label": "Official blank photos from Yoycol" });
+    const show = (state, note) => {
+      const status = h("span", { class: "small" });
+      const check = async (btn) => {
+        btn.disabled = true; status.textContent = "Checking with Yoycol…";
+        try {
+          const r = await api("/mockups/blank-photos/refresh", { method: "POST", body: JSON.stringify({ supplierProductId: product.id }) });
+          if (r.imported) { toast(`${r.imported} blank Yoycol photo${r.imported === 1 ? "" : "s"} added to the Mockup Library.`); onImported(); return; }
+          show(r.blank, r.note || (r.pending ? "Yoycol is still preparing the photos. Check again in a minute." : r.blank?.status === "failed" ? "" : "No new photos."));
+        } catch (error) { btn.disabled = false; status.textContent = ""; toast(error.message, true); }
+      };
+      if (!state || state.status === "failed") {
+        const btn = h("button", { class: "btn btn-sm", type: "button", text: "Get blank official photos from Yoycol" });
+        btn.addEventListener("click", async () => {
+          if (!window.confirm("Create one artwork-free design for this product in your Yoycol account?\n\nYoycol then makes its official photos of the blank product (each color and view), and they're added here as clean preview photos.\n\nFree: Yoycol's API charges only for orders, and no order is placed.")) return;
+          btn.disabled = true; status.textContent = "Asking Yoycol…";
+          try {
+            const r = await api("/mockups/blank-photos", { method: "POST", body: JSON.stringify({ supplierProductId: product.id, confirm: true }) });
+            show(r.blank, "Requested. Yoycol usually needs a minute or two: then choose Check now.");
+          } catch (error) { btn.disabled = false; status.textContent = ""; toast(error.message, true); }
+        });
+        box.replaceChildren(h("strong", { text: "Official blank photos" }),
+          h("span", { class: "small", text: state?.status === "failed" ? ` Yoycol couldn't make them last time${state.failure?.length ? ` (${state.failure.join("; ")})` : ""}. You can try again.` : " Yoycol can supply its own photos of this product with no artwork: free, no order." }),
+          h("span", { class: "actions" }, btn, status));
+        return;
+      }
+      const btn = h("button", { class: "btn btn-sm", type: "button", text: state.photos ? "Check for more" : "Check now" });
+      btn.addEventListener("click", () => check(btn));
+      status.textContent = note || "";
+      box.replaceChildren(h("strong", { text: "Official blank photos" }),
+        h("span", { class: "small", text: state.photos ? ` ${state.photos} Yoycol blank photo${state.photos === 1 ? "" : "s"} in the Mockup Library (listed under clean photos).` : " Requested from Yoycol (artwork-free design, no order)." }),
+        h("span", { class: "actions" }, btn, status));
+    };
+    api(`/mockups/blank-photos?product=${product.id}`).then((r) => show(r.blank)).catch(() => box.remove());
+    return box;
+  }
+
   // Uploads a clean product photo to the Mockup Library (tagged blank, your own photo).
   async function uploadClean(file, product, meta, onStatus) {
     return (await window.StudioMockups.addAsset(file, { kind: "auto", supplierProductId: product.id, supplierId: product.supplier_id || null, view: meta.view, color: meta.color || null, colorHex: hexOf(meta.colorHex), tags: ["live-preview", "blank"], license: { source: "own" } }, onStatus)).asset;
@@ -395,6 +435,7 @@
       h("strong", { text: "Promotional supplier photo." }),
       h("span", { text: " It may show sample artwork or “Add your design” text, so it isn't used by default. Upload a clean, blank photo to replace it: your calibration is kept." }),
       h("span", { class: "actions" }, h("button", { class: "btn btn-sm btn-primary", type: "button", text: "Replace preview photo", onclick: () => replaceInput.click() }),
+        product.supplier_id === "yoycol" ? h("button", { class: "link-btn", type: "button", text: "Get blank official photos from Yoycol", onclick: () => { state.addingPhoto = area.placement; ctx.onTemplatesChanged(); } }) : null,
         h("button", { class: "link-btn", type: "button", text: "This photo is actually blank", onclick: markBlank }))) : null;
 
     const footer = state.calibrating ? calibrationPanel() : h("div", { class: "lp-foot" },
@@ -477,6 +518,7 @@
         h("span", { class: "actions" }, h("button", { class: "link-btn", type: "button", text: "Use the promotional photo for now", onclick: () => { state.templateByArea = { ...(state.templateByArea || {}), [area.placement]: opts.promo.id }; ctx.onTemplatesChanged(); } })))
         : h("p", { class: "hint", text: "Choose a clean, blank product photo for this print area. You'll line the print area up with the photo once; after that every design shows on the real product as you adjust it. Nothing is sent to Yoycol." }),
       h("div", { class: "form-grid" }, h("label", { class: "field" }, h("span", { text: "View" }), view), colors.length ? h("label", { class: "field" }, h("span", { text: "Variant color in the photo" }), color) : null),
+      product.supplier_id === "yoycol" ? blankPhotosPanel(product, () => ctx.onTemplatesChanged()) : null,
       h("label", { class: "field lp-upload" }, h("span", { text: opts.promo ? "Upload a clean product photo (replaces the promotional one)" : "Upload a clean, blank product photo (recommended)" }), file),
       status,
       cleanAssets.length ? h("p", { class: "eyebrow", text: "Clean photos in the Mockup Library" }) : null,

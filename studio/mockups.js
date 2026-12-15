@@ -164,13 +164,43 @@ function cleanExport(v = {}) {
 
 // Photos a product already has (supplier display image, Product Library photos): the only URLs the Studio will copy into
 // the Mockup Library for live previews, so the import can't be pointed at arbitrary addresses.
+// Yoycol's photos of a blank design: one per color and view (sizes share photos), https only, at most 60.
+function blankMockupImages(detail) {
+  const viewOf = (name) => {
+    const t = String(name || "").toLowerCase();
+    if (/back/.test(t)) return "back";
+    if (/left/.test(t)) return "left";
+    if (/right/.test(t)) return "right";
+    if (/front|main|^$/.test(t)) return "front";
+    if (/flat/.test(t)) return "flat_lay";
+    if (/detail|close/.test(t)) return "detail";
+    return "angled";
+  };
+  const seen = new Set();
+  const out = [];
+  for (const v of detail?.variants || []) {
+    const attr = (v.attributes || []).find((a) => a.valueText && a.valueText === v.color);
+    for (const image of v.mockupImage || []) {
+      const imageUrl = String(image?.url || "");
+      if (!/^https:\/\//.test(imageUrl)) continue;
+      const key = `${String(v.color || "").toLowerCase()}|${image.direction ?? image.directionName}|${imageUrl}`;
+      if (seen.has(imageUrl) || seen.has(key)) continue;
+      seen.add(imageUrl); seen.add(key);
+      const rgb = String(attr?.valueRgb || v.colorRgb || "").replace(/^#/, "");
+      out.push({ url: imageUrl, color: v.color || null, colorHex: /^[0-9a-f]{6}$/i.test(rgb) ? `#${rgb}` : null, view: viewOf(image.directionName), direction: image.directionName || null });
+      if (out.length >= 60) return out;
+    }
+  }
+  return out;
+}
+
 function productPhotoUrls(product) {
   const urls = [product?.image_url, ...((product?.details?.photos || []).map((p) => (typeof p === "string" ? p : p?.url)))];
   return [...new Set(urls.filter((u) => typeof u === "string" && (/^https:\/\/[^\s]+$/i.test(u) || /^\/api\/studio\/files\/studio\/[\w/.-]+$/.test(u))))].slice(0, 20);
 }
 
 module.exports = {
-  productPhotoUrls,
+  productPhotoUrls, blankMockupImages,
   VIEWS, DEFAULT_PRODUCT_TYPES, ASSET_KINDS, BASE_KINDS, WARPS, BLENDS, DECORATION_EFFECTS, EXPORT_PRESETS, FORMATS, MAX_JOB_RENDERS,
   MockupError, cleanAssetLicense, assetRights, cleanLayer, cleanSettings, renderKey, bytesPerImage, estimate, cleanExport, str, uuidOrNull, hex
 };
