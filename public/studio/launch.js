@@ -37,6 +37,27 @@
     return h("label", { class: "launch-manual" }, h("span", { class: "small muted", text: "You mark this:" }), select);
   }
 
+  // The storefront's public purchasing switch. Off = private preview: only you (signed in here) see products and checkout.
+  async function storefrontPanel(reload) {
+    let state;
+    try { state = (await api("/storefront")).storefront; } catch (error) { return h("p", { class: "warn", text: `Storefront switch unavailable: ${error.message}` }); }
+    const change = async (value) => {
+      if (value && !window.confirm("Open the shop to the public? Anyone will be able to see products and pay at checkout. Make sure Shopify Payments test mode is OFF first.")) return;
+      try { await api("/storefront", { method: "PUT", body: JSON.stringify({ public: value, confirm: value }) }); toast(value ? "The shop is open to the public." : "The shop is back to private preview."); reload(); }
+      catch (error) { toast(error.message, true); }
+    };
+    return h("section", { class: "panel-card stack" },
+      h("div", { class: "row" }, h("h3", { text: "Storefront" }), h("span", { class: `chip${state.public ? "" : " off"}`, text: state.public ? "Open to the public" : "Private preview · public purchasing off" })),
+      h("p", { class: "small", text: state.public
+        ? "Everyone can browse www.iconicdesignstudios.com, add to the bag and check out."
+        : "Shoppers see an “opening soon” shop with no products, bag or checkout. While you're signed in to the Studio in this browser, you see the full shop and can test checkout." }),
+      state.changedAt ? h("p", { class: "hint", text: `Last changed ${S.when(state.changedAt)}.` }) : null,
+      h("div", { class: "row" }, state.public
+        ? h("button", { class: "btn", type: "button", text: "Return to private preview", onclick: () => change(false) })
+        : h("button", { class: "btn btn-primary", type: "button", text: "Open the shop to the public…", onclick: () => change(true) }),
+        h("a", { class: "btn", href: "/", target: "_blank", rel: "noopener", text: "View the storefront ↗" })));
+  }
+
   async function render() {
     const root = document.querySelector("#launch-root");
     fill(root, h("p", { class: "loading", text: "Checking Shopify and the Studio…" }));
@@ -51,6 +72,7 @@
     const done = data.counts.completed;
     const filters = [["blockers", "Launch blockers"], ["later", "After launch"], ["open", "To do"], ["all", "All"], ["completed", "Completed"], ["pending", "Pending"], ["blocked", "Blocked"], ["deferred", "Deferred"]];
     fill(root,
+      await storefrontPanel(reload),
       h("div", { class: "launch-summary" },
         ...["completed", "pending", "blocked", "deferred"].map((status) => h("button", { type: "button", class: `launch-count is-${status}${local.filter === status ? " is-active" : ""}`, onclick: () => { local.filter = status; render(); } },
           h("strong", { text: String(data.counts[status]) }), h("span", { text: LABEL[status] })))),

@@ -257,6 +257,16 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
     await send(response, 200, await launch.readiness(env, fetchImpl, repo, { studioProducts: products, catalog }));
     return true;
   }
+  // ---- Storefront public purchasing switch (private preview until you open it) ----
+  if (route === "/storefront" && method === "GET") {
+    await send(response, 200, { storefront: await require("./storefront-access").settings(repo) });
+    return true;
+  }
+  if (route === "/storefront" && method === "PUT") {
+    const body = await readJson(request);
+    await send(response, 200, { storefront: await require("./storefront-access").setPublic(repo, body.public, body.confirm) });
+    return true;
+  }
   const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9_-]+)$/);
   if (launchTask && method === "PUT") {
     const body = await readJson(request);

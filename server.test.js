@@ -41,8 +41,9 @@ test("demo mode serves the storefront and does not expose server files", async (
   assert.equal(collectionPage.status, 200);
   assert.equal((await collectionPage.text()).includes("id=\"collection-title\""), true);
   assert.equal(nestedPath.status, 404);
-  assert.deepEqual(await status.json(), { configured: false });
-  assert.equal(catalog.status, 503);
+  assert.deepEqual(await status.json(), { configured: false, shop: "closed" });
+  assert.equal(catalog.status, 200);
+  assert.equal((await catalog.json()).closed, true, "an unconfigured, unopened shop shows no products");
   assert.equal(serverSource.status, 404);
   assert.equal(envFile.status, 404);
 });
@@ -57,7 +58,7 @@ test("Vercel API adapter routes status requests through the shared handler", asy
 
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/status`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { configured: false });
+  assert.deepEqual(await response.json(), { configured: false, shop: "closed" });
 });
 
 test("catalog uses server environment credentials and returns Shopify collections", async (context) => {
@@ -69,7 +70,8 @@ test("catalog uses server environment credentials and returns Shopify collection
     env: {
       SHOPIFY_STORE_DOMAIN: "iconic-test.myshopify.com",
       SHOPIFY_STOREFRONT_PRIVATE_TOKEN: privateToken,
-      SHOPIFY_API_VERSION: "2026-10"
+      SHOPIFY_API_VERSION: "2026-10",
+      STOREFRONT_PUBLIC: "open"
     },
     fetchImpl: async (url, options) => {
       upstreamUrl = url;
@@ -102,7 +104,8 @@ test("cart creation validates variant IDs and returns Shopify checkout URL", asy
   const { server, origin } = await startTestServer({
     env: {
       SHOPIFY_STORE_DOMAIN: "iconic-test.myshopify.com",
-      SHOPIFY_STOREFRONT_ACCESS_TOKEN: "test-token"
+      SHOPIFY_STOREFRONT_ACCESS_TOKEN: "test-token",
+      STOREFRONT_PUBLIC: "open"
     },
     fetchImpl: async (_url, options) => {
       upstreamBody = JSON.parse(options.body);
@@ -142,7 +145,8 @@ test("cart line quantity updates and removals are proxied", async (context) => {
   const { server, origin } = await startTestServer({
     env: {
       SHOPIFY_STORE_DOMAIN: "iconic-test.myshopify.com",
-      SHOPIFY_STOREFRONT_ACCESS_TOKEN: "test-token"
+      SHOPIFY_STOREFRONT_ACCESS_TOKEN: "test-token",
+      STOREFRONT_PUBLIC: "open"
     },
     fetchImpl: async (_url, options) => {
       const query = JSON.parse(options.body).query;
@@ -177,4 +181,60 @@ test("cart line quantity updates and removals are proxied", async (context) => {
   assert.equal(remove.status, 200);
   assert.match(operations[0], /cartLinesUpdate/);
   assert.match(operations[1], /cartLinesRemove/);
+});
+// ---------- Public purchasing switch ----------
+const auth = require("./studio/auth");
+const SHOP_ENV = { SHOPIFY_STORE_DOMAIN: "iconic-test.myshopify.com", SHOPIFY_STOREFRONT_ACCESS_TOKEN: "test-token" };
+const OWNER_ENV = { ...SHOP_ENV, STUDIO_PASSWORD_HASH: "scrypt:test", STUDIO_SESSION_SECRET: "x".repeat(40) };
+const shopifyStub = (calls) => async (_url, options) => {
+  calls.push(JSON.parse(options.body).query);
+  return new Response(JSON.stringify({ data: {
+    products: { nodes: [{ id: "gid://shopify/Product/1", handle: "tote", title: "Tote", descriptionHtml: "<p onclick=\"x()\">Hi</p><script>bad()</script>" }], pageInfo: { hasNextPage: false, endCursor: null } },
+    collections: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    cartCreate: { cart: { id: "gid://shopify/Cart/1", checkoutUrl: "https://checkout.example/test" }, userErrors: [] }
+  } }), { status: 200, headers: { "Content-Type": "application/json" } });
+};
+
+test("while the shop is closed, shoppers get no products and no cart", async (context) => {
+  const calls = [];
+  const { server, origin } = await startTestServer({ env: SHOP_ENV, fetchImpl: shopifyStub(calls) });
+  context.after(() => closeServer(server));
+  const status = await (await fetch(`${origin}/api/status`)).json();
+  assert.deepEqual(status, { configured: true, shop: "closed" });
+  const catalog = await (await fetch(`${origin}/api/catalog`)).json();
+  assert.equal(catalog.closed, true);
+  assert.equal(catalog.products.nodes.length, 0);
+  for (const method of ["POST", "PATCH", "DELETE"]) {
+    const cart = await fetch(`${origin}/api/cart`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [{ merchandiseId: "gid://shopify/ProductVariant/7", quantity: 1 }] }) });
+    assert.equal(cart.status, 403, method);
+  }
+  assert.equal((await fetch(`${origin}/api/cart?id=gid://shopify/Cart/1`)).status, 403);
+  assert.equal(calls.length, 0, "Shopify is never asked for products or carts");
+  const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
+  assert.match(sitemap, /<loc>https:\/\/www\.iconicdesignstudios\.com\/<\/loc>/);
+  assert.doesNotMatch(sitemap, /\/products\//, "no product URLs until the shop opens");
+});
+
+test("the signed-in owner gets a private preview with products, cart and checkout", async (context) => {
+  const calls = [];
+  const { server, origin } = await startTestServer({ env: OWNER_ENV, fetchImpl: shopifyStub(calls) });
+  context.after(() => closeServer(server));
+  const cookie = `${auth.COOKIE_NAME}=${auth.createSessionToken(OWNER_ENV.STUDIO_SESSION_SECRET)}`;
+  const status = await (await fetch(`${origin}/api/status`, { headers: { cookie } })).json();
+  assert.equal(status.shop, "preview");
+  const catalog = await (await fetch(`${origin}/api/catalog`, { headers: { cookie } })).json();
+  assert.equal(catalog.products.nodes[0].handle, "tote");
+  assert.doesNotMatch(catalog.products.nodes[0].descriptionHtml, /script|onclick/, "description HTML is cleaned");
+  const cart = await fetch(`${origin}/api/cart`, { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify({ lines: [{ merchandiseId: "gid://shopify/ProductVariant/7", quantity: 1 }] }) });
+  assert.equal(cart.status, 200);
+  assert.equal((await cart.json()).cart.checkoutUrl, "https://checkout.example/test");
+  // A forged or missing cookie is just a shopper.
+  const forged = await fetch(`${origin}/api/catalog`, { headers: { cookie: `${auth.COOKIE_NAME}=forged.value` } });
+  assert.equal((await forged.json()).closed, true);
+});
+
+test("the emergency stop closes the shop even when it is open", async (context) => {
+  const { server, origin } = await startTestServer({ env: { ...SHOP_ENV, STOREFRONT_PUBLIC: "closed" }, fetchImpl: shopifyStub([]) });
+  context.after(() => closeServer(server));
+  assert.equal((await (await fetch(`${origin}/api/status`)).json()).shop, "closed");
 });

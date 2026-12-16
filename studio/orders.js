@@ -334,7 +334,17 @@ async function listOrders(db, { status = "", limit = 100 } = {}) {
   const all = orders.map((o) => present(o, bySo.get(o.id) || []));
   const counts = {};
   for (const o of all) counts[o.status.key] = (counts[o.status.key] || 0) + 1;
-  return { orders: status ? all.filter((o) => o.status.key === status) : all, counts };
+  return { orders: status ? all.filter((o) => o.status.key === status) : all, counts, report: salesReport(all) };
+}
+
+// Sales and profit count only real orders: Shopify test orders (test-mode payments) and cancelled orders are left out.
+function salesReport(orders) {
+  const counted = orders.filter((o) => !o.test && !o.cancelledAt);
+  const sum = (key) => round2(counted.reduce((total, o) => total + (Number(o.estimate?.[key]) || 0), 0));
+  return {
+    orders: counted.length, revenue: sum("revenue"), costs: round2(sum("supplierCost") + sum("fees")), profit: sum("profit"),
+    excludedTest: orders.filter((o) => o.test).length, excludedCancelled: orders.filter((o) => !o.test && o.cancelledAt).length
+  };
 }
 
 async function orderDetail(db, id) {
@@ -672,23 +682,70 @@ async function syncAll({ env, fetchImpl, db, repo, sinceDays }) {
   return report;
 }
 
+// ---------- Yoycol webhook diagnostics ----------
+// A short, privacy-safe record of every delivery to the webhook, so a rejected message can be explained. It keeps
+// only the outcome and reason, whether each signature header is present and well-formed, the clock difference, the
+// body size and Yoycol's event type. Never the body, header values, order numbers, addresses, IPs or credentials.
+const WEBHOOK_LOG = "yoycol_webhook_log";
+const WEBHOOK_LOG_SIZE = 25;
+
+function webhookShape({ rawBody, headers = {}, method = "POST", nowMs = Date.now() }) {
+  const get = (name) => String(headers[name] ?? "");
+  const ts = get("x-yoycol-webhook-timestamp");
+  const sig = get("x-yoycol-webhook-signature");
+  let eventType = null;
+  try {
+    const type = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : String(rawBody || "")).eventType;
+    if (/^[a-z_]{1,40}$/.test(String(type))) eventType = String(type);
+  } catch { /* not JSON: reported by the handler */ }
+  return {
+    method: /^[A-Z]{3,7}$/.test(method) ? method : "?",
+    bytes: rawBody ? rawBody.length : 0,
+    eventType,
+    contentType: (/^[a-z]+\/[a-z0-9.+-]+/i.exec(get("content-type")) || [null])[0],
+    timestampHeader: !ts ? "missing" : /^\d{9,11}$/.test(ts) ? "ok" : "malformed",
+    signatureHeader: !sig ? "missing" : /^sha256=[0-9a-f]{64}$/.test(sig) ? "ok" : "malformed",
+    accessKeyHeader: Boolean(get("x-api-access-key")),
+    clockSkewSeconds: /^\d{9,11}$/.test(ts) ? Math.round(nowMs / 1000 - Number(ts)) : null
+  };
+}
+
+async function noteWebhook(db, outcome, reason, shape) {
+  const entry = { at: new Date().toISOString(), outcome, reason, ...shape };
+  if (outcome !== "accepted") console.warn(`Yoycol webhook ${outcome}: ${reason} ${JSON.stringify(shape)}`);
+  try {
+    const { createRepo } = require("./repo");
+    const repo = createRepo(db);
+    const log = (await repo.getSetting(WEBHOOK_LOG, [])) || [];
+    await repo.setSetting(WEBHOOK_LOG, [entry, ...(Array.isArray(log) ? log : [])].slice(0, WEBHOOK_LOG_SIZE));
+  } catch { /* diagnostics never block a delivery */ }
+  return entry;
+}
+
+async function webhookLog(repo) {
+  const log = await repo.getSetting(WEBHOOK_LOG, []);
+  return Array.isArray(log) ? log : [];
+}
+
 // ---------- Yoycol webhook ----------
 // Verified, de-duplicated by eventId, stored, then applied. Returns quickly; anything not finished is completed by the next sync.
 async function handleWebhook({ env, fetchImpl, db, rawBody, headers, budgetMs = 3500 }) {
+  const shape = webhookShape({ rawBody, headers });
   const credentials = readCredentials(env);
-  if (!credentials) return { status: 503, body: { ok: false } };
+  if (!credentials) { await noteWebhook(db, "rejected", "Yoycol API keys aren't configured on the server", shape); return { status: 503, body: { ok: false } }; }
   const check = verifyWebhook({ rawBody, headers, secretKey: credentials.secretKey, accessKey: credentials.accessKey });
-  if (!check.ok) return { status: 401, body: { ok: false, error: "invalid signature" } };
+  if (!check.ok) { await noteWebhook(db, "rejected", check.reason, shape); return { status: 401, body: { ok: false, error: "invalid signature" } }; }
   let message;
-  try { message = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody); } catch { return { status: 400, body: { ok: false } }; }
+  try { message = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody); } catch { await noteWebhook(db, "rejected", "body isn't valid JSON", shape); return { status: 400, body: { ok: false } }; }
   const data = message?.data || {};
-  if (!message?.eventId || !message?.eventType) return { status: 400, body: { ok: false } };
+  if (!message?.eventId || !message?.eventType) { await noteWebhook(db, "rejected", "missing eventId or eventType", shape); return { status: 400, body: { ok: false } }; }
   const so = (await db.query("SELECT * FROM supplier_orders WHERE (external_no = $1 AND $1 IS NOT NULL) OR (store_order_sn = $2 AND $2 IS NOT NULL) ORDER BY id DESC LIMIT 1",
     [data.orderNo ? String(data.orderNo) : null, data.storeOrderSn ? String(data.storeOrderSn) : null]))[0];
   const fresh = await event(db, so?.order_id || null, `yoycol_webhook:${message.eventType}`, {
     eventType: message.eventType, orderNo: data.orderNo || null, logisticsId: data.logisticsId || null, dataVersion: message.dataVersion ?? null,
     deliveryStatus: data.deliveryStatus ?? null, tracking: data.tailWaybillCode || null, cancelScope: data.cancelScope || null
   }, `yoycol:${String(message.eventId).slice(0, 100)}`);
+  await noteWebhook(db, "accepted", !fresh ? "duplicate delivery (already recorded)" : so ? "matched a Studio order" : "no matching Studio order", shape);
   if (!fresh || !so) return { status: 200, body: { ok: true, duplicate: !fresh, matched: Boolean(so) } };
 
   if (/^shipment_/.test(message.eventType) && data.logisticsId) {
@@ -748,7 +805,10 @@ async function setupCheck({ env, fetchImpl, db, repo, host }) {
   const last = (await db.query("SELECT created_at FROM order_events WHERE kind LIKE 'yoycol_webhook:%' ORDER BY id DESC LIMIT 1", []))[0];
   add(last ? true : null, "Yoycol tracking webhook", last ? `Last message received ${new Date(last.created_at).toISOString()}.`
     : `No message received yet. In Yoycol → Settings → Store Settings (API store) set the callback URL to https://${host}/api/studio/webhooks/yoycol and turn the Webhook on. Until then, "Sync now" checks Yoycol for tracking.`);
-  return { checks, webhookUrl: `https://${host}/api/studio/webhooks/yoycol`, settings: await settings(repo), lastSync: await repo.getSetting("orders_last_sync", null) };
+  const deliveries = await webhookLog(repo);
+  const rejected = deliveries.find((d) => d.outcome !== "accepted");
+  if (rejected) add(deliveries[0] === rejected ? false : null, "Yoycol webhook: last rejected delivery", `${new Date(rejected.at).toISOString()}: ${rejected.reason} (signature header ${rejected.signatureHeader}, timestamp header ${rejected.timestampHeader}${rejected.clockSkewSeconds === null ? "" : `, clock difference ${rejected.clockSkewSeconds}s`}).`);
+  return { checks, webhookUrl: `https://${host}/api/studio/webhooks/yoycol`, webhookDeliveries: deliveries.slice(0, 10), settings: await settings(repo), lastSync: await repo.getSetting("orders_last_sync", null) };
 }
 
 async function hold({ db, orderId, hold: on, reason }) {
@@ -778,5 +838,5 @@ module.exports = {
   ORDERS_QUERY, ORDER_QUERY, ADDRESS_QUERY, SETTINGS_KEY, PAID,
   variantCatalog, classifyLines, estimateOrder, mapYoycolStatus, displayStatus, storeOrderSn, yoycolItems, fulfillmentInput,
   syncShopifyOrders, refreshShopifyOrder, getOrderRow, syncAll, listOrders, orderDetail, submitToYoycol, reconcileUnknown, markNotReceived, cancelYoycol,
-  refreshSupplierOrder, pushYoycolFulfillments, fulfillManual, handleWebhook, setupCheck, hold, saveNotes, saveSettings, settings
+  refreshSupplierOrder, pushYoycolFulfillments, fulfillManual, handleWebhook, noteWebhook, webhookShape, webhookLog, salesReport, setupCheck, hold, saveNotes, saveSettings, settings
 };

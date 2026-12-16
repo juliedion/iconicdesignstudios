@@ -6,6 +6,7 @@ const { readFile } = require("node:fs/promises");
 
 const { handleStudioRequest } = require("./studio/routes");
 const { redact } = require("./studio/redact");
+const storefrontAccess = require("./studio/storefront-access");
 
 const PUBLIC_ROOT = path.join(__dirname, "public");
 const MAX_BODY_BYTES = 64 * 1024;
@@ -34,6 +35,7 @@ const PUBLIC_FILES = new Map([
   ["/iconic-favicon.svg", "iconic-favicon.svg"],
   ["/iconic-studios-logo.png", "iconic-studios-logo.png"],
   ["/og-image.png", "og-image.png"],
+  ["/robots.txt", "robots.txt"],
   ["/brand/iconic-design-studios-wordmark-navy.png", "brand/iconic-design-studios-wordmark-navy.png"],
   ["/brand/iconic-design-studios-wordmark-white.png", "brand/iconic-design-studios-wordmark-white.png"],
   ["/studio", "studio/index.html"],
@@ -106,7 +108,8 @@ function cleanPolicyHtml(html) {
 const CATALOG_QUERY = `query StoreCatalog($productCursor: String, $collectionCursor: String) {
   products(first: 100, after: $productCursor, sortKey: BEST_SELLING) {
     nodes {
-      id title handle description productType availableForSale
+      id title handle description descriptionHtml productType availableForSale
+      seo { title description }
       featuredImage { url altText }
       images(first: 10) { nodes { url altText } }
       priceRange { minVariantPrice { amount currencyCode } maxVariantPrice { amount currencyCode } }
@@ -118,10 +121,21 @@ const CATALOG_QUERY = `query StoreCatalog($productCursor: String, $collectionCur
     pageInfo { hasNextPage endCursor }
   }
   collections(first: 100, after: $collectionCursor, sortKey: TITLE) {
-    nodes { id title handle }
+    nodes { id title handle description }
     pageInfo { hasNextPage endCursor }
   }
 }`;
+
+const SITEMAP_QUERY = `query SitemapProducts($cursor: String) {
+  products(first: 250, after: $cursor) { nodes { handle updatedAt } pageInfo { hasNextPage endCursor } }
+}`;
+
+const SITE_ORIGIN = "https://www.iconicdesignstudios.com";
+const POLICY_PATHS = ["/policies/shipping-policy", "/policies/refund-policy", "/policies/privacy-policy", "/policies/terms-of-service"];
+
+function xmlEscape(value) {
+  return String(value).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -258,8 +272,10 @@ async function handleApi(request, response, url, env, fetchImpl) {
   if (request.method === "GET" && url.pathname === "/api/status") {
     const hasToken = String(env.SHOPIFY_STOREFRONT_PRIVATE_TOKEN || "").trim()
       || String(env.SHOPIFY_STOREFRONT_ACCESS_TOKEN || "").trim();
+    const shop = await storefrontAccess.access(request, env);
     return sendJson(response, 200, {
-      configured: Boolean(String(env.SHOPIFY_STORE_DOMAIN || "").trim() && hasToken)
+      configured: Boolean(String(env.SHOPIFY_STORE_DOMAIN || "").trim() && hasToken),
+      shop: shop.mode
     });
   }
 
@@ -272,10 +288,42 @@ async function handleApi(request, response, url, env, fetchImpl) {
     return sendJson(response, 200, { policies });
   }
 
+  if (request.method === "GET" && url.pathname === "/api/sitemap") {
+    // Products are listed only once the shop is open to the public.
+    const open = (await storefrontAccess.access({ headers: {} }, env)).open;
+    const urls = ["/", ...POLICY_PATHS].map((loc) => ({ loc }));
+    if (open) {
+      urls.splice(1, 0, { loc: "/collections/all" });
+      let cursor = null;
+      for (let page = 0; page < 20; page += 1) {
+        const data = await shopifyRequest(env, fetchImpl, SITEMAP_QUERY, { cursor });
+        for (const product of data.products.nodes) urls.push({ loc: `/products/${encodeURIComponent(product.handle)}`, lastmod: product.updatedAt });
+        if (!data.products.pageInfo.hasNextPage) break;
+        cursor = data.products.pageInfo.endCursor;
+      }
+    }
+    const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${xmlEscape(SITE_ORIGIN + u.loc)}</loc>${u.lastmod ? `<lastmod>${xmlEscape(u.lastmod.slice(0, 10))}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n`;
+    response.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" });
+    return response.end(body);
+  }
+
+  // Until the owner opens the shop, products and the bag exist only for the signed-in owner (private preview).
+  const isShopRoute = url.pathname === "/api/catalog" || url.pathname === "/api/cart";
+  const shop = isShopRoute ? await storefrontAccess.access(request, env) : null;
+  if (shop && !shop.allowed) {
+    if (url.pathname === "/api/catalog" && request.method === "GET") {
+      const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+      return sendJson(response, 200, { closed: true, products: none, collections: none });
+    }
+    throw new HttpError(403, "The shop opens soon. Purchasing isn't available yet.");
+  }
+
   if (request.method === "GET" && url.pathname === "/api/catalog") {
     const productCursor = url.searchParams.get("productCursor") || null;
     const collectionCursor = url.searchParams.get("collectionCursor") || null;
     const catalog = await shopifyRequest(env, fetchImpl, CATALOG_QUERY, { productCursor, collectionCursor });
+    // Product descriptions come from the Studio, but strip anything executable before the storefront renders them.
+    for (const product of catalog.products?.nodes || []) if (product.descriptionHtml) product.descriptionHtml = cleanPolicyHtml(product.descriptionHtml);
     return sendJson(response, 200, catalog);
   }
 
@@ -366,6 +414,7 @@ function contentType(file) {
   if (file.endsWith(".svg")) return "image/svg+xml";
   if (file.endsWith(".png")) return "image/png";
   if (file.endsWith(".jpg")) return "image/jpeg";
+  if (file.endsWith(".txt")) return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
 
@@ -388,6 +437,11 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
         || (/^\/(products|collections)\/[^/]+\/?$/.test(url.pathname) ? "index.html" : null)
         || (/^\/policies\/[a-z0-9-]+\/?$/.test(url.pathname) ? "policy.html" : null)
         || (/^\/proof\/[A-Za-z0-9_-]{43}$/.test(url.pathname) ? "proof.html" : null);
+      if (url.pathname === "/sitemap.xml") {
+        url.pathname = "/api/sitemap";
+        await handleApi(request, response, url, env, fetchImpl);
+        return;
+      }
       if (!file) throw new HttpError(404, "Not found.");
       const content = await readFile(path.join(PUBLIC_ROOT, file));
       const isStudio = file.startsWith("studio/");

@@ -41,6 +41,10 @@
           h("span", { class: `launch-status is-${c.ok === true ? "completed" : c.ok === false ? "blocked" : "pending"}`, text: c.ok === true ? "Ready" : c.ok === false ? "Action needed" : "Not yet" }),
           h("div", { class: "launch-body" }, h("strong", { text: c.label }), h("p", { class: "small", text: c.detail })) ))),
         h("p", { class: "hint", text: `Yoycol tracking webhook URL (paste into Yoycol → Store Settings for your API store): ${s.webhookUrl}` }),
+        s.webhookDeliveries?.length ? h("details", {}, h("summary", { class: "small", text: `Recent webhook deliveries (${s.webhookDeliveries.length})` }),
+          h("ul", { class: "small" }, s.webhookDeliveries.map((d) => h("li", { text: `${S.when(d.at)} · ${d.outcome}: ${d.reason}${d.eventType ? ` · ${d.eventType}` : ""} · signature header ${d.signatureHeader}, timestamp ${d.timestampHeader}${d.clockSkewSeconds === null || d.clockSkewSeconds === undefined ? "" : ` (${d.clockSkewSeconds}s)`} · ${d.bytes} bytes` }))),
+          h("p", { class: "hint", text: "Only the outcome and header checks are kept: never message contents, order numbers, addresses or keys." }))
+          : h("p", { class: "hint", text: "No webhook deliveries recorded yet." }),
         h("label", { class: "row" }, h("span", { class: "small", text: "Yoycol shipping level for orders:" }), level,
           h("button", { class: "btn", type: "button", text: "Save", onclick: async () => {
             try { await api("/orders/settings", { method: "PUT", body: JSON.stringify({ shippingLevelName: level.value, shippingLevelCode: null }) }); toast("Saved."); } catch (error) { toast(error.message, true); }
@@ -79,14 +83,17 @@
   function draw(root) {
     const data = local.data || { orders: [], counts: {} };
     const shown = data.orders.filter((o) => !local.filter || o.status.key === local.filter);
-    const total = (key) => shown.reduce((sum, o) => sum + (Number(o.estimate?.[key]) || 0), 0);
+    // Totals count real orders only: Shopify test orders and cancelled orders are left out.
+    const counted = shown.filter((o) => !o.test && !o.cancelledAt);
+    const total = (key) => counted.reduce((sum, o) => sum + (Number(o.estimate?.[key]) || 0), 0);
+    const left = [shown.filter((o) => o.test).length && `${shown.filter((o) => o.test).length} test`, shown.filter((o) => !o.test && o.cancelledAt).length && `${shown.filter((o) => !o.test && o.cancelledAt).length} cancelled`].filter(Boolean);
     fill(root,
       h("div", { class: "row launch-filters" },
         FILTERS.map(([key, label]) => h("button", { type: "button", class: `btn${local.filter === key ? " btn-primary" : ""}`, text: key ? `${label} (${data.counts[key] || 0})` : `${label} (${data.orders.length})`, onclick: () => { local.filter = key; draw(root); } })),
         h("button", { type: "button", class: "btn", disabled: local.syncing, text: local.syncing ? "Syncing…" : "Sync now", onclick: () => sync(root) })),
       h("p", { class: "hint", text: `Last sync ${when(data.lastSync?.at)}${data.lastSync?.since ? ` (Shopify orders placed since ${data.lastSync.since})` : ""}. Yoycol orders are never paid automatically: approve here, then pay on yoycol.com.` }),
       setupPanel(),
-      shown.length ? h("p", { class: "small", text: `${shown.length} order(s) shown · revenue ${money(total("revenue"))} · costs ${money(total("supplierCost") + total("fees"))} · profit ${money(total("profit"))}` }) : null,
+      shown.length ? h("p", { class: "small", text: `${shown.length} order(s) shown · sales from ${counted.length} real order(s): revenue ${money(total("revenue"))} · costs ${money(total("supplierCost") + total("fees"))} · profit ${money(total("profit"))}${left.length ? ` · not counted: ${left.join(", ")}` : ""}` }) : null,
       shown.length ? h("div", { class: "table-wrap" }, h("table", { class: "data-table" },
         h("thead", {}, h("tr", {}, ["Order", "Placed", "Status", "Items", "Revenue", "Costs", "Profit", ""].map((t) => h("th", { text: t })))),
         h("tbody", {}, shown.map((o) => h("tr", {},

@@ -4,38 +4,45 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0F2742" />
-    <meta name="description" content="Custom shirts, signs, tumblers, jewelry, handbags, glassware, leather goods, cutting boards and planners from Iconic Design Studios. Personalized and made to order." />
+    <meta name="description" content="Preppy totes, cosmetic bags, tumblers, mugs and pillow covers from The Iconic Collection by Iconic Design Studios. Designed in our studio, made to order, with free standard US shipping." />
     <title>Iconic Design Studios — Gifts made to be remembered</title>
     <meta property="og:site_name" content="Iconic Design Studios" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Iconic Design Studios — Gifts made to be remembered" />
-    <meta property="og:description" content="Personalized shirts, tumblers, jewelry, leather and home goods, designed in our studio and made to order." />
+    <meta property="og:description" content="Preppy totes, tumblers, mugs and pillow covers, designed in our studio and made to order." />
     <meta property="og:image" content="https://www.iconicdesignstudios.com/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Iconic Design Studios wordmark on a navy pinstripe with pink sparkles" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Iconic Design Studios — Gifts made to be remembered" />
-    <meta name="twitter:description" content="Personalized shirts, tumblers, jewelry, leather and home goods, designed in our studio and made to order." />
+    <meta name="twitter:description" content="Preppy totes, tumblers, mugs and pillow covers, designed in our studio and made to order." />
     <meta name="twitter:image" content="https://www.iconicdesignstudios.com/og-image.png" />
     <meta name="application-name" content="Iconic Design Studios" />
     <meta name="apple-mobile-web-app-title" content="Iconic Design Studios" />
     <link rel="icon" type="image/svg+xml" href="/iconic-favicon.svg?v=7" />
+    <link rel="preconnect" href="https://cdn.shopify.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Raleway:wght@400;500;600&family=Poppins:wght@300;400;500&family=Yellowtail&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=37" />
-    <script src="/app.js?v=11" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=38" />
+    <script src="/app.js?v=12" defer></script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Iconic Design Studios","url":"https://www.iconicdesignstudios.com","logo":"https://www.iconicdesignstudios.com/iconic-logo.png","email":"julie@iconicdesignstudios.com"}</script>
   </head>
   <body>
     <a class="skip-link" href="#shop">Skip to products</a>
-    <div class="announcement">Made to order · Personalized just for you</div>
+    <div class="announcement">Made to order · Free standard US shipping</div>
+    <div class="preview-banner" id="preview-banner" role="status" hidden>Private preview · Only you can see the shop and check out while you're signed in to the Studio. Public purchasing is off.</div>
 
     <header class="site-header">
       <div class="header-row">
-        <nav class="main-nav" aria-label="Shop">
-          <a href="/collections/all">Shop all</a>
-          <a href="/collections/shirts">Tees &amp; hoodies</a>
+        <nav class="main-nav" aria-label="Main">
+          <details class="nav-menu" id="shop-menu" hidden>
+            <summary>Shop</summary>
+            <div class="nav-panel" id="shop-menu-panel"></div>
+          </details>
+          <a href="/collections/the-iconic-collection" id="nav-collection" hidden>The Iconic Collection</a>
+          <a href="/#gifts" id="nav-gifts" hidden>Gifts</a>
           <a href="/#custom">Custom</a>
         </nav>
         <a class="wordmark" href="/" aria-label="Iconic Design Studios home">
@@ -57,11 +64,11 @@
       <section class="collection-hero" aria-labelledby="collection-title">
         <div class="collection-inner">
           <div class="collection-copy">
-            <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/collections/all">Shop</a><span aria-hidden="true">/</span><span id="collection-crumb" aria-current="page"></span></nav>
+            <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/collections/all" id="collection-crumb-kind">Shop</a><span aria-hidden="true">/</span><span id="collection-crumb" aria-current="page"></span></nav>
             <p class="script" id="collection-note"></p>
             <h1 id="collection-title"></h1>
             <p class="collection-intro" id="collection-intro"></p>
-            <a class="button button-pink" href="#shop">Shop the collection</a>
+            <a class="button button-pink" href="#shop" data-needs-shop>Shop the edit</a>
           </div>
           <div class="collection-art"><img id="collection-image" src="" alt="" /></div>
         </div>
@@ -85,18 +92,19 @@
           <div class="hero-copy">
             <p class="script hero-script">made to be remembered</p>
             <h1 id="page-title">Gifts with a little sparkle</h1>
-            <p class="hero-description">Custom shirts, tumblers, jewelry, leather and home goods, designed in our studio and made to order.</p>
+            <p class="hero-description">Preppy totes, tumblers, mugs and pillow covers from The Iconic Collection, designed in our studio and made to order.</p>
             <div class="hero-actions">
-              <a class="button button-pink" href="#shop">Shop new arrivals</a>
-              <a class="button button-outline" href="#custom">Custom orders</a>
+              <a class="button button-pink" href="#featured" data-needs-shop>Shop the collection</a>
+              <a class="button button-outline" href="#gifts" data-needs-shop>Gift guide</a>
+              <a class="button button-pink closed-only" href="#opening-soon">Opening soon</a>
             </div>
           </div>
           <div class="hero-art">
             <div class="hero-collage">
-              <img class="collage-main" src="/images/cutting-boards.jpg" alt="Wooden cutting boards with fresh lemons" />
+              <img class="collage-main" data-hero-image src="/images/handbags.jpg" alt="Blush pink top-handle purse" fetchpriority="high" />
               <div class="collage-side">
-                <img src="/images/tumblers.jpg" alt="Pink tumbler with sliced oranges" />
-                <img src="/images/personalized.jpg" alt="Pink notebook with an inspiring quote" />
+                <img data-hero-image src="/images/tumblers.jpg" alt="Pink tumbler with sliced oranges" />
+                <img data-hero-image src="/images/home-living.jpg" alt="Blush throw pillow with tassels on a sofa" />
               </div>
             </div>
             <svg class="hero-badge" role="img" aria-label="Iconic Design Studios, made to remember" viewBox="0 0 200 200">
@@ -109,23 +117,48 @@
         </div>
       </section>
 
-      <section class="categories" data-home aria-labelledby="categories-title">
+      <section class="opening-soon closed-only" id="opening-soon" aria-labelledby="opening-title">
+        <div class="opening-inner">
+          <p class="script">almost ready</p>
+          <h2 id="opening-title">The shop opens soon</h2>
+          <p>Our first collection of preppy totes, tumblers, mugs and pillow covers is almost here. Every piece is designed in our studio and made to order.</p>
+          <a class="button button-navy" href="mailto:julie@iconicdesignstudios.com?subject=Iconic%20Design%20Studios">Email us</a>
+        </div>
+      </section>
+
+      <section class="featured" data-home data-needs-shop id="featured" aria-labelledby="featured-title">
+        <div class="section-heading centered">
+          <p class="script" id="featured-script">the iconic collection</p>
+          <h2 id="featured-title">Featured pieces</h2>
+        </div>
+        <div class="product-grid" id="featured-grid"></div>
+        <p class="section-link"><a class="link-underline" id="featured-link" href="/collections/all">Shop the collection</a></p>
+      </section>
+
+      <section class="categories" data-home data-needs-shop aria-labelledby="categories-title">
         <div class="section-heading centered">
           <p class="script">find your favorite</p>
-          <h2 id="categories-title">Shop by category</h2>
+          <h2 id="categories-title">Shop by product</h2>
         </div>
-        <div class="category-cards">
-          <a class="category-card look-navy" href="/collections/shirts"><img src="/images/shirts.jpg" alt="Pink crewneck sweatshirt" loading="lazy" /><span class="card-body"><span class="card-note">Tees &amp; hoodies</span><span class="card-foot"><span class="card-name">Shirts</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-powder" href="/collections/signs"><img src="/images/signs.jpg" alt="White welcome sign on a wooden wall" loading="lazy" /><span class="card-body"><span class="card-note">Home &amp; events</span><span class="card-foot"><span class="card-name">Signs</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-blush" href="/collections/home-living"><img src="/images/home-living.jpg" alt="Blush throw pillow with tassels and a navy woven throw on a sofa" loading="lazy" /><span class="card-body"><span class="card-note">Pillows &amp; throws</span><span class="card-foot"><span class="card-name">Home &amp; Living</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-pink" href="/collections/tumblers"><img src="/images/tumblers.jpg" alt="Pink tumbler with sliced oranges" loading="lazy" /><span class="card-body"><span class="card-note">Sip in style</span><span class="card-foot"><span class="card-name">Tumblers</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-powder" href="/collections/jewelry"><img src="/images/jewelry.jpg" alt="Colorful handmade earrings on display" loading="lazy" /><span class="card-body"><span class="card-note">Clay &amp; rhinestones</span><span class="card-foot"><span class="card-name">Jewelry</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-navy" href="/collections/handbags"><img src="/images/handbags.jpg" alt="Blush pink top-handle purse" loading="lazy" /><span class="card-body"><span class="card-note">Totes &amp; purses</span><span class="card-foot"><span class="card-name">Handbags</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-sand" href="/collections/glassware"><img src="/images/glassware.jpg" alt="Glass of rosé wine" loading="lazy" /><span class="card-body"><span class="card-note">Cups &amp; glasses</span><span class="card-foot"><span class="card-name">Glassware</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-blush" href="/collections/leather"><img src="/images/leather.jpg" alt="Leather card wallet and keychain" loading="lazy" /><span class="card-body"><span class="card-note">Handcrafted</span><span class="card-foot"><span class="card-name">Leather</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-sand" href="/collections/cutting-boards"><img src="/images/cutting-boards.jpg" alt="Wooden cutting boards with lemons" loading="lazy" /><span class="card-body"><span class="card-note">For the kitchen</span><span class="card-foot"><span class="card-name">Cutting boards</span><span aria-hidden="true">→</span></span></span></a>
-          <a class="category-card look-navy" href="/collections/planners"><img src="/images/planners.jpg" alt="Open pink planner on a desk" loading="lazy" /><span class="card-body"><span class="card-note">Paper goods</span><span class="card-foot"><span class="card-name">Planners &amp; notepads</span><span aria-hidden="true">→</span></span></span></a>
+        <div class="category-cards" id="category-cards"></div>
+      </section>
+
+      <section class="interests" data-home data-needs-shop aria-labelledby="interests-title">
+        <div class="interests-inner">
+          <div class="section-heading centered">
+            <p class="script">what you love</p>
+            <h2 id="interests-title">Shop by interest</h2>
+          </div>
+          <ul class="interest-links" id="interest-links"></ul>
         </div>
+      </section>
+
+      <section class="gifts" data-home data-needs-shop id="gifts" aria-labelledby="gifts-title">
+        <div class="section-heading centered">
+          <p class="script">for someone special</p>
+          <h2 id="gifts-title">Gift guide</h2>
+        </div>
+        <div class="gift-cards" id="gift-cards"></div>
       </section>
 
       <section class="personalize" data-home id="custom" aria-labelledby="custom-title">
@@ -133,27 +166,28 @@
           <img src="/images/personalized.jpg" alt="Pink notebook with an inspiring quote" loading="lazy" />
           <div class="personalize-copy">
             <p class="script">make it yours</p>
-            <h2 id="custom-title">Personalized, just for you</h2>
-            <p>Names, monograms, dates and colors on shirts, tumblers, signs, leather and more. Tell us your idea and we’ll make it.</p>
-            <a class="button button-white" href="#contact">Start a custom order</a>
+            <h2 id="custom-title">Custom orders</h2>
+            <p>Have an idea for a monogram, a name or a design of your own? Tell us about it and we’ll let you know what we can make.</p>
+            <a class="button button-white" href="mailto:julie@iconicdesignstudios.com?subject=Custom%20order" data-custom-order>Start a custom order</a>
           </div>
         </div>
       </section>
 
-      <div class="shop-band">
+      <div class="shop-band" data-needs-shop>
       <section class="shop-section" id="shop" aria-labelledby="shop-title">
         <div class="shop-heading">
           <div>
-            <p class="script" id="shop-script">just in</p>
-            <h2 id="shop-title">New arrivals</h2>
+            <p class="script" id="shop-script">the edit</p>
+            <h2 id="shop-title">Shop everything</h2>
           </div>
           <p class="result-count" id="result-count" aria-live="polite"></p>
         </div>
         <div class="shop-toolbar">
-          <div class="category-list" id="category-list" role="group" aria-label="Filter by category">
-            <button class="category-button is-active" data-category="All" type="button">All goods</button>
-          </div>
+          <div class="category-list" id="category-list" role="group" aria-label="Filter by product type"></div>
           <div class="style-list" id="style-list" role="group" aria-label="Filter by style" hidden></div>
+          <label class="sort-control" id="interest-control" hidden>Interest
+            <select id="interest-select"></select>
+          </label>
           <label class="sort-control">Sort by
             <select id="sort-select" aria-label="Sort products">
               <option value="featured">Featured</option>
@@ -171,8 +205,8 @@
         <div class="product-grid" id="product-grid" aria-live="polite"></div>
         <div class="empty-state" id="empty-state" hidden>
           <p class="empty-mark">Nothing here yet.</p>
-          <p>Try another search or category.</p>
-          <button class="link-underline" id="reset-filters" type="button">Show all goods</button>
+          <p>Try another search or filter.</p>
+          <button class="link-underline" id="reset-filters" type="button">Clear filters</button>
         </div>
       </section>
       </div>
@@ -220,7 +254,7 @@
       <section class="promises" aria-label="Why shop with us">
         <div class="promises-inner">
           <div class="promise"><h3>Made to order</h3><p>Every piece is made after you order it, just for you.</p></div>
-          <div class="promise"><h3>Personalized</h3><p>Add names, monograms, dates and colors.</p></div>
+          <div class="promise"><h3>Free US shipping</h3><p>Free standard shipping on every piece to US addresses.</p></div>
           <div class="promise"><h3>Secure checkout</h3><p>Pay safely through Shopify checkout.</p></div>
         </div>
       </section>
@@ -233,7 +267,7 @@
           <span class="wordmark-sub"><span class="wordmark-rule"></span><span>DESIGN STUDIOS</span><span class="wordmark-rule"></span></span>
         </a>
         <nav class="footer-nav" aria-label="Footer">
-          <a href="/collections/all">Shop all</a>
+          <a href="/collections/all" id="footer-shop" hidden>Shop all</a>
           <a href="/#custom">Custom orders</a>
           <a href="/policies/shipping-policy">Shipping</a>
           <a href="/policies/refund-policy">Returns &amp; refunds</a>
@@ -255,7 +289,7 @@
       <div class="cart-empty" id="cart-empty"><svg class="empty-star" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 0 L14.8 9.2 L24 12 L14.8 14.8 L12 24 L9.2 14.8 L0 12 L9.2 9.2 Z"/></svg><p>Your bag is empty, for now.</p><button class="link-underline" id="continue-shopping" type="button">Keep looking</button></div>
       <div class="cart-footer" id="cart-footer" hidden>
         <div class="subtotal-row"><span>Subtotal</span><strong id="cart-subtotal">$0.00</strong></div>
-        <p class="shipping-note">Shipping and taxes calculated at checkout.</p>
+        <p class="shipping-note">Free standard US shipping. Taxes, if any, are calculated at checkout. Made-to-order pieces are <a href="/policies/refund-policy">final sale</a>.</p>
         <button class="button button-navy checkout-button" id="checkout-button" type="button">Continue to checkout</button>
         <p class="checkout-note" id="checkout-note"></p>
       </div>
@@ -263,17 +297,20 @@
 
     <dialog class="product-dialog" id="product-dialog" aria-labelledby="dialog-title">
       <button class="close-button dialog-close" id="close-product" type="button" aria-label="Close product details">×</button>
-      <div class="dialog-image-wrap"><img id="dialog-image" src="" alt="" /></div>
+      <div class="dialog-gallery">
+        <div class="dialog-image-wrap"><img id="dialog-image" src="" alt="" /></div>
+        <div class="dialog-thumbs" id="dialog-thumbs"></div>
+      </div>
       <div class="dialog-info">
         <p class="eyebrow" id="dialog-category"></p>
         <h2 id="dialog-title"></h2>
         <p class="dialog-price" id="dialog-price"></p>
-        <p class="dialog-description" id="dialog-description"></p>
+        <div class="dialog-description" id="dialog-description"></div>
         <label class="variant-label" id="variant-label" for="variant-select">Choose an option</label>
         <select id="variant-select"></select>
         <div id="personalize-mount" class="personalize-mount"></div>
         <button class="button button-navy dialog-add" id="dialog-add" type="button">Add to bag</button>
-        <p class="dialog-shipping">Made to order. Ships with care.</p>
+        <p class="dialog-shipping">Made to order · Free standard US shipping · <a href="/policies/refund-policy">Final sale</a></p>
       </div>
     </dialog>
 

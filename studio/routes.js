@@ -108,6 +108,13 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
 
   // Yoycol webhook (public, but every message must carry Yoycol's HMAC signature made with our API secret).
   // The raw body is read before anything parses it, because the signature covers the exact bytes.
+  if (method !== "POST" && route === "/webhooks/yoycol") {
+    // Not an event (Yoycol POSTs signed events). Noted so a URL check from Yoycol shows up in the diagnostics.
+    const { getDatabase } = require("./db");
+    const { noteWebhook, webhookShape } = require("./orders");
+    try { await noteWebhook(await getDatabase(env), "rejected", `${method} request (Yoycol sends events by POST)`, webhookShape({ rawBody: Buffer.alloc(0), headers: request.headers, method })); } catch { /* diagnostics only */ }
+    return send(response, 200, { ok: true });
+  }
   if (method === "POST" && route === "/webhooks/yoycol") {
     const raw = await readRaw(request, 256 * 1024);
     const { getDatabase } = require("./db");

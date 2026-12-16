@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /studio
+Disallow: /api/
+Disallow: /proof/
+Disallow: /quote
+
+Sitemap: https://www.iconicdesignstudios.com/sitemap.xml

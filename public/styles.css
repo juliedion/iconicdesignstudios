@@ -268,8 +268,75 @@ body.collection-shirts ul.assurance { display: flex !important; }
 .toast { position: fixed; z-index: 20; left: 50%; bottom: 24px; padding: 14px 22px; border-radius: 999px; background: var(--navy); color: #fff; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s ease, transform .2s ease; }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 
+/* Launch modes: private preview banner, opening-soon page */
+.preview-banner { background: var(--blush); color: #8A0A4C; text-align: center; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .08em; padding: 9px 16px; }
+.closed-only { display: none !important; }
+body.shop-closed .closed-only { display: block !important; }
+body.shop-closed .hero-actions .closed-only { display: inline-flex !important; }
+body.shop-closed [data-needs-shop], body.shop-closed .collection-hero, body.shop-closed .search-box, body.shop-closed .bag-button { display: none !important; }
+body:not(.shop-ready) .featured, body:not(.shop-ready) .categories, body:not(.shop-ready) .interests, body:not(.shop-ready) .gifts { display: none; }
+.opening-soon { background-color: var(--powder); background-image: repeating-linear-gradient(90deg, rgba(27,63,102,.06) 0 1px, transparent 1px 12px); }
+.opening-inner { max-width: 720px; margin: 0 auto; padding: 112px 24px; text-align: center; }
+.opening-inner h2 { margin: 0 0 18px; font-family: var(--serif); font-weight: 500; font-size: clamp(36px, 4.4vw, 50px); line-height: 1.1; color: var(--navy); }
+.opening-inner p:not(.script) { margin: 0 auto 30px; max-width: 520px; font-size: 17px; line-height: 1.7; color: #3A4756; }
+
+/* Shop menu */
+.nav-menu { position: static; }
+.nav-menu summary { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; color: var(--navy); cursor: pointer; list-style: none; }
+.nav-menu summary::-webkit-details-marker { display: none; }
+.nav-menu summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .18s ease; }
+.nav-menu[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+.nav-menu summary:hover, .nav-menu[open] summary { color: var(--pink); }
+.nav-panel { position: absolute; left: 0; right: 0; top: 100%; z-index: 9; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; padding: 36px max(24px, calc((100vw - var(--max)) / 2 + 24px)); background: var(--cream); border-top: 3px solid var(--pink); border-bottom: 1px solid var(--line); box-shadow: 0 18px 36px rgba(15,39,66,.12); }
+.nav-heading { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-family: var(--label); font-weight: 600; font-size: 11px; letter-spacing: .22em; color: var(--pink-deep); }
+.nav-column ul { list-style: none; margin: 0; padding: 0; }
+.nav-column a { display: flex; align-items: center; min-height: 36px; padding: 0; height: auto; font-family: var(--serif); font-weight: 500; font-size: 19px; letter-spacing: 0; text-transform: none; color: var(--navy); }
+.nav-column a:hover { color: var(--pink-deep); }
+
+/* Homepage merchandising */
+.featured { max-width: var(--max); margin: 0 auto; padding: 128px 24px 96px; }
+.section-link { margin: 40px 0 0; text-align: center; }
+.interests { background-color: var(--navy); background-image: repeating-linear-gradient(90deg, rgba(214,230,245,.07) 0 1px, transparent 1px 12px); }
+.interests-inner { max-width: var(--max); margin: 0 auto; padding: 96px 24px; }
+.interests .section-heading h2 { color: #fff; }
+.interests .script { color: var(--blush); }
+.interest-links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.interest-chip { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 22px; border: 1px solid rgba(255,255,255,.55); border-radius: 999px; color: #fff; text-decoration: none; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; transition: background-color .18s ease, border-color .18s ease; }
+.interest-chip:hover { background: var(--pink); border-color: var(--pink); }
+.interest-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px; background: rgba(255,255,255,.16); font-size: 11px; letter-spacing: 0; }
+.gifts { max-width: var(--max); margin: 0 auto; padding: 128px 24px; scroll-margin-top: 110px; }
+.gift-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.gift-card { display: flex; flex-direction: column; background: #fff; color: var(--navy); text-decoration: none; outline: 1px solid rgba(27,63,102,.15); outline-offset: -8px; transition: transform .2s ease, box-shadow .2s ease; }
+.gift-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(15,39,66,.12); }
+.gift-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: var(--sky); }
+.gift-body { display: flex; flex-direction: column; gap: 2px; padding: 18px 22px 24px; }
+.gift-body .script { font-size: 24px; }
+.gift-name { font-family: var(--serif); font-weight: 500; font-size: 26px; line-height: 1.15; }
+.gift-count { margin-top: 8px; font-family: var(--label); font-weight: 600; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--slate); }
+
+/* Product cards, gallery and descriptions */
+a.product-image-wrap { text-decoration: none; }
+.product-title a { color: inherit; text-decoration: none; }
+.product-title a:hover { color: var(--pink-deep); }
+.dialog-gallery { display: flex; flex-direction: column; min-width: 0; background: var(--sand); }
+.dialog-gallery .dialog-image-wrap { flex: 1; }
+.dialog-thumbs { display: flex; gap: 8px; padding: 10px; overflow-x: auto; }
+.dialog-thumbs:empty { display: none; }
+.dialog-thumb { flex: none; width: 64px; height: 64px; padding: 0; border: 2px solid transparent; background: #fff; }
+.dialog-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.dialog-thumb.is-active { border-color: var(--pink); }
+.dialog-description p { margin: 0 0 12px; }
+.dialog-description ul { margin: 0 0 12px; padding-left: 18px; }
+.dialog-description strong, .dialog-description b { font-weight: 500; color: var(--navy); }
+.dialog-description table { width: 100%; margin: 6px 0 12px; border-collapse: collapse; font-size: 13px; }
+.dialog-description th, .dialog-description td { padding: 6px 8px; border: 1px solid var(--line); text-align: left; }
+.dialog-description h1, .dialog-description h2, .dialog-description h3, .dialog-description h4 { margin: 16px 0 6px; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--navy); }
+.dialog-shipping a, .shipping-note a { color: var(--navy); }
+
 /* Responsive */
 @media (max-width: 1080px) {
+  .gift-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nav-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .category-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .category-cards > .category-card:last-child:nth-child(3n + 1) { grid-column: auto; }
 }
@@ -285,6 +352,14 @@ body.collection-shirts ul.assurance { display: flex !important; }
 }
 @media (max-width: 640px) {
   .announcement { font-size: 10px; letter-spacing: .16em; }
+  .nav-panel { grid-template-columns: 1fr; gap: 20px; max-height: calc(100dvh - 140px); overflow-y: auto; padding: 24px 20px; }
+  .featured, .gifts { padding: 88px 16px; }
+  .interests-inner { padding: 72px 16px; }
+  .gift-cards { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .gift-body { padding: 12px 14px 16px; }
+  .gift-name { font-size: 20px; }
+  .opening-inner { padding: 80px 20px; }
+  .dialog-gallery .dialog-image-wrap { height: 300px; flex: none; }
   .header-row { padding: 14px 16px 6px; gap: 10px; }
   .wordmark-main { font-size: 26px; }
   .wordmark-sub { font-size: 8px; gap: 6px; }

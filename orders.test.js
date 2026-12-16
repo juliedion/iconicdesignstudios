@@ -416,3 +416,46 @@ test("over HTTP: order routes need sign-in and confirmation; the webhook verifie
   assert.equal(w.state.fulfillments.length, 1);
   assert.equal(w.state.fulfillments[0].trackingInfo.number, "9400777");
 });
+
+test("rejected and accepted webhook deliveries are logged without customer details or secrets", async () => {
+  const e = env();
+  const db = await getDatabase(e);
+  const repo = createRepo(db);
+  const message = { eventId: "evt-diag", eventType: "order_canceled", dataVersion: 1,
+    data: { orderNo: "SECRET-ORDER-123", storeOrderSn: "IDS-9999", cancelScope: "full", shippingAddress: { name: "Ada Lovelace", address1: "12 Analytical Way" } } };
+  const forged = signed(message, "wrong-secret");
+  assert.equal((await orders.handleWebhook({ env: e, fetchImpl: async () => { throw new Error("no network"); }, db, ...forged })).status, 401);
+  const missing = { rawBody: Buffer.from(JSON.stringify(message)), headers: {} };
+  assert.equal((await orders.handleWebhook({ env: e, fetchImpl: async () => { throw new Error("no network"); }, db, ...missing })).status, 401);
+  const stale = signed(message, "test-secret", Math.floor(Date.now() / 1000) - 900);
+  assert.equal((await orders.handleWebhook({ env: e, fetchImpl: async () => { throw new Error("no network"); }, db, ...stale })).status, 401);
+  assert.equal((await orders.handleWebhook({ env: e, fetchImpl: async () => { throw new Error("no network"); }, db, ...signed(message) })).status, 200);
+
+  const log = await orders.webhookLog(repo);
+  assert.deepEqual(log.map((d) => d.outcome), ["accepted", "rejected", "rejected", "rejected"]);
+  assert.equal(log[0].reason, "no matching Studio order");
+  assert.equal(log[1].reason, "timestamp outside the 5-minute window");
+  assert.ok(log[1].clockSkewSeconds >= 899);
+  assert.equal(log[2].reason, "missing or malformed signature headers");
+  assert.equal(log[2].signatureHeader, "missing");
+  assert.equal(log[3].reason, "signature mismatch");
+  assert.equal(log[3].signatureHeader, "ok");
+  assert.equal(log[3].eventType, "order_canceled");
+  const stored = JSON.stringify(log);
+  for (const secret of ["SECRET-ORDER-123", "IDS-9999", "Ada", "Analytical", "test-secret", "test-access", "evt-diag"]) assert.equal(stored.includes(secret), false, secret);
+
+  const setup = await orders.setupCheck({ env: e, fetchImpl: async () => { throw new Error("offline"); }, db, repo, host: "www.example.com" }).catch((error) => ({ error }));
+  if (!setup.error) {
+    assert.equal(setup.webhookDeliveries.length, 4);
+    assert.ok(setup.checks.some((c) => /last rejected delivery/.test(c.label)));
+  }
+});
+
+test("sales and profit totals leave out Shopify test orders and cancelled orders", () => {
+  const report = orders.salesReport([
+    { test: true, estimate: { revenue: 23.95, supplierCost: 13.8, fees: 0.99, profit: 9.16 } },
+    { test: false, cancelledAt: "2026-12-16T20:41:27Z", estimate: { revenue: 30, supplierCost: 10, fees: 1, profit: 19 } },
+    { test: false, cancelledAt: null, estimate: { revenue: 40, supplierCost: 15, fees: 1.5, profit: 23.5 } }
+  ]);
+  assert.deepEqual(report, { orders: 1, revenue: 40, costs: 16.5, profit: 23.5, excludedTest: 1, excludedCancelled: 1 });
+});
