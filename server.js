@@ -62,6 +62,8 @@ const PUBLIC_FILES = new Map([
   ["/studio/placements", "studio/index.html"],
   ["/studio/fulfillment", "studio/index.html"],
   ["/studio/launch", "studio/index.html"],
+  ["/studio/orders", "studio/index.html"],
+  ["/studio/orders.js", "studio/orders.js"],
   ["/studio/launch.js", "studio/launch.js"],
   ["/studio/automation.js", "studio/automation.js"],
   ["/studio/design-tools.js", "studio/design-tools.js"],

@@ -47,7 +47,7 @@ const PROTECTED_TABLES = ["settings", "suppliers", "supplier_products", "supplie
   "design_collections", "collection_designs", "design_licenses", "customized_products", "mockups", "retail_prices", "shopify_mappings", "supplier_templates",
   "approvals", "workflow_runs", "workflow_items", "placement_profiles", "market_comps", "product_offers", "mockup_assets", "mockup_templates", "mockup_jobs", "mockup_renders",
   "personalization_templates", "personalization_assignments", "personalization_products", "personalizations", "personalization_events",
-  "customer_files", "personalization_proofs", "personalization_bulk", "quote_requests", "outbox"];
+  "customer_files", "personalization_proofs", "personalization_bulk", "quote_requests", "outbox", "orders", "supplier_orders", "order_events"];
 
 async function tableNames(db) {
   return new Set((await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()", [])).map((r) => r.table_name));

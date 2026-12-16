@@ -4,7 +4,7 @@
 // Supplier-agnostic: Yoycol, wholesale (e.g. Glass America) and in-house production
 // are all rows in `suppliers`. Statements are idempotent and run in order.
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (
@@ -614,7 +614,72 @@ const STATEMENTS = [
     status text NOT NULL DEFAULT 'not_sent',
     reason text,
     created_at timestamptz NOT NULL DEFAULT now()
-  )`
+  )`,
+
+  // ---------- Orders (v9) ----------
+  // Shopify orders mirrored for the Studio's order dashboard. Only what fulfillment needs is kept: order and
+  // line details, totals and the Studio's own review state. No customer names, emails or addresses are stored;
+  // the shipping address is read from Shopify at the moment an approved order is sent to Yoycol.
+  `CREATE TABLE IF NOT EXISTS orders (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    shopify_order_gid text NOT NULL UNIQUE,
+    legacy_id text,
+    name text NOT NULL,
+    placed_at timestamptz,
+    financial_status text,
+    fulfillment_status text,
+    cancelled_at timestamptz,
+    test boolean NOT NULL DEFAULT false,
+    currency text NOT NULL DEFAULT 'USD',
+    totals jsonb NOT NULL DEFAULT '{}'::jsonb,
+    shipping_title text,
+    lines jsonb NOT NULL DEFAULT '[]'::jsonb,
+    estimate jsonb NOT NULL DEFAULT '{}'::jsonb,
+    issues jsonb NOT NULL DEFAULT '[]'::jsonb,
+    hold boolean NOT NULL DEFAULT false,
+    hold_reason text,
+    notes text,
+    synced_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS orders_placed_idx ON orders (placed_at DESC)`,
+  // One supplier order per Shopify order and supplier at a time. store_order_sn is the number Yoycol sees; Yoycol
+  // rejects a repeated number (even after cancelling), and the partial unique index stops a second submission here.
+  `CREATE TABLE IF NOT EXISTS supplier_orders (
+    id bigserial PRIMARY KEY,
+    order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    supplier_id text NOT NULL,
+    store_order_sn text NOT NULL UNIQUE,
+    attempt integer NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'submitting' CHECK (status IN ('submitting', 'unknown', 'failed', 'need_approval', 'unpaid', 'paid', 'in_production', 'shipped', 'delivered', 'completed', 'cancelled')),
+    external_id text,
+    external_no text,
+    status_code integer,
+    status_label text,
+    can_pay boolean,
+    amounts jsonb NOT NULL DEFAULT '{}'::jsonb,
+    items jsonb NOT NULL DEFAULT '[]'::jsonb,
+    packages jsonb NOT NULL DEFAULT '{}'::jsonb,
+    error text,
+    approved_note text,
+    approved_at timestamptz,
+    submitted_at timestamptz,
+    last_synced_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS supplier_orders_active_idx ON supplier_orders (order_id, supplier_id) WHERE status NOT IN ('failed', 'cancelled')`,
+  // Audit trail for orders, and the de-duplication log for supplier webhooks (external_id = the webhook eventId).
+  `CREATE TABLE IF NOT EXISTS order_events (
+    id bigserial PRIMARY KEY,
+    order_id uuid REFERENCES orders(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    external_id text UNIQUE,
+    detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS order_events_order_idx ON order_events (order_id, created_at DESC)`
 ];
 
 module.exports = { SCHEMA_VERSION, STATEMENTS };

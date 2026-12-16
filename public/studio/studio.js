@@ -8,6 +8,7 @@ const SELECTIONS_KEY = "iconic.studio.selections.v1";
 const VIEWS = {
   overview: { path: "/studio", title: "Overview" },
   launch: { path: "/studio/launch", title: "Launch readiness" },
+  orders: { path: "/studio/orders", title: "Orders" },
   library: { path: "/studio/library", title: "Product Library" },
   suppliers: { path: "/studio/suppliers", title: "Suppliers" },
   mockups: { path: "/studio/mockups", title: "Mockup Generator" },

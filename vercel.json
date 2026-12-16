@@ -72,6 +72,10 @@
       "destination": "/studio/index.html"
     },
     {
+      "source": "/studio/orders",
+      "destination": "/studio/index.html"
+    },
+    {
       "source": "/studio/launch",
       "destination": "/studio/index.html"
     },

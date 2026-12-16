@@ -24,6 +24,7 @@ const { handleProductLibraryApi } = require("./product-library-api");
 const { handleMockupsApi } = require("./mockups-api");
 const { handleProductionChecks } = require("./production-checks");
 const { handlePersonalizationStudio } = require("./personalization-api");
+const { handleOrdersApi } = require("./orders-api");
 
 const MAX_JSON_BYTES = 256 * 1024;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -325,6 +326,8 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   if (await handleMockupsApi({ request, route, url, env, db, repo, send, readJson, response, fetchImpl, yoycolBlankWriter })) return true;
   if (await handleProductionChecks({ request, route, method, env, fetchImpl, db, repo, send, readJson, response })) return true;
   if (await handlePersonalizationStudio({ request, route, url, env, fetchImpl, db, repo, send, readJson, readBody, response })) return true;
+  // Orders: Shopify orders, Yoycol submission (approval-gated), tracking and fulfillment.
+  if (await handleOrdersApi({ request, route, url, env, fetchImpl, db, repo, send, readJson, response })) return true;
 
   // ---------- designs ----------
   if (route === "/designs") {

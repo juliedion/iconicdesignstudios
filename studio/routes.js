@@ -45,6 +45,18 @@ async function readJson(request) {
   }
 }
 
+async function readRaw(request, limit) {
+  if (Buffer.isBuffer(request.rawBody)) return request.rawBody;
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw new StudioError(413, "Request body is too large.");
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
 // Reject cross-site POSTs (in addition to SameSite=Strict cookies).
 function assertSameOrigin(request) {
   const origin = request.headers.origin;
@@ -92,6 +104,16 @@ async function handleStudioApi(request, response, url, env = process.env, fetchI
       console.error(`[studio] database unavailable: reason=${info.reason} stage=${info.stage} code=${info.code} status=${info.status} message=${redact(error?.message).slice(0, 300)}${error?.sourceError ? ` source=${redact(error.sourceError.message).slice(0, 200)}` : ""}`);
       return send(response, 503, { ok: false, error: "Database unavailable.", reason: info.reason, stage: info.stage, code: info.code, status: info.status });
     }
+  }
+
+  // Yoycol webhook (public, but every message must carry Yoycol's HMAC signature made with our API secret).
+  // The raw body is read before anything parses it, because the signature covers the exact bytes.
+  if (method === "POST" && route === "/webhooks/yoycol") {
+    const raw = await readRaw(request, 256 * 1024);
+    const { getDatabase } = require("./db");
+    const { handleWebhook } = require("./orders");
+    const result = await handleWebhook({ env, fetchImpl, db: await getDatabase(env), rawBody: raw, headers: request.headers });
+    return send(response, result.status, result.body);
   }
 
   if (method === "GET" && route === "/session") {

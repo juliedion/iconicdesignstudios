@@ -3,8 +3,8 @@
 // Read-only Yoycol Open API v4 client.
 // Docs: https://www.yoycol.com/api/2025/redoc (spec: /api/2025/v3/api-docs/open-api)
 //
-// Deliberately exposes NO order creation, template creation, store-product
-// mapping or cancellation calls. Those come in a later, approval-gated phase.
+// The read-only client exposes no writes. Template creation (createYoycolTemplateWriter) and orders
+// (createYoycolOrderClient) are separate, approval-gated clients.
 
 const crypto = require("node:crypto");
 
@@ -233,7 +233,42 @@ function createYoycolTemplateWriter(options, { approved = false } = {}) {
   };
 }
 
+// Orders in the Yoycol API store. Yoycol's Open API has no payment endpoint: every order created here starts
+// Unpaid and never enters production until it is paid by hand on yoycol.com (Auto-Pay doesn't apply to API
+// stores). Creating an order is only ever called after the owner approves it in the Studio (see studio/orders.js).
+function createYoycolOrderClient(options) {
+  if (!options?.accessKey || !options?.secretKey) throw new YoycolError("Yoycol API credentials are not configured.", { status: 503 });
+  const request = createRequester(options);
+  // Writes: Yoycol's heavy-write limit (30/minute); never retried unless Yoycol says it was busy.
+  const write = createRequester({ minIntervalMs: 2100, ...options });
+  return {
+    createOrder: async (body) => write("POST", "/orders", {}, body),
+    cancelOrder: async (orderId) => write("PUT", `/orders/${numericId(orderId, "Order ID")}/cancel`, {}, {}),
+    getOrder: async (orderId) => request("GET", `/orders/${numericId(orderId, "Order ID")}`),
+    listOrders: async ({ page = 1, size = 50 } = {}) => request("GET", "/orders", { page, size }),
+    getTracking: async (orderId) => request("GET", `/orders/${numericId(orderId, "Order ID")}/tracking`),
+    getTimeline: async (orderId) => request("GET", `/orders/${numericId(orderId, "Order ID")}/timeline`),
+    listShippingLevels: async () => request("GET", "/shipping/levels")
+  };
+}
+
+// Yoycol webhook signature: HMAC-SHA256(secret, `${timestamp}\n${rawBody}`) as "sha256=<hex>", timestamp within 300 s.
+function verifyWebhook({ rawBody, headers, secretKey, accessKey, nowMs = Date.now() }) {
+  const get = (name) => String(headers[name] ?? headers[name.toLowerCase()] ?? "");
+  const timestamp = get("x-yoycol-webhook-timestamp");
+  const signature = get("x-yoycol-webhook-signature");
+  if (!/^\d{9,11}$/.test(timestamp) || !/^sha256=[0-9a-f]{64}$/.test(signature)) return { ok: false, reason: "missing or malformed signature headers" };
+  if (accessKey && get("x-api-access-key") && get("x-api-access-key") !== accessKey) return { ok: false, reason: "signed with a different Yoycol credential" };
+  if (Math.abs(nowMs / 1000 - Number(timestamp)) > 300) return { ok: false, reason: "timestamp outside the 5-minute window" };
+  const expected = crypto.createHmac("sha256", Buffer.from(secretKey, "utf8")).update(Buffer.concat([Buffer.from(`${timestamp}\n`, "ascii"), Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody), "utf8")])).digest("hex");
+  const given = Buffer.from(signature.slice(7), "utf8");
+  const ok = given.length === expected.length && crypto.timingSafeEqual(given, Buffer.from(expected, "utf8"));
+  return ok ? { ok: true } : { ok: false, reason: "signature mismatch" };
+}
+
 module.exports = {
+  createYoycolOrderClient,
+  verifyWebhook,
   createYoycolTemplateWriter,
   API_PREFIX,
   YoycolError,

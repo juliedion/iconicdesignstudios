@@ -23,6 +23,7 @@
     <script src="/studio/workflows.js?v=7" defer></script>
     <script src="/studio/automation.js?v=8" defer></script>
     <script src="/studio/launch.js?v=3" defer></script>
+    <script src="/studio/orders.js?v=1" defer></script>
     <script src="/studio/product-library.js?v=2" defer></script>
     <script src="/studio/mockup-engine.js?v=2" defer></script>
     <script src="/studio/mockups.js?v=2" defer></script>
@@ -56,6 +57,7 @@
         <div class="sidebar-menu" id="studio-nav">
         <nav class="nav" aria-label="Studio">
           <a href="/studio" data-view="overview">Overview</a>
+          <a href="/studio/orders" data-view="orders">Orders</a>
           <a href="/studio/launch" data-view="launch">Launch readiness</a>
           <a href="/studio/library" data-view="library">Product Library</a>
           <a href="/studio/suppliers" data-view="suppliers">Suppliers</a>
@@ -114,7 +116,7 @@
             </article>
             <article class="card card-note">
               <h2>Safeguards</h2>
-              <p>The Studio <strong>never</strong> publishes to Shopify, submits orders or makes payments. Creating designs in your Yoycol account stays off until you allow it in Settings, and each paid AI image asks for your OK with its exact price.</p>
+              <p>The Studio <strong>never</strong> publishes to Shopify or makes payments. It sends an order to Yoycol only when you approve that order, and Yoycol receives it unpaid until you pay it on yoycol.com. Creating designs in your Yoycol account stays off until you allow it in Settings, and each paid AI image asks for your OK with its exact price.</p>
             </article>
           </div>
         </section>
@@ -221,6 +223,11 @@
         <!-- Shipping & fulfillment -->
         <section class="view" id="view-fulfillment" hidden>
           <div id="fulfillment-root"></div>
+        </section>
+
+        <!-- Orders -->
+        <section class="view" id="view-orders" hidden>
+          <div id="orders-root"></div>
         </section>
 
         <!-- Launch readiness -->
