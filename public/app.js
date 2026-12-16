@@ -658,6 +658,11 @@ function openProduct(productId, updateHistory = true) {
   // The server strips anything executable from Shopify's description HTML before it gets here.
   if (product.descriptionHtml) description.innerHTML = product.descriptionHtml;
   else description.textContent = product.description || "Made to order and ready to make your own.";
+  // Supplier size charts write 12*12 and 1~3cm; show them as 12 × 12 and 1–3 cm.
+  const walker = document.createTreeWalker(description, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    node.nodeValue = node.nodeValue.replace(/(\d)\s*\*\s*(\d)/g, "$1 × $2").replace(/(\d)\s*~\s*(\d)\s*cm\b/gi, "$1–$2 cm");
+  }
   const select = document.querySelector("#variant-select");
   const options = product.variants;
   document.querySelector("#variant-label").hidden = options.length <= 1 && (!options[0] || options[0].title === "Default Title");
