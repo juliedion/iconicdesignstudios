@@ -68,6 +68,14 @@ function flagMockup(mockup) {
   return flags;
 }
 
+// "The Iconic Collection" → "The Iconic Collection"; "Coastal" → "our Coastal collection" (never "the The … collection collection").
+function collectionPhrase(name) {
+  const n = String(name || "").trim();
+  if (!n) return null;
+  const full = /\bcollection$/i.test(n) ? n : `${n} collection`;
+  return /^the\s/i.test(full) ? full : `our ${full}`;
+}
+
 function buildListing({ customized, product, variants, design, collectionName, sizeGuideHtml, prices, selectedMockups }) {
   const { base, detail } = splitSupplierName(product.name);
   const designName = design?.name ? String(design.name).trim() : null;
@@ -101,9 +109,10 @@ function buildListing({ customized, product, variants, design, collectionName, s
     if (!lib.description) missing.push("Product description (add it in the Product Library)");
     if (mode === "stocked") missing.push("Stocked item: Shopify doesn't track your on-hand count for Studio drafts yet; check quantities before publishing");
   }
+  const coll = collectionPhrase(collectionName);
   const intro = designName
-    ? `${esc(designName)}${collectionName ? `, from our ${esc(collectionName)} collection,` : ""} on a ${esc(base.toLowerCase())}.`
-    : `${esc(base)}${collectionName ? ` from our ${esc(collectionName)} collection` : ""}.`;
+    ? `${esc(designName)}${coll ? `, from ${esc(coll)},` : ""} on a ${esc(base.toLowerCase())}.`
+    : `${esc(base)}${coll ? ` from ${esc(coll)}` : ""}.`;
   const closing = designName ? (madeToOrder ? " Designed in our studio and made to order." : " Designed in our studio.") : "";
   const descriptionHtml = [
     `<p>${intro}${closing}</p>`,
@@ -114,7 +123,7 @@ function buildListing({ customized, product, variants, design, collectionName, s
 
   // ---- SEO ----
   const seoTitle = truncate(`${title} | ${BRAND}`, 70);
-  const seoDescription = truncate(`${designName ? `${designName} ` : ""}${base.toLowerCase()}${detail ? ` in ${detail.toLowerCase()}` : ""}${designName ? `, designed by ${BRAND}` : ` from ${BRAND}`}${madeToOrder ? " and made to order" : ""}.${collectionName ? ` Part of the ${collectionName} collection.` : ""}`, 155);
+  const seoDescription = truncate(`${designName ? `${designName} ` : ""}${base.toLowerCase()}${detail ? ` in ${detail.toLowerCase()}` : ""}${designName ? `, designed by ${BRAND}` : ` from ${BRAND}`}${madeToOrder ? " and made to order" : ""}.${coll ? ` Part of ${coll}.` : ""}`, 155);
 
   // ---- Options & variants (sizes/colors from the supplier only) ----
   const options = [];
@@ -181,4 +190,4 @@ function buildListing({ customized, product, variants, design, collectionName, s
   };
 }
 
-module.exports = { buildListing, sanitizeSizeGuide, splitSupplierName, flagMockup, storefrontType, truncate };
+module.exports = { collectionPhrase, buildListing, sanitizeSizeGuide, splitSupplierName, flagMockup, storefrontType, truncate };

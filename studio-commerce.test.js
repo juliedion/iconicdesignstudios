@@ -278,3 +278,17 @@ test("trusted salesPrice is verified until the supplier price changes; a change 
   assert.equal(reconfirmed.costVerified, true);
   assert.equal(reconfirmed.priceChange, null);
 });
+
+test("listing copy names a collection once, without 'the The … collection collection'", () => {
+  const { collectionPhrase, buildListing } = require("./studio/listing");
+  assert.equal(collectionPhrase("The Iconic Collection"), "The Iconic Collection");
+  assert.equal(collectionPhrase("Coastal Club"), "our Coastal Club collection");
+  assert.equal(collectionPhrase(null), null);
+  const listing = buildListing({
+    customized: { code: "ICP-000007", name: "Bon Voyage Tote Bag" }, product: { name: "Women's Tote Bag | Diving Cloth", supplier_id: "yoycol", subcategory: "Bags & Totes" },
+    variants: [{ sku: "A", color: "White", size: "U" }], design: { name: "Bon Voyage" }, collectionName: "The Iconic Collection", prices: [{ sku: "A", price: 51.95 }], selectedMockups: []
+  });
+  assert.match(listing.descriptionHtml, /Bon Voyage, from The Iconic Collection, on a women&#39;s tote bag\./);
+  assert.match(listing.seoDescription, /Part of The Iconic Collection\.$/);
+  assert.doesNotMatch(`${listing.descriptionHtml} ${listing.seoDescription}`, /the The|Collection collection|Batch/);
+});
