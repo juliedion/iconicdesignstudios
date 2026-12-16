@@ -180,7 +180,7 @@
     }
     box.append(
       h("div", { class: "row" }, h("span", { class: "chip navy", text: y.statusLabel || y.status }), h("span", { class: "small", text: `Order number ${y.storeOrderSn}${y.yoycolOrderNo ? ` · Yoycol ${y.yoycolOrderNo}` : ""}` })),
-      y.amounts?.total !== undefined && y.amounts?.total !== null ? h("p", { class: "small", text: `Yoycol amount: ${money(y.amounts.total)} (shipping ${money(y.amounts.shipping)}, tax ${money(y.amounts.taxes)})` }) : null,
+      y.amounts?.total !== undefined && y.amounts?.total !== null ? h("p", { class: "small", text: `Yoycol amount: ${money(y.amounts.total)} (goods ${money(y.amounts.goods)}, shipping ${money(y.amounts.shipping)}, tax ${money(y.amounts.taxes)})` }) : null,
       y.error ? h("p", { class: "warn", text: y.error }) : null,
       ["unpaid", "need_approval"].includes(y.status) ? h("p", { class: "ok-note", text: y.status === "need_approval" ? "Yoycol needs something fixed before this order can be paid. Open it on yoycol.com." : "Waiting for your payment on yoycol.com. Production starts after you pay." }) : null,
       y.packages?.length ? h("ul", { class: "small" }, y.packages.map((p) => h("li", {}, `Tracking ${p.number || "pending"}${p.company ? ` (${p.company})` : ""}${p.shopifyFulfilled ? " · added to Shopify, customer emailed" : " · not yet in Shopify"} `,

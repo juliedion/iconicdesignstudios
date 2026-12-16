@@ -393,9 +393,14 @@ function yoycolItems(order) {
   }));
 }
 
+// Yoycol's orderRealAmount is the goods only: the live test order IDS-1001 returned orderRealAmount 2.39 and
+// shippingFee 11.41 while Yoycol's Orders page asked $13.80. What you pay Yoycol is goods + shipping + tax.
 function amountsFrom(summary) {
   if (!summary) return {};
-  return { total: summary.orderRealAmount ?? null, shipping: summary.shippingFee ?? null, taxes: summary.taxes ?? null, currency: summary.currency || "USD" };
+  const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  const goods = num(summary.orderRealAmount), shipping = num(summary.shippingFee), taxes = num(summary.taxes);
+  const total = goods === null ? null : round2(goods + (shipping || 0) + (taxes || 0));
+  return { total, goods, shipping, taxes, currency: summary.currency || "USD" };
 }
 
 async function claimSubmission(db, order, note) {
@@ -466,7 +471,7 @@ async function submitToYoycol({ env, fetchImpl, db, repo, orderId, note = null }
   await db.query(`UPDATE supplier_orders SET status = $2, external_id = $3, external_no = $4, status_code = $5, status_label = $6, can_pay = $7, amounts = $8::jsonb,
     items = $9::jsonb, error = NULL, submitted_at = now(), last_synced_at = now(), updated_at = now() WHERE id = $1`,
   [claim.id, status, String(summary.orderId ?? ""), summary.orderNo || null, summary.orderStatus ?? null, summary.statusLabel || null, summary.canPay ?? null, JSON.stringify(amountsFrom(summary)), JSON.stringify(storedItems)]);
-  await event(db, order.id, "sent_to_yoycol", { storeOrderSn: claim.store_order_sn, yoycolOrderNo: summary.orderNo || null, status: summary.statusLabel || status, total: summary.orderRealAmount ?? null });
+  await event(db, order.id, "sent_to_yoycol", { storeOrderSn: claim.store_order_sn, yoycolOrderNo: summary.orderNo || null, status: summary.statusLabel || status, total: amountsFrom(summary).total });
   await reestimate({ env, fetchImpl, db, repo, orderId: order.id });
   return orderDetail(db, order.id);
 }

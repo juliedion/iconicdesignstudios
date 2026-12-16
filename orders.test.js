@@ -92,7 +92,7 @@ function world(order = shopifyOrder()) {
         if (state.createMode === "network") throw new TypeError("fetch failed");
         if (state.createMode === "reject") return Response.json({ code: "321001", msg: "invalid order parameters" });
         if (state.yoycolOrders.some((o) => o.storeOrderSn === body.storeOrderSn)) return Response.json({ code: "321002", msg: "duplicate storeOrderSn" });
-        const created = { orderId: 5000 + state.yoycolOrders.length, orderNo: `9129000${state.yoycolOrders.length}`, storeOrderSn: body.storeOrderSn, orderRealAmount: 53.25, shippingFee: 31.14, taxes: 0, currency: "USD", orderStatus: 1, statusLabel: "Unpaid", payStatus: 1, canPay: true };
+        const created = { orderId: 5000 + state.yoycolOrders.length, orderNo: `9129000${state.yoycolOrders.length}`, storeOrderSn: body.storeOrderSn, orderRealAmount: 22.11, shippingFee: 31.14, taxes: 0, currency: "USD", orderStatus: 1, statusLabel: "Unpaid", payStatus: 1, canPay: true };
         state.yoycolOrders.push(created);
         if (state.createMode === "lost") throw new TypeError("socket hang up"); // created at Yoycol, but our side never heard back
         return ok(created);
@@ -183,7 +183,7 @@ test("approved order goes to Yoycol once, unpaid, with the design, SKU and line 
   assert.deepEqual(body.items.map((i) => [i.designCode, i.skuCode, i.thirdItemId, i.quantity, i.source]), [["DSN-TOTE-7", "ADS-2ABSST03-00000-FFFFFF-U", "701", 2, "productTemplate"]]);
   assert.equal(detail.yoycol.status, "unpaid");
   assert.equal(detail.status.key, "pay_yoycol");
-  assert.equal(detail.estimate.actualYoycol.total, 53.25, "Yoycol's own amount replaces the estimate");
+  assert.equal(detail.estimate.actualYoycol.total, 53.25, "Yoycol's own amount (goods + shipping + tax) replaces the estimate");
   // The candle (in-house) and the gift card were not sent.
   assert.equal(body.items.length, 1);
   // No customer address anywhere in the database.
