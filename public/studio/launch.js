@@ -40,9 +40,10 @@
   // The storefront's public purchasing switch. Off = private preview: only you (signed in here) see products and checkout.
   async function storefrontPanel(reload) {
     let state;
-    try { state = (await api("/storefront")).storefront; } catch (error) { return h("p", { class: "warn", text: `Storefront switch unavailable: ${error.message}` }); }
+    let ADMIN = "https://admin.shopify.com";
+    try { const result = await api("/storefront"); state = result.storefront; ADMIN = result.admin || ADMIN; } catch (error) { return h("p", { class: "warn", text: `Storefront switch unavailable: ${error.message}` }); }
     const change = async (value) => {
-      if (value && !window.confirm("Open the shop to the public? Anyone will be able to see products and pay at checkout. Make sure Shopify Payments test mode is OFF first.")) return;
+      if (value && !window.confirm("Open the shop to the public? Anyone will be able to see products and pay at checkout. Make sure Shopify Payments test mode is off and the Online Store password is removed first.")) return;
       try { await api("/storefront", { method: "PUT", body: JSON.stringify({ public: value, confirm: value }) }); toast(value ? "The shop is open to the public." : "The shop is back to private preview."); reload(); }
       catch (error) { toast(error.message, true); }
     };
@@ -51,6 +52,11 @@
       h("p", { class: "small", text: state.public
         ? "Everyone can browse www.iconicdesignstudios.com, add to the bag and check out."
         : "Shoppers see an “opening soon” shop with no products, bag or checkout. While you're signed in to the Studio in this browser, you see the full shop and can test checkout." }),
+      state.public ? null : h("div", { class: "stack" },
+        h("p", { class: "small", text: "Before you open, in Shopify:" }),
+        h("ol", { class: "small" },
+          h("li", {}, "Turn Shopify Payments test mode off. ", h("a", { href: `${ADMIN}/settings/payments/shopify-payments`, target: "_blank", rel: "noopener", text: "Payments ↗" })),
+          h("li", {}, "Add your store address, then turn off the Online Store password. Shopify sends every checkout through that password page until it's off. ", h("a", { href: `${ADMIN}/settings/general`, target: "_blank", rel: "noopener", text: "General ↗" }), " · ", h("a", { href: `${ADMIN}/online_store/preferences`, target: "_blank", rel: "noopener", text: "Preferences ↗" })))),
       state.changedAt ? h("p", { class: "hint", text: `Last changed ${S.when(state.changedAt)}.` }) : null,
       h("div", { class: "row" }, state.public
         ? h("button", { class: "btn", type: "button", text: "Return to private preview", onclick: () => change(false) })

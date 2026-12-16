@@ -259,7 +259,7 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
   }
   // ---- Storefront public purchasing switch (private preview until you open it) ----
   if (route === "/storefront" && method === "GET") {
-    await send(response, 200, { storefront: await require("./storefront-access").settings(repo) });
+    await send(response, 200, { storefront: await require("./storefront-access").settings(repo), admin: launch.adminBase(env.SHOPIFY_STORE_DOMAIN) });
     return true;
   }
   if (route === "/storefront" && method === "PUT") {
