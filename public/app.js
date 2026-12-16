@@ -263,6 +263,9 @@ function routeSlug() {
 }
 
 // The list a /collections/:slug URL names: a product type, Shopify collection, interest or gift guide.
+// Everyday names for the product-type lists: /collections/bags shows (and becomes) /collections/handbags.
+const SLUG_ALIASES = { bags: "handbags", totes: "handbags", "tote-bags": "handbags", "cosmetic-bags": "handbags", mugs: "glassware", "coffee-mugs": "glassware", pillows: "home-living", "pillow-covers": "home-living", home: "home-living" };
+
 function findList(slug) {
   if (!slug) return null;
   if (slug === "all") return { kind: "all", ...ALL_COLLECTION, count: state.products.length, image: state.products[0]?.image || ALL_COLLECTION.image, alt: state.products[0]?.alt || "" };
@@ -465,7 +468,9 @@ function listMeta(list) {
 
 // The collection-page header (hero, breadcrumb, title) for the current /collections/:slug URL.
 function renderCollectionPage() {
-  const slug = routeSlug();
+  const requested = routeSlug();
+  const slug = SLUG_ALIASES[requested] || requested;
+  if (slug !== requested) history.replaceState(history.state, "", `${collectionPath(slug)}${location.search}`);
   const list = findList(slug);
   document.body.classList.toggle("is-collection", Boolean(slug));
   for (const name of [...document.body.classList]) if (name.startsWith("collection-")) document.body.classList.remove(name);
