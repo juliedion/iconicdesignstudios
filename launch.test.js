@@ -100,3 +100,35 @@ test("saved settings mark tasks complete, and manual check-offs are limited to m
   assert.equal(byId["local-delivery"].status, "completed");
   assert.match(byId["local-delivery"].detail, /Up to 6 mi \$5 \(min \$20\), 6–15 mi \$20 \(min \$20\)/);
 });
+
+test("policies live on the storefront count as done even when the Admin app can't read legal policies", async () => {
+  shopify.clearToken(env);
+  const storefrontEnv = { ...env, SHOPIFY_STOREFRONT_PRIVATE_TOKEN: "sf_private" };
+  const repo = memoryRepo();
+  const policies = require("./studio/policies");
+  await policies.saveDraft(repo, "REFUND_POLICY", "Made-to-order items are final sale. Damaged items are covered.");
+  await policies.setApproval(repo, "REFUND_POLICY", true);
+  const base = mock(ALL.filter((s) => s !== "write_legal_policies"));
+  const seen = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (/\/api\/\d{4}-\d{2}\/graphql\.json$/.test(String(url)) && !/\/admin\//.test(String(url))) {
+      seen.push(init.headers["Shopify-Storefront-Private-Token"]);
+      assert.doesNotMatch(JSON.parse(init.body).query, /mutation|body/, "reads only which policies exist");
+      return Response.json({ data: { shop: { privacyPolicy: { id: "p" }, refundPolicy: { id: "r" }, shippingPolicy: null, termsOfService: null } } });
+    }
+    return base.fetchImpl(url, init);
+  };
+  const r = await launch.readiness(storefrontEnv, fetchImpl, repo);
+  const byId = Object.fromEntries(r.tasks.map((t) => [t.id, t]));
+  assert.deepEqual(seen, ["sf_private"]);
+  assert.equal(byId["policy-refund_policy"].status, "completed", "approved and live");
+  assert.equal(byId["privacy-policy"].status, "completed");
+  assert.equal(byId["storefront-policies"].status, "completed");
+  assert.notEqual(byId["policy-shipping_policy"].status, "completed", "not live, not approved");
+  assert.equal(base.writes.length, 0);
+
+  // No storefront token: nothing changes (the Admin read stays the source).
+  shopify.clearToken(env);
+  const plain = await launch.readiness(env, mock(ALL.filter((s) => s !== "write_legal_policies")).fetchImpl, repo);
+  assert.equal(plain.tasks.find((t) => t.id === "policy-refund_policy").status, "blocked");
+});

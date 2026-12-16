@@ -83,14 +83,35 @@ async function catalogCounts(db) {
   return row;
 }
 
+// Which policies the shop actually publishes, read through the Storefront API, so a policy that's live counts
+// even when the Studio's Admin app can't read legal policies. Contact information isn't exposed there.
+async function livePolicies(env, fetchImpl) {
+  const domain = String(env.SHOPIFY_STORE_DOMAIN || "").trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  const privateToken = String(env.SHOPIFY_STOREFRONT_PRIVATE_TOKEN || "").trim();
+  const publicToken = String(env.SHOPIFY_STOREFRONT_ACCESS_TOKEN || "").trim();
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain) || !(privateToken || publicToken)) return null;
+  const version = /^\d{4}-\d{2}$/.test(String(env.SHOPIFY_API_VERSION || "")) ? env.SHOPIFY_API_VERSION : "2026-10";
+  const response = await fetchImpl(`https://${domain}/api/${version}/graphql.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [privateToken ? "Shopify-Storefront-Private-Token" : "X-Shopify-Storefront-Access-Token"]: privateToken || publicToken },
+    body: JSON.stringify({ query: "query { shop { privacyPolicy { id } refundPolicy { id } shippingPolicy { id } termsOfService { id } } }" }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const shop = (await response.json())?.data?.shop;
+  if (!shop) return null;
+  return { PRIVACY_POLICY: Boolean(shop.privacyPolicy), REFUND_POLICY: Boolean(shop.refundPolicy), SHIPPING_POLICY: Boolean(shop.shippingPolicy), TERMS_OF_SERVICE: Boolean(shop.termsOfService) };
+}
+
 async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = null } = {}) {
-  const [diag, config, ldStored, policies, manual] = await Promise.all([
+  const [diag, config, ldStored, policies, manual, liveRead] = await Promise.all([
     diagnostics.diagnostics(env, fetchImpl, repo).catch((error) => ({ connected: false, error: error.message, missing: [] })),
     locations.getConfig(repo),
     repo.getSetting(localDelivery.SETTING, null),
     settled(storePolicies.overview(env, fetchImpl, repo)),
-    getManual(repo)
+    getManual(repo),
+    settled(livePolicies(env, fetchImpl))
   ]);
+  const live = liveRead.ok && liveRead.value ? liveRead.value : {};
   const admin = adminBase(diag.store || env.SHOPIFY_STORE_DOMAIN);
   const link = (path, label = "Open in Shopify") => ({ href: `${admin}${path}`, label, external: true });
   const studio = (path, label) => ({ href: path, label, external: false });
@@ -189,16 +210,17 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = 
     const o = policies.value;
     const noAccess = o.missingPermissions.length > 0;
     for (const policy of o.policies) {
-      const status = policy.status === "sent" ? "completed" : noAccess && policy.status === "approved" ? "blocked" : "pending";
+      const isLive = policy.status === "sent" || (policy.status === "approved" && live[policy.type] === true);
+      const status = isLive ? "completed" : noAccess && policy.status === "approved" ? "blocked" : "pending";
       add({ id: `policy-${policy.type.toLowerCase()}`, group: "Policies", title: policy.title, status,
-        detail: policy.status === "sent" ? "Approved and live in Shopify (shown on the storefront and at checkout)."
+        detail: isLive ? "Approved and live in Shopify (shown on the storefront and at checkout)."
           : policy.status === "approved" ? (noAccess ? `Approved. Sending needs ${o.missingPermissions.join(" and ")}.` : "Approved. Send it to Shopify from Settings → Store policies.")
             : "Draft: review, edit and approve it in Settings → Store policies.",
         link: studio("/studio/settings", "Review policy") });
     }
     add({ id: "privacy-policy", group: "Policies", title: "Privacy policy in Shopify",
-      status: o.privacy.exists ? "completed" : "pending",
-      detail: o.privacy.exists ? "Shopify's privacy policy is in place (Shopify manages its text)." : "Create it in Shopify → Settings → Policies (Shopify's automated privacy policy). It's legally required before you collect customer data.",
+      status: o.privacy.exists || live.PRIVACY_POLICY ? "completed" : "pending",
+      detail: o.privacy.exists || live.PRIVACY_POLICY ? "Shopify's privacy policy is in place (Shopify manages its text)." : "Create it in Shopify → Settings → Policies (Shopify's automated privacy policy). It's legally required before you collect customer data.",
       link: link("/settings/legal") });
     addManual({ id: "privacy-additions", group: "Policies", title: "Privacy policy additions reviewed and added",
       detail: o.privacy.additions.status === "approved"
@@ -246,7 +268,7 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = 
 
   // ---- Storefront ----
   add({ id: "storefront-policies", group: "Storefront", title: "Policy pages on the storefront",
-    status: policies.ok && policies.value.policies.some((p) => p.status === "sent") ? "completed" : "pending",
+    status: (policies.ok && policies.value.policies.some((p) => p.status === "sent")) || Object.values(live).some(Boolean) ? "completed" : "pending",
     detail: "Footer links go to /policies/…, which show Shopify's live policy text. They fill in as policies are sent.",
     link: { href: "/policies", label: "View policies", external: true } });
   add({ id: "storefront-categories", group: "Storefront", title: "Shop categories include Home & Living", status: "completed",
