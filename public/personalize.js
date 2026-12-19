@@ -1,6 +1,6 @@
 "use strict";
 
-// Iconic Design Studios — personalization (window.IconicPersonalize).
+// Iconic Design Shoppe — personalization (window.IconicPersonalize).
 // Shared by the storefront customizer and the Studio (production files, template preview):
 //   • renderArea(): draws one personalization area (text, monograms, jersey lettering, photos, logos) on canvas.
 //   • secureUpload(): encrypts a file in the browser (AES-256-GCM, a new key per file) and uploads only ciphertext.
@@ -298,7 +298,7 @@
     obj(4, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask 5 0 R /Length ${rgbZ.length} >>`, rgbZ);
     obj(5, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${alphaZ.length} >>`, alphaZ);
     obj(6, `<< /Length ${content.length} >>`, content);
-    obj(7, `<< /Title (${String(title).replace(/[()\\]/g, "")}) /Producer (Iconic Design Studios) >>`);
+    obj(7, `<< /Title (${String(title).replace(/[()\\]/g, "")}) /Producer (Iconic Design Shoppe) >>`);
     const xref = length;
     push(`xref\n0 8\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
     return new Blob(parts, { type: "application/pdf" });

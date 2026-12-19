@@ -1,6 +1,6 @@
 "use strict";
 
-// Draft store policies for Iconic Design Studios, written from the owner's business rules (December 2026).
+// Draft store policies for Iconic Design Shoppe, written from the owner's business rules (December 2026).
 // Business details are optional: {{#KEY}}…{{/KEY}} sections appear only when the owner has filled KEY in, so the
 // policies work before any LLC, EIN or registered name exists, and a mailing address is never required (the
 // owner's home address stays private). Nothing here invents delivery times, business details, supplier guarantees
@@ -9,7 +9,7 @@
 const SUPPORT_EMAIL = "julie@iconicdesignstudios.com";
 
 const DETAILS = {
-  LEGAL_BUSINESS_NAME: { label: "Legal business name (optional)", hint: "Leave blank until you register a business. Policies then name the store as Iconic Design Studios." },
+  LEGAL_BUSINESS_NAME: { label: "Legal business name (optional)", hint: "Leave blank until you register a business. Policies then name the store as Iconic Design Shoppe." },
   BUSINESS_ADDRESS: { label: "Public mailing address (optional)", hint: "Leave blank to keep your address private: policies list your email only. If you add one later, use a PO box or mailbox service rather than your home." },
   GOVERNING_STATE: { label: "Governing law state (optional)", hint: "e.g. New York. Leave blank to leave the governing-law clause out until you've decided (ideally with an attorney)." }
 };
@@ -65,7 +65,7 @@ const DRAFTS = {
     title: "Terms of service",
     body: [
       h("Overview"),
-      p("This website is operated by {{#LEGAL_BUSINESS_NAME}}{{LEGAL_BUSINESS_NAME}}, doing business as {{/LEGAL_BUSINESS_NAME}}Iconic Design Studios (\"we\", \"us\" or \"our\"). By visiting our site or purchasing from us, you agree to these Terms of Service. Please read them carefully. If you don't agree, please don't use the site."),
+      p("This website is operated by {{#LEGAL_BUSINESS_NAME}}{{LEGAL_BUSINESS_NAME}}, doing business as {{/LEGAL_BUSINESS_NAME}}Iconic Design Shoppe (\"we\", \"us\" or \"our\"). By visiting our site or purchasing from us, you agree to these Terms of Service. Please read them carefully. If you don't agree, please don't use the site."),
       h("Eligibility"),
       p("By placing an order, you confirm that you're at least the age of majority where you live, or that you have the consent of a parent or guardian."),
       h("Products and personalization"),
@@ -78,15 +78,15 @@ const DRAFTS = {
       h("Shipping, returns, cancellations and refunds"),
       p("Shipping, local delivery, returns, cancellations and refunds are governed by our Shipping policy and Refund policy, which are part of these terms."),
       h("Intellectual property"),
-      p("The designs, artwork, text, images and other content on this site belong to Iconic Design Studios or its licensors and may not be copied or used without our permission. If you send us your own artwork, text or images for a custom order, you confirm that you have the right to use them, and you allow us to use them to produce your order."),
+      p("The designs, artwork, text, images and other content on this site belong to Iconic Design Shoppe or its licensors and may not be copied or used without our permission. If you send us your own artwork, text or images for a custom order, you confirm that you have the right to use them, and you allow us to use them to produce your order."),
       h("Prohibited uses"),
       p("You may not use the site for any unlawful purpose, to infringe anyone's rights, to transmit malicious code, or to interfere with the site's security or operation."),
       h("Third-party services"),
       p("Our site and checkout use third-party services, including Shopify for checkout and payment processing and production partners that make and ship some of our products. Their handling of your information is described in our Privacy policy."),
       h("Disclaimer and limitation of liability"),
-      p("To the fullest extent permitted by law, the site and our products are provided \"as is\" and \"as available\", without warranties of any kind beyond those required by law. To the fullest extent permitted by law, Iconic Design Studios won't be liable for indirect, incidental, special or consequential damages, and our total liability for any claim relating to a product won't exceed the amount you paid for that product."),
+      p("To the fullest extent permitted by law, the site and our products are provided \"as is\" and \"as available\", without warranties of any kind beyond those required by law. To the fullest extent permitted by law, Iconic Design Shoppe won't be liable for indirect, incidental, special or consequential damages, and our total liability for any claim relating to a product won't exceed the amount you paid for that product."),
       h("Indemnification"),
-      p("You agree to indemnify and hold Iconic Design Studios harmless from claims arising from your breach of these terms or your violation of any law or the rights of a third party, including through content you submit for personalization."),
+      p("You agree to indemnify and hold Iconic Design Shoppe harmless from claims arising from your breach of these terms or your violation of any law or the rights of a third party, including through content you submit for personalization."),
       "{{#GOVERNING_STATE}}",
       h("Governing law"),
       p("These terms are governed by the laws of the State of {{GOVERNING_STATE}}, United States, without regard to its conflict-of-law rules."),
@@ -100,7 +100,7 @@ const DRAFTS = {
   CONTACT_INFORMATION: {
     title: "Contact information",
     body: [
-      p("<strong>Store:</strong> Iconic Design Studios"),
+      p("<strong>Store:</strong> Iconic Design Shoppe"),
       "{{#LEGAL_BUSINESS_NAME}}", p("<strong>Legal business name:</strong> {{LEGAL_BUSINESS_NAME}}"), "{{/LEGAL_BUSINESS_NAME}}",
       p(`<strong>Email:</strong> ${contact}`),
       "{{#BUSINESS_ADDRESS}}", p("<strong>Mailing address:</strong> {{BUSINESS_ADDRESS}}"), "{{/BUSINESS_ADDRESS}}",

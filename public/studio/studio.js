@@ -1,6 +1,6 @@
 "use strict";
 
-// Iconic Design Studios — private Studio dashboard (read-only Yoycol browser).
+// Iconic Design Shoppe — private Studio dashboard (read-only Yoycol browser).
 // All Yoycol data is rendered with textContent / attributes, never innerHTML.
 
 const PAGE_SIZE = 48;

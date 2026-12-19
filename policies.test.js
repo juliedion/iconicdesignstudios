@@ -46,12 +46,12 @@ test("drafts follow the business rules and never invent business details", () =>
   // Business details are optional sections: blank details drop out instead of blocking the policy.
   const blank = drafts.fill(drafts.DRAFTS.TERMS_OF_SERVICE.body, {});
   assert.deepEqual(drafts.placeholders(blank), []);
-  assert.match(blank, /operated by Iconic Design Studios \("we"/);
+  assert.match(blank, /operated by Iconic Design Shoppe \("we"/);
   assert.doesNotMatch(blank, /Governing law/);
   const contactBlank = drafts.fill(drafts.DRAFTS.CONTACT_INFORMATION.body, {});
   assert.doesNotMatch(contactBlank, /Mailing address|Legal business name/);
   const filled = drafts.fill(drafts.DRAFTS.TERMS_OF_SERVICE.body, { LEGAL_BUSINESS_NAME: "Example LLC", GOVERNING_STATE: "New York" });
-  assert.match(filled, /Example LLC, doing business as Iconic Design Studios/);
+  assert.match(filled, /Example LLC, doing business as Iconic Design Shoppe/);
   assert.match(filled, /laws of the State of New York/);
   assert.equal(drafts.fill("{{LEGAL_BUSINESS_NAME}}", { LEGAL_BUSINESS_NAME: "A & <B>" }), "A &amp; &lt;B&gt;");
   assert.match(drafts.DRAFTS.REFUND_POLICY.body, /may be canceled before production begins, subject to applicable consumer protection laws/);

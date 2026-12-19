@@ -112,7 +112,7 @@ function sanitizeConcept(raw, index) {
 
 function conceptPrompt({ topic, category, research, mix, audience, layouts = TYPE_LAYOUTS, patternTypes = Object.keys(PATTERN_TYPES), avoidNames = [] }) {
   return [
-    `You are the creative director for Iconic Design Studios, a boutique selling original, modern merchandise (apparel, bags, home goods).`,
+    `You are the creative director for Iconic Design Shoppe, a boutique selling original, modern merchandise (apparel, bags, home goods).`,
     `Create ${mix.typography + mix.pattern + mix.monogram} ORIGINAL design concepts for the niche "${topic}"${category ? ` (category: ${category})` : ""}:`,
     audience ? `These are gifts for: ${audience}. Make every concept clearly suit that gift-buying audience.` : "",
     avoidNames.length ? `Do not repeat these existing concepts: ${avoidNames.slice(0, 40).join("; ")}.` : "",

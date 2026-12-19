@@ -57,7 +57,7 @@ function upsertEnv(values) {
 }
 
 async function main() {
-  console.log("\nIconic Design Studios — Studio setup\n");
+  console.log("\nIconic Design Shoppe — Studio setup\n");
   let password = "";
   for (;;) {
     password = await askHidden("Choose a Studio password (12+ characters): ");

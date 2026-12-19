@@ -188,8 +188,8 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = 
     link: missing.length ? { href: DEV_DASHBOARD, label: "Open Dev Dashboard", external: true } : studio("/studio/settings", "Diagnostics") });
 
   // ---- Store details & branding ----
-  const nameOk = diag.storeName === "Iconic Design Studios";
-  add({ id: "store-name", group: "Store details & branding", title: "Store name is Iconic Design Studios",
+  const nameOk = diag.storeName === "Iconic Design Shoppe";
+  add({ id: "store-name", group: "Store details & branding", title: "Store name is Iconic Design Shoppe",
     status: !connected ? "blocked" : nameOk ? "completed" : "pending",
     detail: !connected ? "Waiting on the connection." : nameOk ? "Shopify store name matches." : `Shopify shows "${diag.storeName || "unknown"}". Change it in Settings → General.`,
     link: link("/settings/general") });
@@ -197,7 +197,7 @@ async function readiness(env, fetchImpl, repo, { studioProducts = [], catalog = 
     detail: "Settings → General → Store contact details. Shopify asks for an address here; it's used for Shopify's records and some customer emails, so consider a PO box or mailbox service instead of your home.",
     link: link("/settings/general") });
   addManual({ id: "checkout-branding", group: "Store details & branding", title: "Checkout logo and colors",
-    detail: "Settings → Checkout → Customize: upload the navy wordmark and set navy #1B3F66 and pink #E0097A. Logo files: /brand/iconic-design-studios-wordmark-navy.png and -white.png on the storefront.",
+    detail: "Settings → Checkout → Customize: upload the navy wordmark and set navy #1B3F66 and pink #E0097A. Logo files: /brand/iconic-design-shoppe-wordmark-navy.png and -white.png on the storefront.",
     link: link("/settings/checkout") });
   addManual({ id: "email-templates", group: "Store details & branding", title: "Customer email templates branded",
     detail: "Settings → Notifications → Customize email templates: add the logo and accent color. Templates stay Shopify's; no wording changes are needed.",

@@ -18,6 +18,7 @@ const METAFIELD = { namespace: "iconic_studio", key: "fulfillment_route" };
 const PRINTKK = /printkk|print\s*kk/i;
 const SHIPPING_SCOPES = ["read_shipping", "write_shipping"];
 const AUDIT_SCOPES = ["read_shipping", "read_inventory", "read_locations", "read_publications"];
+// Keep the existing Shopify delivery profile identifier until its live configuration is migrated; avoid creating a duplicate during the rebrand.
 const PROFILE_NAME = "Iconic Design Studios · Free shipping (print on demand)";
 
 // Route for a customized product: supplier + fulfillment choice.

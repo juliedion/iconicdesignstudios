@@ -18,7 +18,7 @@ function mock({ installed, token = installed, locations = installed.includes("re
       return Response.json({ access_token: `shpat_secret_${issued}`, scope: token.join(","), expires_in: 86399 });
     }
     const { query } = JSON.parse(init.body);
-    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { name: "Iconic Design Studios", myshopifyDomain: "diag-test.myshopify.com", plan: { displayName: "Basic" } }, currentAppInstallation: { app: { id: "gid://shopify/App/1", handle: "iconic-studio", title: "Iconic Studio", embedded: false }, accessScopes: installed.map((handle) => ({ handle })) } } });
+    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { name: "Iconic Design Shoppe", myshopifyDomain: "diag-test.myshopify.com", plan: { displayName: "Basic" } }, currentAppInstallation: { app: { id: "gid://shopify/App/1", handle: "iconic-studio", title: "Iconic Studio", embedded: false }, accessScopes: installed.map((handle) => ({ handle })) } } });
     if (/locations\(/.test(query)) return locations ? Response.json({ data: { locations: { nodes: [{ name: "Home" }] } } }) : Response.json({ errors: [{ message: "Access denied for locations field. Required access: `read_locations` access scope or `read_markets_home` access scope." }] });
     throw new Error("unexpected query");
   };
@@ -79,7 +79,7 @@ test("the production case: alias domain, write scopes standing in for read scope
   const fetchImpl = async (url, init = {}) => {
     if (String(url).endsWith("/admin/oauth/access_token")) { issued += 1; return Response.json({ access_token: "shpat_x", scope: token.join(","), expires_in: 86399 }); }
     const { query } = JSON.parse(init.body);
-    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { id: "gid://shopify/Shop/101747523954", name: "Iconic Design Studios", myshopifyDomain: "606t75-cv.myshopify.com" }, currentAppInstallation: { app: { handle: "iconic-studio", title: "Iconic Studio" }, accessScopes: installed.map((handle) => ({ handle })) } } });
+    if (/currentAppInstallation/.test(query)) return Response.json({ data: { shop: { id: "gid://shopify/Shop/101747523954", name: "Iconic Design Shoppe", myshopifyDomain: "606t75-cv.myshopify.com" }, currentAppInstallation: { app: { handle: "iconic-studio", title: "Iconic Studio" }, accessScopes: installed.map((handle) => ({ handle })) } } });
     if (/locations\(/.test(query)) return Response.json({ errors: [{ message: "Access denied for locations field." }] });
     throw new Error("unexpected query");
   };

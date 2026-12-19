@@ -35,7 +35,7 @@
         return;
       }
       title.textContent = policy.title;
-      document.title = `${policy.title} — Iconic Design Studios`;
+      document.title = `${policy.title} — Iconic Design Shoppe`;
       // Policy HTML is the store's own content from Shopify, already stripped of scripts by the server.
       body.innerHTML = policy.body;
     })

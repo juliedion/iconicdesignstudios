@@ -10,7 +10,7 @@ function memoryRepo(initial = {}) {
   return { settings, getSetting: async (k, f) => (settings.has(k) ? settings.get(k) : f), setSetting: async (k, v) => { settings.set(k, v); }, logApproval: async () => {} };
 }
 
-function mock(installed, { active = 0, draft = 6, name = "Iconic Design Studios" } = {}) {
+function mock(installed, { active = 0, draft = 6, name = "Iconic Design Shoppe" } = {}) {
   const writes = [];
   const fetchImpl = async (url, init = {}) => {
     if (String(url).endsWith("/admin/oauth/access_token")) return Response.json({ access_token: "shpat_t", scope: installed.join(","), expires_in: 86399 });

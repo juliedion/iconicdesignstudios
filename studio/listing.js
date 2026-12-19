@@ -4,7 +4,7 @@
 // variants and size guide, plus your design and collection. Nothing is invented:
 // missing information (e.g. care instructions) is left out and reported.
 
-const BRAND = "Iconic Design Studios";
+const BRAND = "Iconic Design Shoppe";
 
 // Maps supplier categories to the storefront's categories (see public/app.js CATEGORIES).
 const STOREFRONT_TYPES = [

@@ -35,7 +35,16 @@ test("demo mode serves the storefront and does not expose server files", async (
   ]);
 
   assert.equal(homepage.status, 200);
-  assert.equal((await homepage.text()).includes("Iconic Design Studios"), true);
+  const html = await homepage.text();
+  assert.match(html, /Iconic Design Shoppe/);
+  assert.match(html, /DESIGN SHOPPE/);
+  assert.match(html, /Be remembered\./);
+  assert.doesNotMatch(html, /Iconic Design Studios|DESIGN STUDIOS/);
+  for (const name of ["navy", "white"]) {
+    const logo = await fetch(`${origin}/brand/iconic-design-shoppe-wordmark-${name}.png`);
+    assert.equal(logo.status, 200);
+    assert.match(logo.headers.get("content-type"), /image\/png/);
+  }
   assert.equal(productPage.status, 200);
   assert.equal((await productPage.text()).includes("id=\"product-dialog\""), true);
   assert.equal(collectionPage.status, 200);

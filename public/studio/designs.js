@@ -1464,7 +1464,7 @@
         d.missingPermissions.length ? h("p", { class: "warn", text: `Reading and sending policies needs ${d.missingPermissions.join(" and ")} (checked against what Shopify granted). You can still edit, save and approve drafts now.` }) : null,
         h("p", { class: "hint", text: `Each policy stays a draft in the Studio until you approve it, and only approved text can be sent to Shopify, one policy at a time. Support email: ${d.supportEmail}. These drafts aren't legal advice: consider an attorney's review.` }),
         h("h4", { text: "Business details (all optional)" }),
-        h("p", { class: "hint", text: "No LLC, EIN or registered name is needed. Leave these blank and the policies use Iconic Design Studios and your email. Your home address is never required." }),
+        h("p", { class: "hint", text: "No LLC, EIN or registered name is needed. Leave these blank and the policies use Iconic Design Shoppe and your email. Your home address is never required." }),
         h("div", { class: "form-grid" }, detailRows), saveDetails,
         cards,
         h("details", { class: "panel-card stack" },

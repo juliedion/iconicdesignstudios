@@ -1,6 +1,6 @@
 const remoteCartKey = "iconic-design-studios-shopify-cart";
 const SITE_ORIGIN = "https://www.iconicdesignstudios.com";
-const SITE_NAME = "Iconic Design Studios";
+const SITE_NAME = "Iconic Design Shoppe";
 const CONTACT_EMAIL = "julie@iconicdesignstudios.com";
 
 // One HTML file serves every route, so each page's canonical URL is set here, always on the www domain.
@@ -477,7 +477,7 @@ function renderCollectionPage() {
   if (!slug) {
     state.list = null;
     state.listPath = "/";
-    setPageMeta({ title: HOME_META.title, description: HOME_META.description, image: `${SITE_ORIGIN}/og-image.png` });
+    setPageMeta({ title: HOME_META.title, description: HOME_META.description, image: `${SITE_ORIGIN}/og-image.png?v=shoppe` });
     return;
   }
   const shown = list || findList("all");
@@ -925,7 +925,7 @@ function bindEvents() {
     setStructuredData("product", null);
     if (location.pathname.startsWith("/products/")) history.replaceState({}, "", state.listPath);
     if (state.list) setPageMeta(listMeta(state.list));
-    else setPageMeta({ title: HOME_META.title, description: HOME_META.description, image: `${SITE_ORIGIN}/og-image.png` });
+    else setPageMeta({ title: HOME_META.title, description: HOME_META.description, image: `${SITE_ORIGIN}/og-image.png?v=shoppe` });
   });
   elements.dialog.addEventListener("click", (event) => { if (event.target === elements.dialog) elements.dialog.close(); });
   document.querySelector("#open-cart").addEventListener("click", () => setCartOpen(true));

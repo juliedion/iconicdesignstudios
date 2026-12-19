@@ -1,4 +1,4 @@
-# Iconic Design Studios: store launch readiness
+# Iconic Design Shoppe: store launch readiness
 
 Last updated: December 13, 2026.
 
@@ -10,10 +10,10 @@ Last updated: December 13, 2026.
 
 | | Item | Notes |
 |---|---|---|
-| ✅ | Brand name: Iconic Design Studios | Wordmark, badge, header, footer, page titles, sharing image and tags, Studio. |
-| ✅ | Domain and SSL | www.iconicdesignstudios.com; the bare domain and http:// redirect to it. Let's Encrypt certificates valid until March 2027. |
+| ✅ | Brand name: Iconic Design Shoppe | Wordmark, badge, header, footer, page titles, sharing image and tags, Studio. |
+| 🟡 | Domain migration and SSL | Legacy domain www.iconicdesignstudios.com remains active. New primary domain iconicdesignshoppe.com is purchased; connect and verify the new domain before updating canonical URLs and configuring redirects. |
 | ✅ | Policy pages on the storefront | /policies/shipping-policy, /refund-policy, /privacy-policy, /terms-of-service, linked in the footer. Text comes live from Shopify. |
-| 🟡 | Store name in Shopify | Settings → General → Store name → Iconic Design Studios. |
+| 🟡 | Store name in Shopify | Settings → General → Store name → Iconic Design Shoppe. |
 | 🟡 | Store contact email and address | Settings → General. Use julie@iconicdesignstudios.com. Shopify asks for an address here: use a PO box or mailbox service rather than your home where Shopify allows it. The Studio's policies never require an address. |
 
 ## 2. Shopify app permissions (Iconic Studio)
@@ -54,7 +54,7 @@ Last updated: December 13, 2026.
 | | Item | Notes |
 |---|---|---|
 | ✅ | Drafts written from your rules | Refund (final sale for personalized and made-to-order items, 30-day returns for in-stock items, damaged/defective/incorrect, return shipping), shipping (free US shipping for print on demand, in-house rates, local delivery zones, mixed carts), terms of service, contact information. No invented timelines or business details. |
-| ✅ | Business details are optional | No LLC, EIN or registered name needed. Blank details are left out (policies use Iconic Design Studios and your email); no address is ever required. |
+| ✅ | Business details are optional | No LLC, EIN or registered name needed. Blank details are left out (policies use Iconic Design Shoppe and your email); no address is ever required. |
 | ✅ | Cancellation wording approved | Made-to-order and personalized orders may be canceled before production begins, subject to applicable consumer protection laws. |
 | 🟡 | Review and approve each policy, then send it | Studio → Settings → Store policies. Each one stays a draft until you approve it; editing it returns it to draft; only approved text can be sent, one policy at a time with confirmation. |
 | 🟡 | Privacy policy additions | Shopify manages the policy itself. The Studio proposes additions (Vercel hosting, Google Fonts, session-storage cart, no analytics or ad scripts, Shopify checkout, production partner and carriers, privacy contact), each checked against the site. Nothing is said about selling or sharing data: decide that yourself. Approve, copy, and paste at the end of the policy in Shopify. |
@@ -66,7 +66,7 @@ Last updated: December 13, 2026.
 | | Item | Notes |
 |---|---|---|
 | ⛔ | Shopify Payments | Under review by Shopify. The Studio doesn't touch it. Mark it done in Launch readiness once approved. |
-| 🟡 | Checkout branding | Settings → Checkout → Customize: navy wordmark (www.iconicdesignstudios.com/brand/iconic-design-studios-wordmark-navy.png), navy #1B3F66, pink #E0097A. |
+| 🟡 | Checkout branding | Settings → Checkout → Customize: navy wordmark (www.iconicdesignstudios.com/brand/iconic-design-shoppe-wordmark-navy.png), navy #1B3F66, pink #E0097A. |
 | ✅ | Policy links at checkout | Shopify shows them automatically once the policies are set in Shopify. |
 | 🟡 | Branded email templates and sender name | Settings → Notifications. Same logo and colors. Sender email on your domain needs new DNS records; add them alongside your existing ones. |
 | 🟡 | Remove the Online Store password | Only after a successful test checkout. |

@@ -331,7 +331,7 @@ test("Shopify drafts send color images to variants, and fall back to gallery-onl
     return Response.json({ data: { productSet: { product: { id: "gid://shopify/Product/1", status: "DRAFT", variants: { nodes: [] } }, userErrors: [] } } });
   };
   const listing = {
-    title: "Sailboat crewneck", descriptionHtml: "<p>x</p>", productType: "Sweatshirts", vendor: "Iconic Design Studios", tags: [], seoTitle: "t", seoDescription: "d",
+    title: "Sailboat crewneck", descriptionHtml: "<p>x</p>", productType: "Sweatshirts", vendor: "Iconic Design Shoppe", tags: [], seoTitle: "t", seoDescription: "d",
     options: [{ name: "Color", values: ["Navy", "White"] }],
     variants: [{ optionValues: [{ optionName: "Color", name: "Navy" }], price: 40, sku: "A", imageUrl: "https://x/navy.jpg" }, { optionValues: [{ optionName: "Color", name: "White" }], price: 40, sku: "B" }],
     images: [{ url: "https://x/navy.jpg", alt: "Navy" }]

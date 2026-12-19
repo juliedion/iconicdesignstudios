@@ -1,4 +1,6 @@
-# Iconic Design Studios
+# Iconic Design Shoppe
+
+Brand tagline: **Be remembered.** The new domain `iconicdesignshoppe.com` has been purchased; keep the current production hostname and contact email until the domain and email services are separately verified. The legacy Git repository name is intentionally unchanged.
 
 Responsive apparel and promo-goods storefront using a same-origin Node API proxy for Shopify Storefront API requests. Shopify is the source of truth for products, collections, images, prices, variants, inventory availability, carts, and hosted checkout. Products created in Ninja POD sync to Shopify; orders placed through Shopify checkout are then available to Ninja POD for fulfillment through its Shopify app.
 

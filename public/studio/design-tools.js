@@ -310,7 +310,7 @@
     editorial: { label: "Editorial stack", defaults: { top: "EST. 2026", title: "Coastal", subtitle: "SOCIAL CLUB", titleFont: "Playfair Display", subFont: "Raleway", color: "#1B3F66", accent: "#E0097A", rules: true } },
     varsity: { label: "Collegiate arc", defaults: { arc: "ICONIC", title: "Varsity", bottom: "SINCE 2026", titleFont: "Graduate", subFont: "Oswald", color: "#1B3F66", accent: "#E0097A" } },
     monogram: { label: "Monogram", defaults: { initials: "JMD", frame: "circle", titleFont: "Cinzel", color: "#1B3F66", accent: "#C9A96E" } },
-    badge: { label: "Club badge", defaults: { ringTop: "MADE TO BE REMEMBERED", ringBottom: "EST. 2026", title: "Iconic", titleFont: "DM Serif Display", subFont: "Montserrat", color: "#1B3F66", accent: "#E0097A" } },
+    badge: { label: "Club badge", defaults: { ringTop: "BE REMEMBERED", ringBottom: "EST. 2026", title: "Iconic", titleFont: "DM Serif Display", subFont: "Montserrat", color: "#1B3F66", accent: "#E0097A" } },
     minimal: { label: "Minimal line", defaults: { title: "GOOD THINGS TAKE TIME", titleFont: "Montserrat", color: "#1E2A36", accent: "#E0097A", underline: true } }
   };
 

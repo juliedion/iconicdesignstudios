@@ -38,6 +38,12 @@ const PUBLIC_FILES = new Map([
   ["/robots.txt", "robots.txt"],
   ["/brand/iconic-design-studios-wordmark-navy.png", "brand/iconic-design-studios-wordmark-navy.png"],
   ["/brand/iconic-design-studios-wordmark-white.png", "brand/iconic-design-studios-wordmark-white.png"],
+  ["/brand/iconic-design-shoppe-wordmark-navy.png", "brand/iconic-design-shoppe-wordmark-navy.png"],
+  ["/brand/iconic-design-shoppe-wordmark-white.png", "brand/iconic-design-shoppe-wordmark-white.png"],
+  ["/brand/iconic-design-shoppe-wordmark-navy.svg", "brand/iconic-design-shoppe-wordmark-navy.svg"],
+  ["/brand/iconic-design-shoppe-wordmark-white.svg", "brand/iconic-design-shoppe-wordmark-white.svg"],
+  ["/brand/iconic-design-shoppe-square.svg", "brand/iconic-design-shoppe-square.svg"],
+  ["/brand/iconic-design-shoppe-social.svg", "brand/iconic-design-shoppe-social.svg"],
   ["/studio", "studio/index.html"],
   ["/studio/", "studio/index.html"],
   ["/studio/catalog", "studio/index.html"],
@@ -464,7 +470,7 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const server = createServer();
-  server.listen(port, "0.0.0.0", () => console.log(`Iconic Design Studios listening on ${port}`));
+  server.listen(port, "0.0.0.0", () => console.log(`Iconic Design Shoppe listening on ${port}`));
 }
 
 module.exports = { cleanPolicyHtml, createServer, handleApi, HttpError, sendJson };

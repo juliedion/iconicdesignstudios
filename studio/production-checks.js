@@ -149,7 +149,7 @@ function testListing(site) {
     title: TEST_TITLE,
     descriptionHtml: "<p>Created by Studio → Settings → Production checks to confirm that product and variant images reach Shopify. Safe to delete.</p>",
     productType: "Test",
-    vendor: "Iconic Design Studios",
+    vendor: "Iconic Design Shoppe",
     tags: [TEST_TAG],
     seoTitle: TEST_TITLE,
     seoDescription: "Internal test product.",
