@@ -9,6 +9,7 @@
     "test": "node --test",
     "verify": "node --env-file=.env scripts/verify-shopify.js",
     "studio:setup": "node scripts/studio-setup.js",
+    "studio:status": "node scripts/studio-status.js",
     "yoycol:check": "node --env-file=.env scripts/yoycol-check.js"
   },
   "engines": {
