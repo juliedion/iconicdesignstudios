@@ -220,7 +220,7 @@ test("while the shop is closed, shoppers get no products and no cart", async (co
   assert.equal((await fetch(`${origin}/api/cart?id=gid://shopify/Cart/1`)).status, 403);
   assert.equal(calls.length, 0, "Shopify is never asked for products or carts");
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
-  assert.match(sitemap, /<loc>https:\/\/www\.iconicdesignstudios\.com\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/www\.iconicdesignshoppe\.com\/<\/loc>/);
   assert.doesNotMatch(sitemap, /\/products\//, "no product URLs until the shop opens");
 });
 
