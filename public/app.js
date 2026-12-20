@@ -196,8 +196,9 @@ function normalizeShopifyProduct(product) {
     title: product.title,
     description: product.description,
     descriptionHtml: product.descriptionHtml || "",
-    seoTitle: product.seo?.title || "",
-    seoDescription: product.seo?.description || "",
+    // Older Shopify listings may still contain the previous brand in their SEO fields.
+    seoTitle: (product.seo?.title || "").replace(/\bIconic Design Studios?\b/gi, SITE_NAME),
+    seoDescription: (product.seo?.description || "").replace(/\bIconic Design Studios?\b/gi, SITE_NAME),
     category: category?.name || collections[0]?.title || product.productType || "",
     categorySlug: category?.slug || "",
     shirtStyle: category?.slug === "shirts" ? getShirtStyle({ productType: product.productType, title: product.title }) : "",
