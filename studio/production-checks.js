@@ -15,7 +15,7 @@ const TEST_TAG = "iconic-studio-selftest";
 const TEST_TITLE = "Iconic Studio test: image check (draft, do not publish)";
 // 1×1 PNG.
 const TEST_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const SITE = "https://www.iconicdesignstudios.com";
+const SITE = "https://www.iconicdesignshoppe.com";
 
 class CheckError extends Error {
   constructor(status, message) {

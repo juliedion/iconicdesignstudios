@@ -32,7 +32,7 @@ async function handleOrdersApi({ request, route, url, env, fetchImpl, db, repo, 
     return true;
   }
   if (route === "/orders/setup" && method === "GET") {
-    const host = request.headers["x-forwarded-host"] || request.headers.host || "www.iconicdesignstudios.com";
+    const host = request.headers["x-forwarded-host"] || request.headers.host || "www.iconicdesignshoppe.com";
     await send(response, 200, await orders.setupCheck({ ...ctx, host }));
     return true;
   }

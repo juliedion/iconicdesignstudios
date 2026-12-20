@@ -1,7 +1,7 @@
 # Iconic Design Shoppe: notes for Claude Code
 
 Headless Shopify storefront plus the private Studio dashboard (`/studio`), deployed by Vercel from `main`
-to www.iconicdesignstudios.com (legacy domain; iconicdesignshoppe.com is pending domain connection and SSL verification). Node 24, no bundler: `server.js` locally, `api/` on Vercel, `public/` static,
+to www.iconicdesignshoppe.com (the legacy web domain redirects here; email is unchanged). Node 24, no bundler: `server.js` locally, `api/` on Vercel, `public/` static,
 `studio/` server modules, `public/studio/` dashboard scripts. Tests: `npm test`.
 
 **This repository is public.** Never commit secrets, `.env` values, customer data, costs or margins in docs,

@@ -12,7 +12,7 @@ const path = require("path");
 const { execSync } = require("child_process");
 const { createSessionToken } = require("../studio/auth");
 
-const BASE = process.env.STUDIO_BASE_URL || "https://www.iconicdesignstudios.com";
+const BASE = process.env.STUDIO_BASE_URL || "https://www.iconicdesignshoppe.com";
 const ROOT = path.join(__dirname, "..");
 
 function loadSecret() {

@@ -119,7 +119,7 @@ const PRIVACY_ADDITIONS = {
   title: "Privacy policy: proposed additions",
   body: [
     h("Additional information about our website"),
-    p("Our storefront at www.iconicdesignstudios.com is our own website rather than a Shopify-hosted theme. This section adds details specific to how it works."),
+    p("Our storefront at www.iconicdesignshoppe.com is our own website rather than a Shopify-hosted theme. This section adds details specific to how it works."),
     h("Website hosting"),
     p("Our website is hosted by Vercel. To deliver and secure the site, our hosting provider processes standard technical information sent by your browser, such as your IP address, browser and device type, and the pages you request."),
     h("Fonts"),

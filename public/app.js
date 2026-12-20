@@ -1,5 +1,5 @@
 const remoteCartKey = "iconic-design-studios-shopify-cart";
-const SITE_ORIGIN = "https://www.iconicdesignstudios.com";
+const SITE_ORIGIN = "https://www.iconicdesignshoppe.com";
 const SITE_NAME = "Iconic Design Shoppe";
 const CONTACT_EMAIL = "julie@iconicdesignstudios.com";
 

@@ -136,7 +136,7 @@ const SITEMAP_QUERY = `query SitemapProducts($cursor: String) {
   products(first: 250, after: $cursor) { nodes { handle updatedAt } pageInfo { hasNextPage endCursor } }
 }`;
 
-const SITE_ORIGIN = "https://www.iconicdesignstudios.com";
+const SITE_ORIGIN = "https://www.iconicdesignshoppe.com";
 const POLICY_PATHS = ["/policies/shipping-policy", "/policies/refund-policy", "/policies/privacy-policy", "/policies/terms-of-service"];
 
 function xmlEscape(value) {

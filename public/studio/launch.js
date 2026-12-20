@@ -50,7 +50,7 @@
     return h("section", { class: "panel-card stack" },
       h("div", { class: "row" }, h("h3", { text: "Storefront" }), h("span", { class: `chip${state.public ? "" : " off"}`, text: state.public ? "Open to the public" : "Private preview · public purchasing off" })),
       h("p", { class: "small", text: state.public
-        ? "Everyone can browse www.iconicdesignstudios.com, add to the bag and check out."
+        ? "Everyone can browse www.iconicdesignshoppe.com, add to the bag and check out."
         : "Shoppers see an “opening soon” shop with no products, bag or checkout. While you're signed in to the Studio in this browser, you see the full shop and can test checkout." }),
       state.public ? null : h("div", { class: "stack" },
         h("p", { class: "small", text: "Before you open, in Shopify:" }),

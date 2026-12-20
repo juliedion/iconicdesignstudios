@@ -231,7 +231,7 @@ async function handlePersonalizationStudio({ request, route, url, env, fetchImpl
     }
     if (section === "proof" && method === "POST") {
       const body = await readJson(request);
-      const origin = /^https?:\/\/[a-z0-9.:-]+$/i.test(String(request.headers.origin || "")) ? request.headers.origin : "https://www.iconicdesignstudios.com";
+      const origin = /^https?:\/\/[a-z0-9.:-]+$/i.test(String(request.headers.origin || "")) ? request.headers.origin : "https://www.iconicdesignshoppe.com";
       await send(response, 201, await S.createProof({ db, p, fileId: body.fileId, note: body.note, origin }));
       return true;
     }

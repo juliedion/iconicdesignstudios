@@ -1,6 +1,6 @@
 # Iconic Design Shoppe: store launch readiness
 
-Last updated: December 13, 2026.
+Last updated: December 19, 2026.
 
 **Live version:** Studio → **Launch readiness** works out most of these statuses from live Shopify data, lets you check off manual tasks, and links straight to each Shopify settings page. This file is the written summary.
 
@@ -11,9 +11,9 @@ Last updated: December 13, 2026.
 | | Item | Notes |
 |---|---|---|
 | ✅ | Brand name: Iconic Design Shoppe | Wordmark, badge, header, footer, page titles, sharing image and tags, Studio. |
-| 🟡 | Domain migration and SSL | Legacy domain www.iconicdesignstudios.com remains active. New primary domain iconicdesignshoppe.com is purchased; connect and verify the new domain before updating canonical URLs and configuring redirects. |
+| ✅ | Domain migration and SSL | New primary domain www.iconicdesignshoppe.com is HTTPS-verified; the former web domain redirects permanently to it. Existing email remains unchanged. |
 | ✅ | Policy pages on the storefront | /policies/shipping-policy, /refund-policy, /privacy-policy, /terms-of-service, linked in the footer. Text comes live from Shopify. |
-| 🟡 | Store name in Shopify | Settings → General → Store name → Iconic Design Shoppe. |
+| ✅ | Store name in Shopify | Settings → General → Store name → Iconic Design Shoppe. |
 | 🟡 | Store contact email and address | Settings → General. Use julie@iconicdesignstudios.com. Shopify asks for an address here: use a PO box or mailbox service rather than your home where Shopify allows it. The Studio's policies never require an address. |
 
 ## 2. Shopify app permissions (Iconic Studio)
@@ -66,7 +66,7 @@ Last updated: December 13, 2026.
 | | Item | Notes |
 |---|---|---|
 | ⛔ | Shopify Payments | Under review by Shopify. The Studio doesn't touch it. Mark it done in Launch readiness once approved. |
-| 🟡 | Checkout branding | Settings → Checkout → Customize: navy wordmark (www.iconicdesignstudios.com/brand/iconic-design-shoppe-wordmark-navy.png), navy #1B3F66, pink #E0097A. |
+| 🟡 | Checkout branding | Settings → Checkout → Customize: navy wordmark (www.iconicdesignshoppe.com/brand/iconic-design-shoppe-wordmark-navy.png), navy #1B3F66, pink #E0097A. |
 | ✅ | Policy links at checkout | Shopify shows them automatically once the policies are set in Shopify. |
 | 🟡 | Branded email templates and sender name | Settings → Notifications. Same logo and colors. Sender email on your domain needs new DNS records; add them alongside your existing ones. |
 | 🟡 | Remove the Online Store password | Only after a successful test checkout. |
