@@ -247,3 +247,37 @@ test("the emergency stop closes the shop even when it is open", async (context) 
   context.after(() => closeServer(server));
   assert.equal((await (await fetch(`${origin}/api/status`)).json()).shop, "closed");
 });
+
+
+test("public catalog is browse-only and owner retains private preview", async (context) => {
+  const calls = [];
+  const env = { ...OWNER_ENV, STOREFRONT_PUBLIC: "catalog" };
+  const { server, origin } = await startTestServer({ env, fetchImpl: shopifyStub(calls) });
+  context.after(() => closeServer(server));
+  assert.equal((await (await fetch(`${origin}/api/status`)).json()).shop, "catalog");
+  assert.equal((await (await fetch(`${origin}/api/catalog`)).json()).products.nodes[0].handle, "tote");
+  const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
+  assert.match(sitemap, /\/products\/tote/);
+  const count = calls.length;
+  for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+    const r = await fetch(`${origin}/api/cart`, { method });
+    assert.equal(r.status, 403, method);
+  }
+  assert.equal(calls.length, count);
+  const cookie = `${auth.COOKIE_NAME}=${auth.createSessionToken(env.STUDIO_SESSION_SECRET)}`;
+  assert.equal((await (await fetch(`${origin}/api/status`, { headers: { cookie } })).json()).shop, "preview");
+});
+
+
+test("catalog-only selection is saved without enabling public purchases", async () => {
+  const access = require("./studio/storefront-access");
+  let saved;
+  const repo = { setSetting: async (_key, next) => { saved = next; }, getSetting: async () => saved, logApproval: async () => {} };
+  await access.setPublic(repo, false, false, true);
+  const state = await access.settings(repo);
+  assert.equal(state.public, false);
+  assert.equal(state.catalogPublic, true);
+  await access.setPublic(repo, false, false);
+  assert.equal((await access.settings(repo)).catalogPublic, false);
+  await assert.rejects(access.setPublic(repo, true, false), /Confirm/);
+});

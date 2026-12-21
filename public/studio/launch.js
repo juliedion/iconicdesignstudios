@@ -42,25 +42,26 @@
     let state;
     let ADMIN = "https://admin.shopify.com";
     try { const result = await api("/storefront"); state = result.storefront; ADMIN = result.admin || ADMIN; } catch (error) { return h("p", { class: "warn", text: `Storefront switch unavailable: ${error.message}` }); }
-    const change = async (value) => {
+    const change = async (value, catalogPublic = false) => {
       if (value && !window.confirm("Open the shop to the public? Anyone will be able to see products and pay at checkout. Make sure Shopify Payments test mode is off and the Online Store password is removed first.")) return;
-      try { await api("/storefront", { method: "PUT", body: JSON.stringify({ public: value, confirm: value }) }); toast(value ? "The shop is open to the public." : "The shop is back to private preview."); reload(); }
+      try { await api("/storefront", { method: "PUT", body: JSON.stringify({ public: value, confirm: value, catalogPublic }) }); toast(value ? "The shop is open to the public." : catalogPublic ? "The public catalog is live. Purchasing is off." : "The shop is back to private preview."); reload(); }
       catch (error) { toast(error.message, true); }
     };
     return h("section", { class: "panel-card stack" },
-      h("div", { class: "row" }, h("h3", { text: "Storefront" }), h("span", { class: `chip${state.public ? "" : " off"}`, text: state.public ? "Open to the public" : "Private preview · public purchasing off" })),
+      h("div", { class: "row" }, h("h3", { text: "Storefront" }), h("span", { class: `chip${state.public ? "" : " off"}`, text: state.public ? "Open to the public" : state.catalogPublic ? "Public catalog · purchasing off" : "Private preview · public purchasing off" })),
       h("p", { class: "small", text: state.public
         ? "Everyone can browse www.iconicdesignshoppe.com, add to the bag and check out."
-        : "Shoppers see an “opening soon” shop with no products, bag or checkout. While you're signed in to the Studio in this browser, you see the full shop and can test checkout." }),
+        : state.catalogPublic ? "Shoppers can browse products and prices, but only you can test the bag and checkout while signed in." : "Shoppers see an “opening soon” shop with no products, bag or checkout. While you're signed in to the Studio in this browser, you see the full shop and can test checkout." }),
       state.public ? null : h("div", { class: "stack" },
         h("p", { class: "small", text: "Before you open, in Shopify:" }),
         h("ol", { class: "small" },
           h("li", {}, "Turn Shopify Payments test mode off. ", h("a", { href: `${ADMIN}/settings/payments/shopify-payments`, target: "_blank", rel: "noopener", text: "Payments ↗" })),
           h("li", {}, "Add your store address, then turn off the Online Store password. Shopify sends every checkout through that password page until it's off. ", h("a", { href: `${ADMIN}/settings/general`, target: "_blank", rel: "noopener", text: "General ↗" }), " · ", h("a", { href: `${ADMIN}/online_store/preferences`, target: "_blank", rel: "noopener", text: "Preferences ↗" })))),
       state.changedAt ? h("p", { class: "hint", text: `Last changed ${S.when(state.changedAt)}.` }) : null,
-      h("div", { class: "row" }, state.public
+      h("div", { class: "row" }, (state.public || state.catalogPublic)
         ? h("button", { class: "btn", type: "button", text: "Return to private preview", onclick: () => change(false) })
-        : h("button", { class: "btn btn-primary", type: "button", text: "Open the shop to the public…", onclick: () => change(true) }),
+        : h("button", { class: "btn btn-primary", type: "button", text: "Publish catalog only", onclick: () => change(false, true) }),
+        state.public ? null : h("button", { class: "btn", type: "button", text: "Open the shop to the public…", onclick: () => change(true) }),
         h("a", { class: "btn", href: "/", target: "_blank", rel: "noopener", text: "View the storefront ↗" })));
   }
 

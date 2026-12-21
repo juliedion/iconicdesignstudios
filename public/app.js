@@ -26,7 +26,9 @@ syncCanonicalUrl();
 let isShopifyConfigured = false;
 // "open": everyone can shop. "preview": only the signed-in owner sees the shop (public purchasing is off).
 // "closed": shoppers see an opening-soon page; the server refuses catalog and cart requests.
+// "catalog": the public can browse, but cannot add items to a cart or check out.
 let shopMode = "closed";
+const canPurchase = () => shopMode === "open" || shopMode === "preview";
 const state = {
   products: [],
   collections: [],
@@ -635,7 +637,7 @@ function productStructuredData(product) {
       lowPrice: product.price.toFixed(2),
       highPrice: product.maxPrice.toFixed(2),
       offerCount: product.variants.length || 1,
-      availability: product.available === false ? "https://schema.org/OutOfStock" : "https://schema.org/InStock"
+      availability: !canPurchase() || product.available === false ? "https://schema.org/OutOfStock" : "https://schema.org/InStock"
     }
   };
 }
@@ -676,7 +678,8 @@ function openProduct(productId, updateHistory = true) {
   if (firstAvailable >= 0) select.value = String(firstAvailable);
   if (options.length > 1) showSelectedVariant();
   document.querySelector("#dialog-add").disabled = product.available === false || firstAvailable < 0;
-  document.querySelector("#dialog-add").hidden = false;
+  document.querySelector("#dialog-add").hidden = !canPurchase();
+  document.querySelector("#catalog-note").hidden = canPurchase();
   setPageMeta({
     title: product.seoTitle || `${product.title} — ${SITE_NAME}`,
     description: (product.seoDescription || product.description || "").slice(0, 300),
@@ -684,7 +687,7 @@ function openProduct(productId, updateHistory = true) {
   });
   setStructuredData("product", productStructuredData(product));
   if (!elements.dialog.open) elements.dialog.showModal();
-  attachPersonalization(product);
+  if (canPurchase()) attachPersonalization(product);
 }
 
 // Personalization (off for customers until approved): the script is only loaded when the server says it's on,
@@ -789,6 +792,7 @@ function renderCart() {
 }
 
 function setCartOpen(open) {
+  if (open && !canPurchase()) return;
   elements.overlay.hidden = !open;
   elements.drawer.classList.toggle("is-open", open);
   elements.overlay.classList.toggle("is-visible", open);
@@ -807,6 +811,7 @@ function showToast(message) {
 }
 
 async function addToCart() {
+  if (!canPurchase()) return;
   const product = state.activeProduct;
   if (!product) return;
   const variant = product.variants[Number(document.querySelector("#variant-select").value)] || product.variants[0];
@@ -856,7 +861,7 @@ async function removeFromCart(index) {
 }
 
 function checkout() {
-  if (!isShopifyConfigured || shopMode === "closed") {
+  if (!isShopifyConfigured || !canPurchase()) {
     showToast("Checkout opens soon.");
     return;
   }
@@ -979,6 +984,9 @@ function applyShopMode(mode) {
   shopMode = mode;
   document.body.classList.toggle("shop-closed", mode === "closed");
   document.body.classList.toggle("shop-preview", mode === "preview");
+  document.body.classList.toggle("shop-catalog", mode === "catalog");
+  document.querySelector("#catalog-banner").hidden = mode !== "catalog";
+  document.querySelector("#open-cart").hidden = !canPurchase();
   document.querySelector("#preview-banner").hidden = mode !== "preview";
 }
 
@@ -1012,7 +1020,7 @@ async function initialize() {
     state.collections = catalog.collections;
     state.products = catalog.products.map(normalizeShopifyProduct).filter((product) => product.image);
     state.lists = buildLists();
-    await loadShopifyCart();
+    if (canPurchase()) await loadShopifyCart();
   } catch (error) {
     console.error("Shopify catalog failed to load:", error);
     state.products = [];

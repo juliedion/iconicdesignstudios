@@ -296,7 +296,7 @@ async function handleApi(request, response, url, env, fetchImpl) {
 
   if (request.method === "GET" && url.pathname === "/api/sitemap") {
     // Products are listed only once the shop is open to the public.
-    const open = (await storefrontAccess.access({ headers: {} }, env)).open;
+    const open = (await storefrontAccess.access({ headers: {} }, env)).catalogPublic;
     const urls = ["/", ...POLICY_PATHS].map((loc) => ({ loc }));
     if (open) {
       urls.splice(1, 0, { loc: "/collections/all" });
@@ -316,7 +316,7 @@ async function handleApi(request, response, url, env, fetchImpl) {
   // Until the owner opens the shop, products and the bag exist only for the signed-in owner (private preview).
   const isShopRoute = url.pathname === "/api/catalog" || url.pathname === "/api/cart";
   const shop = isShopRoute ? await storefrontAccess.access(request, env) : null;
-  if (shop && !shop.allowed) {
+  if (shop && !shop.allowed && !(url.pathname === "/api/catalog" && request.method === "GET" && shop.catalogPublic)) {
     if (url.pathname === "/api/catalog" && request.method === "GET") {
       const none = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
       return sendJson(response, 200, { closed: true, products: none, collections: none });

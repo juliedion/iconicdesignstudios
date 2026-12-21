@@ -270,6 +270,7 @@ body.collection-shirts ul.assurance { display: flex !important; }
 
 /* Launch modes: private preview banner, opening-soon page */
 .preview-banner { background: var(--blush); color: #8A0A4C; text-align: center; font-family: var(--label); font-weight: 600; font-size: 12px; letter-spacing: .08em; padding: 9px 16px; }
+body.shop-catalog .bag-button, body.shop-catalog .dialog-add { display: none !important; }
 .closed-only { display: none !important; }
 body.shop-closed .closed-only { display: block !important; }
 body.shop-closed .hero-actions .closed-only { display: inline-flex !important; }

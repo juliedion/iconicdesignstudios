@@ -264,7 +264,7 @@ async function handleAutomationApi({ request, route, url, env, fetchImpl, db, re
   }
   if (route === "/storefront" && method === "PUT") {
     const body = await readJson(request);
-    await send(response, 200, { storefront: await require("./storefront-access").setPublic(repo, body.public, body.confirm) });
+    await send(response, 200, { storefront: await require("./storefront-access").setPublic(repo, body.public, body.confirm, body.catalogPublic) });
     return true;
   }
   const launchTask = route.match(/^\/launch\/tasks\/([a-z0-9_-]+)$/);

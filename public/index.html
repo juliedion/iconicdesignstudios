@@ -32,6 +32,7 @@
   <body>
     <a class="skip-link" href="#shop">Skip to products</a>
     <div class="announcement">Made to order · Free standard US shipping</div>
+    <div class="preview-banner" id="catalog-banner" role="status" hidden>Explore the Iconic Collection · Online ordering opens soon.</div>
     <div class="preview-banner" id="preview-banner" role="status" hidden>Private preview · Only you can see the shop and check out while you're signed in to the Studio. Public purchasing is off.</div>
 
     <header class="site-header">
@@ -55,7 +56,7 @@
             <span class="sr-only">Search products</span>
             <input id="search-input" type="search" placeholder="Search" autocomplete="off" />
           </label>
-          <button class="bag-button" id="open-cart" type="button" aria-label="Open shopping bag">Bag · <span id="cart-count">0</span></button>
+          <button class="bag-button" id="open-cart" type="button" hidden aria-label="Open shopping bag">Bag · <span id="cart-count">0</span></button>
         </div>
       </div>
     </header>
@@ -309,7 +310,8 @@
         <label class="variant-label" id="variant-label" for="variant-select">Choose an option</label>
         <select id="variant-select"></select>
         <div id="personalize-mount" class="personalize-mount"></div>
-        <button class="button button-navy dialog-add" id="dialog-add" type="button">Add to bag</button>
+        <button class="button button-navy dialog-add" id="dialog-add" type="button" hidden>Add to bag</button>
+        <p id="catalog-note" hidden>Online ordering opens soon.</p>
         <p class="dialog-shipping">Made to order · Free standard US shipping · <a href="/policies/refund-policy">Final sale</a></p>
       </div>
     </dialog>
