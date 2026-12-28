@@ -196,6 +196,12 @@ function cleanArea(a, index) {
       w: num(a?.box?.w, 0.02, 1, 0.4), h: num(a?.box?.h, 0.02, 1, 0.3)
     },
     ...(photoQuad ? {photoQuad, photoMockupId} : {}),
+    ...(a?.letterSpacing != null ? {letterSpacing: num(a.letterSpacing,-.15,.4,0)} : {}),
+    ...(["classic","straight","stacked","diamond","circle","oval"].includes(a?.monogramStyle) ? {monogramStyle:a.monogramStyle} : {}),
+    ...(a?.ornaments && typeof a.ornaments==="object" ? {ornaments:{
+      ...Object.fromEntries(["top","bottom","left","right"].map(side=>[side,["line","double","swash","swirl","flourish"].includes(a.ornaments[side])?a.ornaments[side]:"none"])),
+      size:num(a.ornaments.size,.5,1.25,1),weight:num(a.ornaments.weight,.5,2,1)
+    }} : {}),
     allowTransform: a?.allowTransform === true,
     defaults: { font: FONTS.includes(a?.defaults?.font) ? a.defaults.font : "Montserrat", color: hex(a?.defaults?.color) || "#1B3F66" }
   };
