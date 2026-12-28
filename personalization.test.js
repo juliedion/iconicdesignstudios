@@ -621,7 +621,7 @@ test("monogram styles produce distinct layouts, including shorter samples and le
   const R=context.window.IconicPersonalize;
   function trace(area,letters){
     const calls=[],stack=[];
-    const ctx={font:"",textAlign:"center",measureText(t){return {width:t.length*Number(this.font.match(/([0-9.]+)px/)?.[1]||100)*.6}},save(){stack.push({font:this.font,textAlign:this.textAlign});},restore(){Object.assign(this,stack.pop());},translate(...v){calls.push(["translate",...v]);},rotate(){},beginPath(){},moveTo(...v){calls.push(["M",...v]);},lineTo(...v){calls.push(["L",...v]);},bezierCurveTo(...v){calls.push(["C",...v]);},ellipse(...v){calls.push(["frame",...v]);},stroke(){calls.push(["stroke",this.lineWidth]);},fillText(t,x,y){calls.push([t,x,y,this.font,this.textAlign]);}};
+    const ctx={font:"",textAlign:"center",measureText(t){return {width:t.length*Number(this.font.match(/([0-9.]+)px/)?.[1]||100)*.6}},save(){stack.push({font:this.font,textAlign:this.textAlign});},restore(){Object.assign(this,stack.pop());},translate(...v){calls.push(["translate",...v]);},rotate(){},beginPath(){},closePath(){calls.push(["Z"]);},fill(rule){calls.push(["fill",rule]);},moveTo(...v){calls.push(["M",...v]);},lineTo(...v){calls.push(["L",...v]);},bezierCurveTo(...v){calls.push(["C",...v]);},ellipse(...v){calls.push(["frame",...v]);},stroke(){calls.push(["stroke",this.lineWidth]);},fillText(t,x,y){calls.push([t,x,y,this.font,this.textAlign]);}};
     R.drawArtwork(ctx,area,[{field:{type:"monogram"},value:letters}],[],"Georgia","#102941","700",300,200);
     return JSON.stringify(calls);
   }
@@ -672,7 +672,7 @@ test("expanded monogram presets persist, and vector alphabet works for all A–Z
     assert.equal(area.monogramStyle,monogramStyle);
   }
   let strokes=0;
-  const ctx={save(){},restore(){},translate(){},beginPath(){},moveTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},lineTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},stroke(){strokes++;},fillText(){throw Error("Expected vector glyph");}};
+  const ctx={save(){},restore(){},translate(){},beginPath(){},closePath(){},fill(){strokes++;},moveTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},lineTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},stroke(){strokes++;},fillText(){throw Error("Expected vector glyph");}};
   for(const style of R.GEOMETRIC_MONOGRAMS)for(const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"){
     strokes=0;R.drawArtwork(ctx,{layout:"monogram",monogramStyle:style},[{field:{type:"monogram"},value:letter}],[],"Georgia","#123456","700",300,200);assert.ok(strokes>0);
   }
