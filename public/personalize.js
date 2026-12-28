@@ -100,19 +100,65 @@
     return { texts, pictures };
   }
 
-  function fitFont(ctx, text, family, maxWidth, maxSize, weight) {
+  const MONOGRAM_STYLES = [["classic","Classic — large center"],["straight","Straight — equal initials"],["stacked","Stacked — two small, one large"],["diamond","Diamond — raised center"],["circle","Circle frame"],["oval","Oval frame"]];
+  const ORNAMENT_STYLES = [["none","None"],["line","Single line"],["double","Double line"],["swash","Elegant swash"],["swirl","Double swirl"],["flourish","Ornate flourish"]];
+  const bound = (n,min,max,fallback=0) => Number.isFinite(Number(n)) ? Math.max(min,Math.min(max,Number(n))) : fallback;
+  const trackingFor = area => bound(area.letterSpacing,-.15,.4);
+  function trackedMetrics(ctx,text,size,tracking) {
+    const chars = typeof Intl.Segmenter === "function" ? Array.from(new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(text),x=>x.segment) : Array.from(text);
+    const widths = chars.map(c=>ctx.measureText(c).width);
+    const gap = widths.length ? Math.max(-.7*Math.min(...widths),size*tracking) : 0;
+    return {chars,widths,gap,width:tracking ? widths.reduce((a,b)=>a+b,0)+gap*Math.max(0,chars.length-1) : ctx.measureText(text).width};
+  }
+  function drawTracked(ctx,text,x,y,size,tracking) {
+    if (!tracking) {ctx.fillText(text,x,y);return;}
+    const m=trackedMetrics(ctx,text,size,tracking);
+    ctx.save();ctx.textAlign="left";let left=x-m.width/2;
+    m.chars.forEach((c,i)=>{ctx.fillText(c,left,y);left+=m.widths[i]+m.gap;});ctx.restore();
+  }
+  const ORNAMENT_PATHS = {
+    line: [[["M",-.48,0],["L",.48,0]]],
+    double: [[["M",-.48,-.13],["L",.48,-.13]],[["M",-.48,.13],["L",.48,.13]]],
+    swash: [[["M",-.48,.12],["C",-.32,-.4,-.13,-.28,.03,.02],["C",.20,.35,.39,.29,.48,-.12]]],
+    swirl: [[["M",-.49,0],["C",-.40,-.40,-.12,-.38,-.14,.02],["C",-.16,.29,-.38,.19,-.30,.02],["C",-.22,-.13,-.07,.13,0,0],["C",.07,-.13,.22,.13,.30,-.02],["C",.38,-.19,.16,-.29,.14,-.02],["C",.12,.38,.40,.40,.49,0]]],
+    flourish: [[["M",-.48,.13],["C",-.35,-.31,-.20,.35,0,-.2],["C",.20,.35,.35,-.31,.48,.13]],[["M",-.37,-.13],["C",-.22,-.43,-.08,-.36,0,-.06],["C",.08,-.36,.22,-.43,.37,-.13]],[["M",-.11,.17],["C",-.06,.32,.06,.32,.11,.17]]]
+  };
+  function ornamentGeometry(area,W,H) {
+    const o=area.ornaments||{}, min=Math.min(W,H),size=bound(o.size,.5,1.25,1),weight=bound(o.weight,.5,2,1);
+    const band=min*.16*size, inset={top:0,bottom:0,left:0,right:0}, items=[];
+    for(const side of Object.keys(inset)) if(Object.hasOwn(ORNAMENT_PATHS,o[side]))inset[side]=band;
+    for(const side of Object.keys(inset)) {
+      if(!inset[side])continue;
+      const vertical=side==="left"||side==="right";
+      const span=Math.max(1,(vertical?H-inset.top-inset.bottom:W-inset.left-inset.right)*.88);
+      const cx=vertical?(side==="left"?band/2:W-band/2):(inset.left+(W-inset.left-inset.right)/2);
+      const cy=vertical?(inset.top+(H-inset.top-inset.bottom)/2):(side==="top"?band/2:H-band/2);
+      const paths=ORNAMENT_PATHS[o[side]].map(path=>path.map(([cmd,...coords])=>{
+        const points=[];for(let i=0;i<coords.length;i+=2){const x=coords[i]*span,y=coords[i+1]*band;
+          points.push(vertical?cx+(side==="left"?y:-y):cx+x,vertical?cy+x:cy+(side==="bottom"?-y:y));}
+        return [cmd,...points];
+      }));
+      items.push({paths,lineWidth:Math.max(.2,min*.008*weight)});
+    }
+    return {items,inset,width:W-inset.left-inset.right,height:H-inset.top-inset.bottom};
+  }
+  function drawOrnaments(ctx,g,color) {
+    ctx.save();ctx.strokeStyle=color;ctx.lineCap="round";ctx.lineJoin="round";
+    for(const item of g.items){ctx.lineWidth=item.lineWidth;for(const path of item.paths){ctx.beginPath();for(const [cmd,...v] of path)ctx[cmd==="M"?"moveTo":cmd==="L"?"lineTo":"bezierCurveTo"](...v);ctx.stroke();}}
+    ctx.restore();
+  }
+  function fitFont(ctx, text, family, maxWidth, maxSize, weight, tracking=0) {
     let size = maxSize;
     ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
-    const w = ctx.measureText(text).width;
+    const w = trackedMetrics(ctx,text,size,tracking).width;
     if (w > maxWidth) size = Math.max(6, Math.floor(size * (maxWidth / w)));
     ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
     return size;
   }
-  function drawArc(ctx, text, cx, cy, radius, size, family, weight) {
+  function drawArc(ctx, text, cx, cy, radius, size, family, weight, tracking=0) {
     ctx.font = `${weight} ${size}px "${family}", Georgia, serif`;
-    const chars = [...text];
-    const widths = chars.map((c) => ctx.measureText(c).width);
-    const total = widths.reduce((a, b) => a + b, 0) + size * 0.04 * (chars.length - 1);
+    const {chars,widths,gap}=trackedMetrics(ctx,text,size,.04+tracking);
+    const total = widths.reduce((a,b)=>a+b,0)+gap*Math.max(0,chars.length-1);
     let angle = -total / radius / 2 - Math.PI / 2;
     for (let i = 0; i < chars.length; i += 1) {
       const a = angle + widths[i] / 2 / radius;
@@ -121,13 +167,104 @@
       ctx.rotate(a + Math.PI / 2);
       ctx.fillText(chars[i], 0, 0);
       ctx.restore();
-      angle += (widths[i] + size * 0.04) / radius;
+      angle += (widths[i] + gap) / radius;
     }
   }
   function drawContain(ctx, image, x, y, w, h) {
     const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height;
     const k = Math.min(w / iw, h / ih);
     ctx.drawImage(image, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+  }
+
+  function drawArtwork(ctx,area,texts,pictures,font,color,weight,fullW,fullH) {
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tracking=trackingFor(area);
+    const geometry=ornamentGeometry(area,fullW,fullH);
+    if(texts.length||pictures.length)drawOrnaments(ctx,geometry,color);
+    ctx.translate(geometry.inset.left,geometry.inset.top);
+    let W=geometry.width,H=geometry.height;
+    const pad = Math.min(W, H) * 0.04;
+    const lines = texts.flatMap((t) => t.value.split("\n").map((line) => ({ ...t, value: line })));
+    if (area.layout === "monogram" && lines.length) {
+      const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
+      const letters = [...m.value.replace(/\s/g, "")];
+      const style=MONOGRAM_STYLES.some(([id])=>id===area.monogramStyle)?area.monogramStyle:"classic";
+      if (style==="circle"||style==="oval") {
+        const rx=(style==="circle"?Math.min(W,H):W)*.46,ry=(style==="circle"?Math.min(W,H):H)*.46;
+        ctx.save();ctx.strokeStyle=color;ctx.lineWidth=Math.min(W,H)*.012;ctx.beginPath();
+        ctx.ellipse(W/2,H/2,rx,ry,0,0,Math.PI*2);ctx.stroke();ctx.restore();
+        ctx.translate(W/2-rx*.79,H/2-ry*.65);W=rx*1.58;H=ry*1.30;
+      }
+      if (letters.length===3 && style==="stacked") {
+        const small=H*.37;
+        const first=fitFont(ctx,letters[0],font,W*.38,small,weight,tracking);
+        drawTracked(ctx,letters[0],W*.23,H*.26,first,tracking);
+        const third=fitFont(ctx,letters[2],font,W*.38,small,weight,tracking);
+        drawTracked(ctx,letters[2],W*.23,H*.74,third,tracking);
+        const center=fitFont(ctx,letters[1],font,W*.52,H*.87,weight,tracking);
+        drawTracked(ctx,letters[1],W*(.72+tracking*.16),H/2,center,tracking);
+      } else if (letters.length === 3 && style!=="straight") {
+        // Classic three-letter monogram: larger center letter, measured so letters never overlap and always fit.
+        const measure = (text, size) => { ctx.font = `${weight} ${size}px "${font}", Georgia, serif`; return ctx.measureText(text).width; };
+        let big = H * (style==="diamond"?.65:.82);
+        const layout = (b) => { const sm = b * 0.66; const gap = b * Math.max(-.09,.06+tracking); const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
+        let m = layout(big);
+        if (m.total > W - pad * 2) { big *= (W - pad * 2) / m.total; m = layout(big); }
+        const left = W / 2 - m.total / 2;
+        ctx.textAlign = "left";
+        ctx.font = `${weight} ${m.sm}px "${font}", Georgia, serif`;
+        ctx.fillText(letters[0], left, H * (style==="diamond"?.64:.5));
+        ctx.fillText(letters[2], left + m.wl + m.gap + m.wm + m.gap, H * (style==="diamond"?.64:.5));
+        ctx.font = `${weight} ${big}px "${font}", Georgia, serif`;
+        ctx.fillText(letters[1], left + m.wl + m.gap, H * (style==="diamond"?.40:.5));
+        ctx.textAlign = "center";
+      } else {
+        const size=fitFont(ctx, letters.join(""), font, Math.max(1,W - pad * 2), H * 0.8, weight,tracking);
+        drawTracked(ctx,letters.join(""),W/2,H/2,size,tracking);
+      }
+    } else if (area.layout === "jersey") {
+      const number = lines.find((l) => l.field.type === "jersey_number");
+      const rest = lines.filter((l) => l !== number);
+      const nameH = rest.length ? H * 0.22 : 0;
+      rest.forEach((l, i) => {
+        const size = fitFont(ctx, l.value, font, W * 0.9, nameH * 0.8 / rest.length, weight,tracking);
+        if (i === 0 && l.value.length > 3) drawArc(ctx, l.value, W / 2, H * 1.6, H * 1.6 - nameH * 0.55, size, font, weight,tracking);
+        else drawTracked(ctx,l.value,W/2,nameH*(i+.5)/rest.length,size,tracking);
+      });
+      if (number) {
+        const size=fitFont(ctx, number.value, font, W * 0.86, (H - nameH) * 0.92, weight,tracking);
+        drawTracked(ctx,number.value,W/2,nameH+(H-nameH)/2,size,tracking);
+      }
+    } else {
+      const photoShare = pictures.length ? (lines.length ? 0.72 : 1) : 0;
+      const top = pad;
+      if (pictures.length) {
+        const ph = (H - pad * 2) * photoShare;
+        const each = (W - pad * 2) / pictures.length;
+        pictures.forEach((p, i) => drawContain(ctx, p.image, pad + i * each, top, each, ph - (lines.length ? pad : 0)));
+      }
+      if (lines.length) {
+        const y0 = pictures.length ? top + (H - pad * 2) * photoShare : pad;
+        const avail = H - pad - y0;
+        const arcFirst = area.layout === "arc" && !pictures.length && lines[0].value.length > 2;
+        const lineH = avail / (lines.length + (arcFirst ? 0.6 : 0));
+        let y = y0;
+        lines.forEach((l, i) => {
+          const share = i === 0 && lines.length > 1 ? 1.25 : 0.9;
+          if (i === 0 && arcFirst) {
+            const size = fitFont(ctx, l.value, font, W * 0.78, lineH * 1.2, weight,tracking);
+            drawArc(ctx, l.value, W / 2, y + W * 0.9, W * 0.9 - size * 0.6, size, font, weight,tracking);
+            y += lineH * 1.6;
+            return;
+          }
+          const size=fitFont(ctx, l.value, font, W - pad * 2, lineH * 0.78 * share, weight,tracking);
+          drawTracked(ctx,l.value,W/2,y+lineH/2,size,tracking);
+          y += lineH;
+        });
+      }
+    }
   }
 
   // Renders one area to a transparent canvas at `pxPerInch` (preview: small; production: the area's DPI).
@@ -148,74 +285,7 @@
       ctx.scale(layout.scale || 1, layout.scale || 1);
       ctx.translate(-W / 2, -H / 2);
     }
-    ctx.fillStyle = color;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const pad = Math.min(W, H) * 0.04;
-    const lines = texts.flatMap((t) => t.value.split("\n").map((line) => ({ ...t, value: line })));
-    if (area.layout === "monogram" && lines.length) {
-      const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
-      const letters = [...m.value.replace(/\s/g, "")];
-      if (letters.length === 3) {
-        // Classic three-letter monogram: larger center letter, measured so letters never overlap and always fit.
-        const measure = (text, size) => { ctx.font = `${weight} ${size}px "${font}", Georgia, serif`; return ctx.measureText(text).width; };
-        let big = H * 0.82;
-        const layout = (b) => { const sm = b * 0.66; const gap = b * 0.06; const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
-        let m = layout(big);
-        if (m.total > W - pad * 2) { big *= (W - pad * 2) / m.total; m = layout(big); }
-        const left = W / 2 - m.total / 2;
-        ctx.textAlign = "left";
-        ctx.font = `${weight} ${m.sm}px "${font}", Georgia, serif`;
-        ctx.fillText(letters[0], left, H / 2);
-        ctx.fillText(letters[2], left + m.wl + m.gap + m.wm + m.gap, H / 2);
-        ctx.font = `${weight} ${big}px "${font}", Georgia, serif`;
-        ctx.fillText(letters[1], left + m.wl + m.gap, H / 2);
-        ctx.textAlign = "center";
-      } else {
-        fitFont(ctx, letters.join(""), font, W - pad * 2, H * 0.8, weight);
-        ctx.fillText(letters.join(""), W / 2, H / 2);
-      }
-    } else if (area.layout === "jersey") {
-      const number = lines.find((l) => l.field.type === "jersey_number");
-      const rest = lines.filter((l) => l !== number);
-      const nameH = rest.length ? H * 0.22 : 0;
-      rest.forEach((l, i) => {
-        const size = fitFont(ctx, l.value, font, W * 0.9, nameH * 0.8 / rest.length, weight);
-        if (i === 0 && l.value.length > 3) drawArc(ctx, l.value, W / 2, H * 1.6, H * 1.6 - nameH * 0.55, size, font, weight);
-        else ctx.fillText(l.value, W / 2, nameH * (i + 0.5) / rest.length);
-      });
-      if (number) {
-        fitFont(ctx, number.value, font, W * 0.86, (H - nameH) * 0.92, weight);
-        ctx.fillText(number.value, W / 2, nameH + (H - nameH) / 2);
-      }
-    } else {
-      const photoShare = pictures.length ? (lines.length ? 0.72 : 1) : 0;
-      const top = pad;
-      if (pictures.length) {
-        const ph = (H - pad * 2) * photoShare;
-        const each = (W - pad * 2) / pictures.length;
-        pictures.forEach((p, i) => drawContain(ctx, p.image, pad + i * each, top, each, ph - (lines.length ? pad : 0)));
-      }
-      if (lines.length) {
-        const y0 = pictures.length ? top + (H - pad * 2) * photoShare : pad;
-        const avail = H - pad - y0;
-        const arcFirst = area.layout === "arc" && !pictures.length && lines[0].value.length > 2;
-        const lineH = avail / (lines.length + (arcFirst ? 0.6 : 0));
-        let y = y0;
-        lines.forEach((l, i) => {
-          const share = i === 0 && lines.length > 1 ? 1.25 : 0.9;
-          if (i === 0 && arcFirst) {
-            const size = fitFont(ctx, l.value, font, W * 0.78, lineH * 1.2, weight);
-            drawArc(ctx, l.value, W / 2, y + W * 0.9, W * 0.9 - size * 0.6, size, font, weight);
-            y += lineH * 1.6;
-            return;
-          }
-          fitFont(ctx, l.value, font, W - pad * 2, lineH * 0.78 * share, weight);
-          ctx.fillText(l.value, W / 2, y + lineH / 2);
-          y += lineH;
-        });
-      }
-    }
+    drawArtwork(ctx,area,texts,pictures,font,color,weight,W,H);
     ctx.restore();
     if (guides) {
       ctx.save();
@@ -324,10 +394,26 @@
     if (hasPicture || !texts.length) return null;
     const { font, color } = styleFor(template, area, values);
     const W = area.widthIn * 96, H = area.heightIn * 96;
-    const lines = texts.flatMap((t) => t.value.split("\n"));
-    const lh = H / (lines.length + 0.5);
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-    const body = lines.map((line, i) => `<text x="${W / 2}" y="${(lh * (i + 0.75)).toFixed(1)}" font-family="${esc(font)}" font-weight="${FONT_WEIGHTS[font] || 700}" font-size="${(lh * 0.7).toFixed(1)}" fill="${color}" text-anchor="middle" textLength="${Math.min(W * 0.92, line.length * lh * 0.62).toFixed(1)}" lengthAdjust="spacingAndGlyphs">${esc(line)}</text>`).join("\n  ");
+    // Record the same measured drawing operations used for the canvas. Text remains editable.
+    const measure=document.createElement("canvas").getContext("2d"), elements=[], stack=[];
+    let state={font:"",textAlign:"center",fillStyle:color,strokeStyle:color,lineWidth:1,lineCap:"round",lineJoin:"round",transform:""},path="";
+    const transform=()=>state.transform?' transform="'+state.transform.trim()+'"':"";
+    const ctx={
+      save(){stack.push({...state});},restore(){state=stack.pop();},
+      translate(x,y){state.transform+=" translate("+x+" "+y+")";},
+      rotate(a){state.transform+=" rotate("+(a*180/Math.PI)+")";},
+      measureText(t){measure.font=state.font;return measure.measureText(t);},
+      fillText(t,x,y){const size=state.font.match(/([\\d.]+)px/)?.[1]||12;
+        elements.push('<text x="'+x+'" y="'+y+'" font-family="'+esc(font)+'" font-weight="'+(FONT_WEIGHTS[font]||700)+'" font-size="'+size+'" fill="'+esc(state.fillStyle)+'" text-anchor="'+(state.textAlign==="left"?"start":"middle")+'" dominant-baseline="central"'+transform()+'>'+esc(t)+'</text>');},
+      beginPath(){path="";},moveTo(x,y){path+="M"+x+" "+y+" ";},lineTo(x,y){path+="L"+x+" "+y+" ";},
+      bezierCurveTo(...p){path+="C"+p.join(" ")+" ";},
+      ellipse(x,y,rx,ry){path+="M"+(x-rx)+" "+y+" A"+rx+" "+ry+" 0 1 0 "+(x+rx)+" "+y+" A"+rx+" "+ry+" 0 1 0 "+(x-rx)+" "+y+" Z";},
+      stroke(){elements.push('<path d="'+path+'" fill="none" stroke="'+esc(state.strokeStyle)+'" stroke-width="'+state.lineWidth+'" stroke-linecap="'+state.lineCap+'" stroke-linejoin="'+state.lineJoin+'"'+transform()+'/>');}
+    };
+    for(const key of ["font","textAlign","textBaseline","fillStyle","strokeStyle","lineWidth","lineCap","lineJoin"])Object.defineProperty(ctx,key,{get:()=>state[key],set:v=>{state[key]=v;}});
+    drawArtwork(ctx,area,texts,[],font,color,FONT_WEIGHTS[font]||"700",W,H);
+    const body=elements.join("\n  ");
     const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${area.widthIn}in" height="${area.heightIn}in" viewBox="0 0 ${W} ${H}">\n  <title>${esc(area.label)}</title>\n  ${body}\n</svg>\n`;
     return new Blob([svg], { type: "image/svg+xml" });
   }
@@ -835,5 +921,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, MONOGRAM_STYLES, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
 })();
