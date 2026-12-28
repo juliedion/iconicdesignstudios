@@ -684,3 +684,12 @@ canvas, video, svg { max-width: 100%; }
 .pz-quick-grid input[type=range] { width:100%; min-width:0; }
 @media (max-width:1100px) { .pz-product-card { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
 @media (max-width:700px) { .pz-product-card,.pz-quick-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* Perspective controls, anchored to the real image rather than its surrounding drawer. */
+.pz-perspective-art { top:0;left:0;transform-origin:0 0;object-fit:fill;border:0;z-index:2;max-width:none;max-height:none; }
+.pz-perspective-outline { position:absolute;inset:0;background:rgba(224,9,122,.075);pointer-events:none;z-index:1; }
+.pz-perspective-handle { position:absolute;z-index:3;transform:translate(-50%,-50%);touch-action:none;cursor:grab;display:grid;place-items:center;width:26px;height:26px;padding:0;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 5px #0005;background:var(--pink-deep,#c50067);color:white;font-size:11px;font-weight:700;line-height:1; }
+.pz-perspective-handle:active { cursor:grabbing; }
+.pz-perspective-handle:focus-visible { outline:3px solid #102941;outline-offset:2px; }
+
+.pz-guides-hidden .pz-perspective-outline,.pz-guides-hidden .pz-perspective-handle { visibility:hidden; }
