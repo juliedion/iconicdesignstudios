@@ -736,3 +736,32 @@ test("laptop product preview remains a separate sticky panel and scales to the t
  assert.match(css,/\.pz-quick-preview\s*\{\s*position:sticky;\s*top:0/);
  assert.match(css,/\.drawer:has\(\.pz-quick-grid\)/);
 });
+
+test("approved JDA cipher artwork uses the original traced silhouette in both preview drawing and SVG",async()=>{
+  const vm=require("node:vm"),context={window:{},Blob,document:{createElement(){return{getContext(){return{}}}}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const R=context.window.IconicPersonalize,ids=R.PREMIUM_MONOGRAMS.filter(id=>id.startsWith("cipher_"));
+  assert.equal(ids.length,5);
+  const shapes=new Set();
+  for(const monogramStyle of ids){
+    const area={id:"sample",layout:"monogram",monogramStyle,widthIn:3,heightIn:2,defaults:{font:"Georgia",color:"#123456"}};
+    const template={fields:[{id:"sample",type:"monogram",area:"sample"}]};
+    const svg=await R.svgForArea(template,area,{sample:"JDA"}).text();
+    assert.match(svg,/fill="#123456" fill-rule="evenodd"/);
+    const pathData=svg.match(/<path d="([^"]+)"/)[1];
+    assert.ok(pathData.length>1000);
+    assert.ok(!/NaN|Infinity/.test(svg));
+    assert.equal((svg.match(/<path /g)||[]).length,1);
+    shapes.add(pathData);
+    const lower=await R.svgForArea(template,area,{sample:"jda"}).text();
+    assert.equal(svg,lower);
+    const other=await R.svgForArea(template,area,{sample:"ERI"}).text();
+    assert.notEqual(other,svg);
+    assert.ok(!/NaN|Infinity/.test(other));
+    const trace=[];
+    const ctx={save(){},restore(){},translate(){},beginPath(){},closePath(){trace.push("Z");},moveTo(x,y){trace.push("M");assert.ok(x>=0&&x<=288&&y>=0&&y<=192);},lineTo(x,y){trace.push("L");assert.ok(x>=0&&x<=288&&y>=0&&y<=192);},fill(rule){assert.equal(rule,"evenodd");},stroke(){throw Error("Expected original silhouette");}};
+    R.drawArtwork(ctx,area,[{field:{type:"monogram"},value:"JDA"}],[],"Georgia","#123456","700",288,192);
+    assert.equal(trace.join(""),pathData.match(/[MLZ]/g).join(""));
+  }
+  assert.equal(shapes.size,5);
+});

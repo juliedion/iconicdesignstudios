@@ -403,13 +403,19 @@
     const category=select([["all","All styles"],...groups.map(([label])=>[label,label])],"all",{"aria-label":"Monogram collection"});
     const filterChoices=()=>{const group=groups.find(([label])=>label===category.value);choices.forEach(c=>{c.button.hidden=!!group&&!group[1].includes(c.id);});};
     category.addEventListener("change",filterChoices);
+    const approvedHint=h("p",{class:"hint",text:""});
     const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram collection",category),field("Monogram style",style),
-      h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
+      h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),approvedHint,
       h("p",{class:"hint",text:"All previews use your exact sample initials. Signature presets have professionally matched letterforms; choose your own font for the custom layouts."}));
     let previewKey="",previewVersion=0;
     async function renderStyleChoices(){
       const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
       const sample=String(p.sample||"").replace(/\s/g,"").slice(0,3).toUpperCase()||"JDA";
+      const selectedApproved=state.monogramStyle.startsWith("cipher_");
+      approvedHint.hidden=!selectedApproved&&sample==="JDA";
+      approvedHint.textContent=sample==="JDA"
+        ?"The five Bespoke Heirloom JDA designs use the original approved artwork; their built-in letter spacing is fixed."
+        :"Bespoke Heirloom uses the approved JDA artwork for those exact initials. Other initials are adaptive versions — review the actual preview before offering them.";
       const key=JSON.stringify([font,color,sample,state.letterSpacing,state.monogramStyle]);
       if(key===previewKey)return;previewKey=key;const n=++previewVersion;
       const f={id:"sample",type:"monogram",area:"sample"};
