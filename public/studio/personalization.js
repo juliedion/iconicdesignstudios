@@ -381,8 +381,12 @@
       el.addEventListener("input",()=>{const v=Number(el.value);out.textContent=display(v);apply(v);notify();});
       return field(label,h("div",{class:"stack"},el,out));
     };
-    const style=select(PZ().MONOGRAM_STYLES,state.monogramStyle,{"aria-label":"Monogram style"});
-    const choices=PZ().MONOGRAM_STYLES.map(([id,label])=>{
+    const groups=PZ().MONOGRAM_GROUPS||[["All styles",PZ().MONOGRAM_STYLES.map(([id])=>id)]];
+    const stylesById=new Map(PZ().MONOGRAM_STYLES);
+    const ordered=groups.flatMap(([label,ids])=>ids.map(id=>[id,stylesById.get(id)]));
+    const style=h("select",{"aria-label":"Monogram style"},groups.map(([label,ids])=>h("optgroup",{label},ids.map(id=>h("option",{value:id,text:stylesById.get(id)})))));
+    style.value=state.monogramStyle;
+    const choices=ordered.map(([id,label])=>{
       const canvas=h("canvas",{width:160,height:104,"aria-hidden":"true"});
       const button=h("button",{type:"button",class:"pz-style-choice","aria-label":label,"aria-pressed":String(id===state.monogramStyle)},canvas,h("span",{text:label.split(" — ")[0]}));
       button.addEventListener("click",()=>chooseStyle(id));
@@ -396,9 +400,12 @@
       notify();
     };
     style.addEventListener("change",()=>chooseStyle(style.value));
-    const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram style",style),
+    const category=select([["all","All styles"],...groups.map(([label])=>[label,label])],"all",{"aria-label":"Monogram collection"});
+    const filterChoices=()=>{const group=groups.find(([label])=>label===category.value);choices.forEach(c=>{c.button.hidden=!!group&&!group[1].includes(c.id);});};
+    category.addEventListener("change",filterChoices);
+    const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram collection",category),field("Monogram style",style),
       h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
-      h("p",{class:"hint",text:"Select a style to preview your initials. Shaped styles use fixed, filled lettering; other styles can use any listed font."}));
+      h("p",{class:"hint",text:"Select a style to preview your initials. Duets show two-letter examples; other presets support up to three letters. Shaped and engraved styles use fixed letterforms."}));
     let previewKey="",previewVersion=0;
     async function renderStyleChoices(){
       const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
@@ -410,7 +417,8 @@
         await Promise.all(choices.map(async c=>{
           const preset=c.id===state.monogramStyle?font:(PZ().MONOGRAM_FONTS?.[c.id]||font);
           const a={id:"sample",layout:"monogram",monogramStyle:c.id,widthIn:3,heightIn:2,letterSpacing:state.letterSpacing,defaults:{font:preset,color}};
-          const art=await PZ().renderArea({fields:[f]},a,{sample},{},{pxPerInch:52});
+          const previewSample=PZ().HEIRLOOM_PRESETS?.[c.id]?.duo?(sample.length>=2?sample.slice(0,2):"AC"):sample;
+          const art=await PZ().renderArea({fields:[f]},a,{sample:previewSample},{},{pxPerInch:52});
           if(n!==previewVersion)return;
           const rgb=/^#[0-9a-f]{6}$/i.test(color)?[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)):[16,41,65];
           if(c.canvas.style)c.canvas.style.background=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>155?"#283546":"#fff";
