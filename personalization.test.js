@@ -601,3 +601,16 @@ test("Phase 4 end to end: five scenarios, cart protection, order checks, proofs,
   assert.equal((await anon(`/product?id=${encodeURIComponent(sweatshirt.productGid)}`)).status, 404);
   assert.equal((await anon("/status")).data.quotes, false);
 });
+
+test("personalization typography persists and renders six monogram layouts",()=>{
+  const vm=require("node:vm"),context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const R=context.window.IconicPersonalize;
+  const area=P.cleanTemplate({name:"Custom monogram",areas:[{layout:"monogram",letterSpacing:.2,monogramStyle:"stacked",ornaments:{top:"swash",bottom:"double",left:"swirl",right:"flourish",size:1.2,weight:1.5}}]}).areas[0];
+  assert.equal(area.letterSpacing,.2);assert.equal(area.monogramStyle,"stacked");assert.equal(area.ornaments.left,"swirl");
+  const g=R.ornamentGeometry(area,300,200);assert.equal(g.items.length,4);assert.ok(g.width>0&&g.height>0);
+  const calls=[],ctx={font:"700 100px Georgia",measureText(t){return {width:t.length*Number(this.font.match(/([\\d.]+)px/)?.[1]||100)*.6}},save(){},restore(){},translate(){},rotate(){},beginPath(){},moveTo(){},lineTo(){},bezierCurveTo(){},ellipse(){},stroke(){},fillText(t,x,y){calls.push({t,x,y});}};
+  assert.ok(R.trackedMetrics(ctx,"ABC",100,.2).width>R.trackedMetrics(ctx,"ABC",100,0).width);
+  assert.ok(R.trackedMetrics(ctx,"ABC",100,-.1).width<R.trackedMetrics(ctx,"ABC",100,0).width);
+  for(const [monogramStyle] of R.MONOGRAM_STYLES){calls.length=0;R.drawArtwork(ctx,{...area,monogramStyle},[{field:{type:"monogram"},value:"ERI"}],[],"Georgia","#123456","700",300,200);assert.equal(calls.length,3);assert.ok(calls.every(c=>Number.isFinite(c.x)&&Number.isFinite(c.y)));}
+});
