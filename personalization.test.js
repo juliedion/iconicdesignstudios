@@ -21,6 +21,27 @@ const P = require("./studio/personalization");
 const CF = require("./studio/customer-files");
 const S = require("./studio/personalization-service");
 
+test("photo perspective validates convex geometry, maps exact corners and supports the expanded fonts", () => {
+  const vm=require("node:vm"), context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const {validPhotoQuad,perspectiveMatrix}=context.window.IconicPersonalize;
+  const q=[{x:.12,y:.19},{x:.74,y:.10},{x:.82,y:.65},{x:.21,y:.80}];
+  assert.equal(validPhotoQuad(q),true);
+  const matrix=perspectiveMatrix(q,800,600,360,240);
+  const project=(x,y)=>{const w=matrix[3]*x+matrix[7]*y+1;return [(matrix[0]*x+matrix[4]*y+matrix[12])/w,(matrix[1]*x+matrix[5]*y+matrix[13])/w];};
+  [[0,0],[360,0],[360,240],[0,240]].forEach(([x,y],i)=>{const p=project(x,y);assert.ok(Math.abs(p[0]-q[i].x*800)<1e-7);assert.ok(Math.abs(p[1]-q[i].y*600)<1e-7);});
+  const crossed=[q[0],q[2],q[1],q[3]];
+  assert.equal(validPhotoQuad(crossed),false);
+  assert.equal(perspectiveMatrix(crossed,800,600,360,240),null);
+  assert.throws(()=>P.cleanTemplate({name:"Invalid corners",areas:[{photoQuad:crossed}]}),/convex/);
+  assert.throws(()=>P.cleanTemplate({name:"Off photo",areas:[{photoQuad:[...q.slice(0,3),{x:-.1,y:.8}]}]}),/inside/);
+  const t=P.cleanTemplate({name:"Perspective",areas:[{photoQuad:q,photoMockupId:"42",defaults:{font:"Libre Caslon Display"}}]});
+  assert.deepEqual(t.areas[0].photoQuad,q);
+  assert.equal(t.areas[0].photoMockupId,"42");
+  assert.equal(t.areas[0].defaults.font,"Libre Caslon Display");
+  assert.ok(P.FONTS.length>=50);
+});
+
 // ---------- helpers ----------
 function crc32(buf) {
   let c = 0xffffffff;
@@ -284,13 +305,15 @@ test("Phase 4 end to end: five scenarios, cart protection, order checks, proofs,
   assert.equal(setup.capability.status,"unverified");
   assert.equal(setup.enabled,false);
   assert.deepEqual(setup.product.mockups,[]);
-  const quick = (await studio("/personalization/templates",{method:"POST",body:JSON.stringify({name:"Patterned tote — personalization",areas:[{id:"personalization",placement:"front",layout:"monogram",widthIn:3,heightIn:2,box:{x:.2,y:.3,w:.3,h:.2},defaults:{font:"Bodoni Moda",color:"#102941"}}],fields:[{id:"customer_value",type:"monogram",required:true,area:"personalization",maxLength:3}],pricing:{rules:[{id:"personalization",kind:"text",amount:5,basis:"per_item"}]}})})).template;
+  const quick = (await studio("/personalization/templates",{method:"POST",body:JSON.stringify({name:"Patterned tote — personalization",areas:[{id:"personalization",placement:"front",layout:"monogram",widthIn:3,heightIn:2,box:{x:.2,y:.3,w:.3,h:.2},photoQuad:[{x:.2,y:.3},{x:.5,y:.28},{x:.48,y:.5},{x:.22,y:.52}],photoMockupId:"42",defaults:{font:"Bodoni Moda",color:"#102941"}}],fields:[{id:"customer_value",type:"monogram",required:true,area:"personalization",maxLength:3}],pricing:{rules:[{id:"personalization",kind:"text",amount:5,basis:"per_item"}]}})})).template;
   await studio(`/personalization/templates/${quick.id}`,{method:"PUT",body:JSON.stringify({status:"ready"})});
   await studio(`/personalization/products/${patternedDraft.id}`,{method:"PUT",body:JSON.stringify({templateId:quick.id,enabled:false})});
   const afterSetup=await studio(`/personalization/products/${patternedDraft.id}`);
   assert.equal(afterSetup.template.id,quick.id);
   assert.equal(afterSetup.template.areas[0].defaults.font,"Bodoni Moda");
   assert.deepEqual(afterSetup.template.areas[0].box,{x:.2,y:.3,w:.3,h:.2});
+  assert.deepEqual(afterSetup.template.areas[0].photoQuad,[{x:.2,y:.3},{x:.5,y:.28},{x:.48,y:.5},{x:.22,y:.52}]);
+  assert.equal(afterSetup.template.areas[0].photoMockupId,"42");
   assert.equal(afterSetup.plan.levels.some(l=>l.amount===5),true);
   assert.deepEqual((await repo.getCustomized(patternedDraft.id)).placements,patternPlacement);
   await assert.rejects(studio(`/personalization/products/${patternedDraft.id}`,{method:"PUT",body:JSON.stringify({enabled:true})}),/Supplier personalization fulfillment is not verified/);
