@@ -170,7 +170,7 @@
 
   async function loadProduct(supplierProductId, existing = null) {
     const { product, variants } = await api(`/products/${supplierProductId}`);
-    if (cz.product?.id !== product.id) Object.assign(cz.lp, { color: null, templateByArea: {}, calibrating: null, addingPhoto: null, zoom: 1 });
+    if (cz.product?.id !== product.id) Object.assign(cz.lp, { mode: "product", color: null, templateByArea: {}, calibrating: null, addingPhoto: null, zoom: 1 });
     cz.product = product;
     cz.variants = variants;
     cz.placements = {};
@@ -197,6 +197,7 @@
     const design = cz.designsById.get(designId);
     const placement = cz.placements[cz.active];
     if (!design || !placement) return;
+    if (cz.lp.mode === "finished") cz.lp.mode = "product";
     placement.designId = designId;
     placement.printFile = null;
     if (design.kind === "pattern") {
@@ -261,7 +262,7 @@
         onTemplatesChanged: () => layout()
       }).then((controller) => { live = controller; }).catch((error) => liveBox.replaceChildren(h("p", { class: "warn", text: error.message })));
     }
-    const viewSwitch = h("div", { class: "mode-switch", role: "group", "aria-label": "Preview" }, [["product", "Product preview"], ["print", "Print area"]].map(([value, label]) =>
+    const viewSwitch = h("div", { class: "mode-switch", role: "group", "aria-label": "Preview" }, [["product", "Live placement"], ["print", "Print area"], ["finished", "Finished product"]].map(([value, label]) =>
       h("button", { type: "button", "aria-pressed": String(cz.lp.mode === value), onclick: () => { cz.lp.mode = value; layout(); } }, label)));
 
     // Drag to move artwork.
@@ -368,6 +369,10 @@
       : !canMockup ? "Save and render print files first." : "Uploads this design to your Yoycol account for real mockups (asks to confirm; no order or charge).";
 
     const hasArtwork = Object.values(cz.placements).some((p) => p.mode !== "none" && p.designId);
+    const previewBtn = h("button", { class: "btn btn-primary", type: "button", disabled: !hasArtwork, text: "Preview finished product", onclick: async () => {
+      root.inert = true;
+      try { await previewFinished(status); } finally { root.inert = false; }
+    } });
     const reviewProduct = () => { const id = cz.customizedId; S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(id), 50); };
     const next = !hasArtwork
       ? { title: "Choose artwork", detail: "Select a pattern or artwork from the library. Adjust it on the product preview.", label: "Choose artwork", action: () => { cz.panel = "artwork"; layout(); if (!stacked()) root.querySelector(".cz-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }
@@ -395,15 +400,15 @@
         record ? h("p", { class: "hint" }, "Editing saved product ", h("strong", { text: record.code }), " · ", h("span", { class: `status ${record.status}`, text: record.status.replace(/_/g, " ") }), " · changes save to this product.") : h("p", { class: "hint", text: "New product: saving creates a new draft." }),
         tabs,
         h("div", { class: "actions" }, viewSwitch),
-        productView ? liveBox : h("div", { class: "cz-canvas-wrap" }, canvas),
-        productView ? null : h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
-        controls,
+        h("div", { class: "panel-card stack" }, h("div", { class: "actions" }, previewBtn), h("p", { class: "hint", text: "See finished mockups of your placed design before approval. This saves a private draft, not a live listing." }), status),
+        cz.lp.mode === "finished" ? finishedGallery(record) : productView ? liveBox : h("div", { class: "cz-canvas-wrap" }, canvas),
+        productView || cz.lp.mode === "finished" ? null : h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
+        cz.lp.mode === "finished" ? null : controls,
         h("div", { class: "panel-card stack cz-save" },
           h("h3", { text: next.title }), h("p", { class: "hint", text: next.detail }),
           field("Product name", nameInput),
           h("div", { class: "actions" }, nextButton),
-          h("details", { class: "region" }, h("summary", { text: "Advanced save and print controls" }), h("div", { class: "actions", style: "padding:12px" }, saveBtn, renderBtn)),
-          status)),
+          h("details", { class: "region" }, h("summary", { text: "Advanced save and print controls" }), h("div", { class: "actions", style: "padding:12px" }, saveBtn, renderBtn)))),
       h("section", { class: "cz-panel stack", "data-panel": "artwork", "aria-label": "Artwork" },
         h("div", { class: "panel-card stack cz-library" }, h("h3", { text: "Artwork library" }),
           h("div", { class: "cz-art-tools" }, designSearch, designFilter), designCount, designGrid,
@@ -463,7 +468,7 @@
     }
   }
 
-  async function renderPrintFiles(statusBox) {
+  async function renderPrintFiles(statusBox, { deferLayout = false } = {}) {
     const active = Object.values(cz.placements).filter((placement) => placement.mode !== "none" && placement.designId);
     if (!active.length) { toast("Add a design to at least one print area.", true); return; }
     const saved = await saveProduct(statusBox, { quiet: true });
@@ -490,16 +495,17 @@
       cz.dirty = false;
       cz.saved = (await api("/customized")).products;
       toast(`Print files ready for ${result.product.code}`);
-      layout();
+      if (!deferLayout) layout();
+      return result.product;
     } catch (error) {
       statusBox.replaceChildren(h("p", { class: "warn", text: `${error.message} (Try Chrome on a computer: very large print files need lots of memory.)` }));
     }
   }
 
-  async function requestMockups(statusBox) {
+  async function requestMockups(statusBox, { confirmed = false } = {}) {
     const record = cz.record;
     const areas = Object.values(cz.placements).filter((placement) => placement.mode !== "none").map((placement) => placement.label).join(", ");
-    if (!window.confirm(`Create this design in your Yoycol account?\n\n${record.code} · ${cz.product.name}\nPrint areas: ${areas}\n\nYoycol will store the print files and return product mockups. Nothing is published, ordered or charged.`)) return;
+    if (!confirmed && !window.confirm(`Create this design in your Yoycol account?\n\n${record.code} · ${cz.product.name}\nPrint areas: ${areas}\n\nYoycol will store the print files and return product mockups. Nothing is published, ordered or charged.`)) return;
     statusBox.replaceChildren(h("p", { class: "progress", text: "Sending to Yoycol…" }));
     try {
       const result = await api(`/customized/${record.id}/yoycol-template`, { method: "POST", body: JSON.stringify({ confirm: true }) });
@@ -521,6 +527,7 @@
         if (!result.pending) {
           cz.saved = (await api("/customized")).products;
           toast(result.product.status === "mockup_ready" ? "Mockups ready" : "Yoycol couldn't create the design");
+          if (result.product.status === "mockup_ready") { cz.lp.mode = "finished"; cz.panel = "canvas"; }
           layout();
           return;
         }
@@ -530,7 +537,76 @@
         return;
       }
     }
-    progress.textContent = "Still processing. Use “Check mockup status” in a minute.";
+    cz.lp.mode = "finished"; cz.panel = "canvas"; layout();
+  }
+
+
+  function finishedGallery(record) {
+    const box = h("div", { class: "panel-card stack" });
+    const images = record?.mockups || [];
+    if (cz.dirty || record?.status !== "mockup_ready" || !images.length) {
+      box.append(h("h3", { text: "Finished product" }), h("p", { class: "hint", text: record?.status === "mockup_requested" && !cz.dirty ? "Mockups are still processing. Click Preview finished product again to check the result." : "No current finished mockup yet. Click Preview finished product to generate one from your latest artwork." }));
+      return box;
+    }
+    const main = h("div", { style: "display:grid;place-items:center;background:#f7f5f2;border-radius:8px;overflow:hidden" });
+    const caption = h("p", { class: "muted small", "aria-live": "polite" });
+    const thumbs = h("div", { class: "actions", style: "flex-wrap:wrap;gap:8px" });
+    const btns = [];
+    const show = index => {
+      const m = images[index];
+      const im = S.img(m.url, m.view_name || "Finished product mockup");
+      im.style.cssText = "display:block;width:100%;max-height:560px;object-fit:contain";
+      main.replaceChildren(im);
+      caption.textContent = [m.view_name, m.variant_sku].filter(Boolean).join(" · ");
+      btns.forEach((b,i) => b.setAttribute("aria-pressed", String(i === index)));
+    };
+    images.forEach((m,i) => {
+      const im = S.img(m.url, m.view_name || "Mockup");
+      im.style.cssText = "display:block;width:68px;height:68px;object-fit:contain";
+      const btn = h("button", { class: "btn", type: "button", style: "padding:4px", "aria-label": `View ${m.view_name || "mockup"} ${i+1}`, "aria-pressed": "false", onclick: () => show(i) }, im);
+      btns.push(btn); thumbs.append(btn);
+    });
+    box.append(h("h3", { text: "Finished product" }), h("p", { class: "hint", text: cz.product.supplier_id === "yoycol" ? "Supplier-generated mockups of your saved design. Check each available view before approval." : "Studio mockups of your saved design. Check against a physical sample before approval." }), main, caption, thumbs,
+      h("button", { class: "btn", type: "button", text: "Edit design", onclick: () => { cz.lp.mode = "product"; layout(); } }));
+    show(0);
+    return box;
+  }
+
+  async function previewFinished(statusBox) {
+    if (!Object.values(cz.placements).some(p => p.mode !== "none" && p.designId)) { toast("Place artwork on the product first.", true); return; }
+    if (!cz.dirty && cz.record?.status === "mockup_ready" && cz.record.mockups?.length) { cz.lp.mode = "finished"; cz.panel = "canvas"; layout(); return; }
+    if (!cz.dirty && cz.record?.status === "mockup_requested") { await pollMockups(statusBox, true); return; }
+    const services = S.state.services || {};
+    if (cz.product.supplier_id !== "yoycol") {
+      const p = cz.product, mock = p.details?.mockup || {};
+      const photo = mock.photo || p.details?.photos?.[0]?.url || p.image_url;
+      const active = Object.values(cz.placements).filter(a => a.mode !== "none" && a.designId);
+      if (!photo || active.some(a => !mock.zones?.[a.placement]) || !window.StudioProductLibrary?.composeMockup) {
+        statusBox.replaceChildren(h("p", { class: "warn", text: "This product needs a clean product photo with its print area marked. Add one in Product Library → Mockup area, or use Live placement to calibrate a preview." }));
+        return;
+      }
+      if (!window.confirm("Save a private draft and create a Studio mockup using the product photo? Nothing is published.")) return;
+      if (!await renderPrintFiles(statusBox, { deferLayout: true })) return;
+      try {
+        statusBox.replaceChildren(h("p", { class: "progress", text: "Creating finished product mockup…" }));
+        const canvas = await window.StudioProductLibrary.composeMockup(photo, active.map(a => ({ url: a.printFile.url, zone: mock.zones[a.placement] })));
+        const blob = await T.canvasToBlob(canvas, "image/jpeg", 0.9);
+        const asset = await S.uploadFile(blob, { kind: "mockup", filename: cz.record.code + "-studio-preview", width: canvas.width, height: canvas.height, hasAlpha: false, meta: { studioPreview: true } });
+        await api(`/library/customized/${cz.record.id}/mockups`, { method: "POST", body: JSON.stringify({ replace: true, mockups: [{ assetId: asset.id, viewName: "Studio preview" }] }) });
+        cz.record = (await api(`/customized/${cz.record.id}`)).product;
+        cz.lp.mode = "finished"; cz.panel = "canvas"; layout();
+      } catch (error) { statusBox.replaceChildren(h("p", { class: "warn", text: error.message })); }
+      return;
+    }
+    if (!services.yoycol?.templatesAllowed || services.storage?.mode !== "blob") {
+      statusBox.replaceChildren(h("p", { class: "warn", text: "Official mockups need Yoycol template creation enabled and Vercel Blob storage connected in Settings." }));
+      return;
+    }
+    if (!window.confirm("Generate finished Yoycol mockups from this design? Studio saves a private draft, prepares the print files and asks Yoycol for the product images. Nothing is published, ordered or charged.")) return;
+    if (cz.dirty || !["print_files_ready", "mockup_failed"].includes(cz.record?.status)) {
+      if (!await renderPrintFiles(statusBox, { deferLayout: true })) return;
+    }
+    await requestMockups(statusBox, { confirmed: true });
   }
 
   // ---------- Collections ----------
