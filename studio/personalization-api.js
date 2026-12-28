@@ -160,10 +160,24 @@ async function handlePersonalizationStudio({ request, route, url, env, fetchImpl
     return true;
   }
   const ppMatch = route.match(new RegExp(`^/personalization/products/(${UUID})$`));
+  if (ppMatch && method === "GET") {
+    const c = await repo.getCustomized(ppMatch[1]);
+    if (!c || c.status === "archived") throw new PersonalizationError(404, "Active product not found.");
+    const sp = await repo.getSupplierProduct(c.supplier_product_id);
+    const plan = await S.productPlan(db, repo, c);
+    await send(response, 200, { product: { id: c.id, name: c.name, code: c.code, status: c.status,
+      mockups: c.status === "mockup_ready" ? c.mockups || [] : [], printAreas: sp?.print_areas || [] },
+      ...plan });
+    return true;
+  }
   if (ppMatch && method === "PUT") {
     const c = await repo.getCustomized(ppMatch[1]);
-    if (!c) throw new PersonalizationError(404, "Product not found.");
+    if (!c || c.status === "archived") throw new PersonalizationError(404, "Active product not found.");
     const body = await readJson(request);
+    // Do not let a Studio toggle imply an unverified supplier can fulfill a personalized item.
+    if (body.enabled === true && (await S.productPlan(db, repo, c)).capability.status !== "supported") {
+      throw new PersonalizationError(400, "Supplier personalization fulfillment is not verified. Save the setup without enabling it.");
+    }
     const existing = await one(q("SELECT * FROM personalization_products WHERE customized_product_id = $1", [c.id]));
     const templateId = body.templateId === null ? null : isUuid(body.templateId) ? body.templateId : existing?.template_id || null;
     const overrides = body.overrides && typeof body.overrides === "object"
