@@ -404,7 +404,7 @@
       translate(x,y){state.transform+=" translate("+x+" "+y+")";},
       rotate(a){state.transform+=" rotate("+(a*180/Math.PI)+")";},
       measureText(t){measure.font=state.font;return measure.measureText(t);},
-      fillText(t,x,y){const size=state.font.match(/([\\d.]+)px/)?.[1]||12;
+      fillText(t,x,y){const size=state.font.match(/([0-9.]+)px/)?.[1]||12;
         elements.push('<text x="'+x+'" y="'+y+'" font-family="'+esc(font)+'" font-weight="'+(FONT_WEIGHTS[font]||700)+'" font-size="'+size+'" fill="'+esc(state.fillStyle)+'" text-anchor="'+(state.textAlign==="left"?"start":"middle")+'" dominant-baseline="central"'+transform()+'>'+esc(t)+'</text>');},
       beginPath(){path="";},moveTo(x,y){path+="M"+x+" "+y+" ";},lineTo(x,y){path+="L"+x+" "+y+" ";},
       bezierCurveTo(...p){path+="C"+p.join(" ")+" ";},
