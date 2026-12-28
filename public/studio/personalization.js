@@ -220,7 +220,7 @@
         const transform = checkbox(a.allowTransform); transform.addEventListener("change", () => set("allowTransform", transform.checked));
         const font = fontSelect(o.fonts,a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
         const color = h("input", { type: "color", value: a.defaults?.color || "#1B3F66" }); color.addEventListener("change", () => { a.defaults = { ...a.defaults, color: color.value }; refresh(); });
-        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"ERI"}),recommended=>{if(o.fonts.includes(recommended)){font.value=recommended;a.defaults={...a.defaults,font:recommended};}});
+        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"JDA"}),recommended=>{if(o.fonts.includes(recommended)){font.value=recommended;a.defaults={...a.defaults,font:recommended};}});
         font.addEventListener("change",typography.sync);color.addEventListener("change",typography.sync);
         layout.addEventListener("change",typography.sync);
         return h("div", { class: "card" },
@@ -364,14 +364,14 @@
           card("Decoration areas", areasBox),
           card("Fields", fieldsBox),
           card("Pricing", rulesBox, h("h4", { text: "Quantity tiers" }), tiersBox, field("Proofs", proof))),
-        h("div", { class: "stack" }, card("Live preview (sample values)", methodPick, preview, check)))));
+        h("div", { class: "stack pz-template-preview" }, card("Live preview (sample values)", methodPick, preview, check)))));
     drawAreas(); drawFields(); drawRules(); drawTiers(); refresh();
   }
 
   // Product-level setup: edit a sample layer over a current finished mockup without touching base artwork.
   // The designer owns these settings; the same artwork renderer is used for customer previews and production.
   function typographyControls(initial,onChange,isMonogram=()=>true,previewOptions=()=>({}),applyFont=()=>{}) {
-    const state={letterSpacing:initial?.letterSpacing||0,monogramStyle:initial?.monogramStyle||"classic",
+    const state={letterSpacing:initial?.letterSpacing||0,monogramStyle:PZ().premiumMonogramStyle?.(initial?.monogramStyle||"heirloom_tall")||(initial?.monogramStyle||"classic"),
       ornaments:{top:"none",bottom:"none",left:"none",right:"none",size:1,weight:1,...initial?.ornaments}};
     const value=()=>({...state,ornaments:{...state.ornaments}});
     const notify=()=>{onChange(value());renderStyleChoices();};
@@ -395,7 +395,7 @@
     const chooseStyle=id=>{
       if(!choices.some(c=>c.id===id))return;
       state.monogramStyle=id;style.value=id;
-      const recommended=PZ().MONOGRAM_FONTS?.[id];if(recommended)applyFont(recommended);
+      const recommended=PZ().MONOGRAM_FONTS?.[id];if(recommended&&!PZ().usesFixedMonogramFont?.(id))applyFont(recommended);
       choices.forEach(c=>c.button.setAttribute("aria-pressed",String(c.id===id)));
       notify();
     };
@@ -405,11 +405,11 @@
     category.addEventListener("change",filterChoices);
     const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram collection",category),field("Monogram style",style),
       h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
-      h("p",{class:"hint",text:"Select a style to preview your initials. Duets show two-letter examples; other presets support up to three letters. Shaped and engraved styles use fixed letterforms."}));
+      h("p",{class:"hint",text:"All previews use your exact sample initials. Signature presets have professionally matched letterforms; choose your own font for the custom layouts."}));
     let previewKey="",previewVersion=0;
     async function renderStyleChoices(){
       const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
-      const sample=String(p.sample||"").replace(/\s/g,"").slice(0,3).toUpperCase()||"ERI";
+      const sample=String(p.sample||"").replace(/\s/g,"").slice(0,3).toUpperCase()||"JDA";
       const key=JSON.stringify([font,color,sample,state.letterSpacing,state.monogramStyle]);
       if(key===previewKey)return;previewKey=key;const n=++previewVersion;
       const f={id:"sample",type:"monogram",area:"sample"};
@@ -417,8 +417,7 @@
         await Promise.all(choices.map(async c=>{
           const preset=c.id===state.monogramStyle?font:(PZ().MONOGRAM_FONTS?.[c.id]||font);
           const a={id:"sample",layout:"monogram",monogramStyle:c.id,widthIn:3,heightIn:2,letterSpacing:state.letterSpacing,defaults:{font:preset,color}};
-          const previewSample=PZ().HEIRLOOM_PRESETS?.[c.id]?.duo?(sample.length>=2?sample.slice(0,2):"AC"):sample;
-          const art=await PZ().renderArea({fields:[f]},a,{sample:previewSample},{},{pxPerInch:52});
+          const art=await PZ().renderArea({fields:[f]},a,{sample},{},{pxPerInch:52});
           if(n!==previewVersion)return;
           const rgb=/^#[0-9a-f]{6}$/i.test(color)?[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)):[16,41,65];
           if(c.canvas.style)c.canvas.style.background=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>155?"#283546":"#fff";
@@ -460,7 +459,7 @@
       const view = select([["front","Front"], ["back","Back"], ["left","Left"], ["right","Right"], ["wrap","Wrap"], ["detail","Detail"]], old?.view || (/back/i.test(placement.value) ? "back" : "front"));
       const font = fontSelect(fontOptions, fontOptions.includes(old?.defaults?.font) ? old.defaults.font : fontOptions.includes("Bodoni Moda") ? "Bodoni Moda" : fontOptions[0]);
       const color = input(old?.defaults?.color || "#102941", { type: "color" });
-      const sample = input(kind.value === "monogram" ? "ERI" : "Avery", { maxlength: kind.value==="monogram"?3:40 });
+      const sample = input(kind.value === "monogram" ? "JDA" : "Avery", { maxlength: kind.value==="monogram"?3:40 });
       const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
       const firstRule = simple ? previous.pricing?.rules?.[0] : null;
       const fee = numberInput(firstRule?.amount ?? 0, { min: 0, max: 10000, step: "0.01" });
@@ -480,6 +479,7 @@
       const lockPhoto=checkbox(true);
       let autoFitPending=!hasSavedQuad, artworkReady=false, manualPerspective=hasSavedQuad;
       const stage = h("div", { class: "pz-quick-stage", "aria-label": "Sample personalization placement preview" });
+      const stageWrap=h("div",{class:"pz-preview-stage-wrap"},stage);
       const layer = h("canvas", { class: "pz-quick-layer pz-perspective-art", "aria-label": "Sample customization layer" });
       const corners=["Top left","Top right","Bottom right","Bottom left"];
       const handles=corners.map((name,i)=>h("button",{type:"button",class:"pz-perspective-handle","aria-label":`${name} perspective corner`,title:`Drag ${name.toLowerCase()} corner`,text:String(i+1)}));
@@ -538,7 +538,20 @@
         if(fitWhenReady()) { position();status.textContent="Perspective reset to the artwork's original proportions."; }
         else status.textContent="Waiting for the artwork and photo to load before resetting.";
       }
+      function sizePreviewStage(){
+        const img=stage.querySelector("img");
+        const available=stageWrap.clientWidth;
+        if(!available)return;
+        if(!img||!img.naturalWidth||!img.naturalHeight){stage.style.width="100%";return;}
+        const panel=stageWrap.closest(".pz-quick-preview");
+        const chrome=panel?Math.max(0,panel.offsetHeight-stageWrap.offsetHeight):220;
+        const cap=window.matchMedia("(max-width:700px)").matches?440:Math.max(120,(body.clientHeight||window.innerHeight-100)-chrome-22);
+        const width=Math.min(available,cap*img.naturalWidth/img.naturalHeight);
+        const next=`${Math.floor(width)}px`;
+        if(stage.style.width!==next)stage.style.width=next;
+      }
       function position() {
+        sizePreviewStage();
         fitWhenReady();
         Object.assign(box,bounds());
         [sx.value,sy.value,sw.value,sh.value]=[box.x,box.y,box.w,box.h];
@@ -551,7 +564,7 @@
       async function refresh() {
         artworkReady=false;
         position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
-        font.disabled=upload()||(kind.value==="monogram"&&(PZ().GEOMETRIC_MONOGRAMS||[]).includes(typography.value().monogramStyle)); color.disabled=false; typography.sync();
+        font.disabled=upload()||(kind.value==="monogram"&&!!PZ().usesFixedMonogramFont?.(typography.value().monogramStyle)); color.disabled=false; typography.sync();
         const n=++seq, t=template(), a=t.areas[0];
         try {
           const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.replace(/\s/g,"").slice(0,3).toUpperCase() : sample.value);
@@ -568,7 +581,7 @@
         fill(stage,img?.tagName==="IMG" ? img : missing(),outline,layer,...handles);
         if(img?.tagName==="IMG")img.addEventListener("load",position,{once:true});
         if(img?.tagName==="IMG") img.addEventListener("error",()=>{if(stage.contains(img)){img.replaceWith(missing());stageNote.textContent="Mockup could not load. This shows the sample layer only.";}});
-        stageNote.textContent=m ? "Placement simulation on the existing mockup. Drag the four numbered corners to align the personalization with the photo. The original print artwork is not warped." : "Sample layer only — return to the Customizer and generate finished mockups to see it over the patterned product.";
+        stageNote.textContent=m ? "Drag the artwork or its four corners to align it with the photo. Print artwork stays unwarped." : "Sample layer only — return to the Customizer and generate finished mockups to see it over the patterned product.";
         position();
       }
       let drag=null;
@@ -610,8 +623,9 @@
         if(PZ().validPhotoQuad(q)){quad=q;geometryChanged();}else status.textContent="Move or shrink the layer before rotating further.";
       };
       // Respond to image loading, drawer resizing and the mobile layout.
-      const ro=new ResizeObserver(()=>{if(stage.isConnected)position();else ro.disconnect();});ro.observe(stage);
-      kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"ERI":"Avery";sample.maxLength=kind.value==="monogram"?3:40;changed();});
+      const onResize=()=>{if(stage.isConnected)position();else {ro.disconnect();window.removeEventListener("resize",onResize);}};
+      const ro=new ResizeObserver(onResize);ro.observe(stage);ro.observe(stageWrap);window.addEventListener("resize",onResize);
+      kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"JDA":"Avery";sample.maxLength=kind.value==="monogram"?3:40;changed();});
       placement.addEventListener("change",()=>{const match=["back","left","right","wrap","front"].find(v=>placement.value.toLowerCase().includes(v));if(match)view.value=match;changed();});
       for(const el of [view,font,color,fee,required])el.addEventListener("input",changed);
       function updatePrint(key,el) {
@@ -661,18 +675,22 @@
       fill(body, h("div",{class:"stack"},
         availability, previous && !simple ? h("p",{class:"note",text:"This product already uses an advanced template. Saving here creates a new simple setup; the old template is retained. Use Templates for multi-area or multi-field editing."}):null,
         h("div",{class:"pz-quick-grid"},
-          h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,previewError,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
-            h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh)),
-            h("label",{class:"check-row"},lockPhoto," Keep photo aspect ratio"),
-            h("div",{class:"actions"},btn("Rotate −5°",()=>rotate(-5),"btn btn-sm"),btn("Rotate +5°",()=>rotate(5),"btn btn-sm"),resetPerspective,h("label",{class:"check-row"},guides," Show guides")),
-            h("p",{class:"hint",text:"Drag the artwork to move it, or drag each numbered corner to distort its perspective. Arrow keys also move a focused corner."})),
-          h("div",{class:"stack"},field("Customer customization",kind),sampleField,uploadField,
+          h("section",{class:"stack pz-quick-preview"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,
+            stageWrap,previewError,stageNote,
+            h("label",{class:"check-row"},guides," Show placement guides"),
+            !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null),
+          h("section",{class:"stack pz-quick-controls"},field("Customer customization",kind),sampleField,uploadField,
             h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field(`Font (${fontOptions.length} choices)`,font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
             typography.root,
+            h("h3",{text:"Placement & perspective"}),
+            h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh)),
+            h("label",{class:"check-row"},lockPhoto," Keep photo aspect ratio"),
+            h("div",{class:"actions"},btn("Rotate −5°",()=>rotate(-5),"btn btn-sm"),btn("Rotate +5°",()=>rotate(5),"btn btn-sm"),resetPerspective),
+            h("p",{class:"hint",text:"Drag the artwork or its corners on the preview to adjust placement. Arrow keys move a focused corner."}),
             h("label",{class:"check-row"},lockPrint," Keep print width and height proportional"),
             h("label",{class:"check-row"},required," Customer must provide personalization"),
-            h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}))),
-        h("div",{class:"actions"},save,enable),status));
+            h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}),
+            h("div",{class:"actions"},save,enable),status))));
       setPhoto();refresh();
     } catch(error) { if(body.firstChild===loading)fill(body,h("p",{class:"warn",text:error.message})); }
   }
