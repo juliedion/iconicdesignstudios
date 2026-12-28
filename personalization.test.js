@@ -677,3 +677,31 @@ test("expanded monogram presets persist, and vector alphabet works for all A–Z
     strokes=0;R.drawArtwork(ctx,{layout:"monogram",monogramStyle:style},[{field:{type:"monogram"},value:letter}],[],"Georgia","#123456","700",300,200);assert.ok(strokes>0);
   }
 });
+
+test("font choices are grouped by type, alphabetized, and retain original option pricing",()=>{
+ const vm=require("node:vm"),context={window:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+ const R=context.window.IconicPersonalize,groups=R.groupFontOptions(P.FONTS);
+ const fonts=groups.flatMap(g=>Array.from(g[1],o=>o.value));
+ assert.equal(fonts.length,P.FONTS.length);assert.equal(new Set(fonts).size,P.FONTS.length);
+ assert.ok(!groups.some(g=>g[0]==="Other fonts"));
+ for(const [,items] of groups)assert.equal(Array.from(items,o=>o.value).join("|"),Array.from(items,o=>o.value).sort((a,b)=>a.localeCompare(b)).join("|"));
+ assert.ok(groups.find(g=>g[0]==="Script & calligraphy")[1].some(o=>o.value==="Pinyon Script"));
+ const priced=R.groupFontOptions([{value:"Great Vibes",label:"Formal",price:5}]);
+ assert.equal(priced[0][1][0].label,"Formal");assert.equal(priced[0][1][0].price,5);
+});
+
+test("stacked monograms measure close columns for narrow and wide initials",()=>{
+ const vm=require("node:vm"),context={window:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+ const R=context.window.IconicPersonalize;
+ const ctx={font:"",measureText(t){const size=Number(this.font.match(/([0-9.]+)px/)?.[1]||100),w=size*(t==="I"?.18:t==="W"?.85:.5);return {width:w,actualBoundingBoxLeft:w/2,actualBoundingBoxRight:w/2,actualBoundingBoxAscent:size*.35,actualBoundingBoxDescent:size*.35};}};
+ for(const letters of ["IWI","WIW","ERI"]){
+   const rows=R.stackedMonogramLayout(ctx,[...letters],"Georgia","700",300,200,0);
+   assert.equal(rows[0].x,rows[1].x);
+   const left=Math.min(...rows.map(r=>r.x-r.w/2)),right=Math.max(...rows.map(r=>r.x+r.w/2));
+   assert.ok(Math.abs((left+right)/2-150)<1e-6);
+   const gap=rows[2].x-rows[2].w/2-Math.max(rows[0].x+rows[0].w/2,rows[1].x+rows[1].w/2);
+   assert.ok(gap>0&&gap<20);
+ }
+});

@@ -100,6 +100,18 @@
     return { texts, pictures };
   }
 
+  const FONT_GROUPS = [["Script & calligraphy",["Great Vibes","Pinyon Script","Yellowtail"]],["Elegant serif",["Bodoni Moda","Cormorant Garamond","Cormorant Infant","Cormorant SC","GFS Didot","Gilda Display","Libre Caslon Display","Playfair Display","Prata"]],["Classic serif",["Baskervville","Cardo","Cinzel","DM Serif Display","DM Serif Text","EB Garamond","Forum","Italiana","Libre Baskerville","Libre Caslon Text","Lora","Marcellus","Newsreader","Noto Serif","Spectral","Tinos"]],["Sans serif",["DM Sans","Figtree","Inter","Josefin Sans","Jost","League Spartan","Manrope","Montserrat","Nunito Sans","Outfit","Poppins","Quicksand","Raleway","Tenor Sans","Urbanist"]],["Condensed & bold",["Anton","Archivo Black","Barlow Condensed","Bebas Neue","Oswald","Staatliches"]],["Slab serif & collegiate",["Alfa Slab One","Arvo","Graduate","Roboto Slab","Zilla Slab"]],["Display & decorative",["Abril Fatface","Bungee","Fraunces"]]];
+  function groupFontOptions(options) {
+    const remaining=new Map((options||[]).map(o=>{const item=typeof o==="string"?{value:o,label:o}:o;return [item.value,item];}));
+    const result=[];
+    for(const [label,names] of FONT_GROUPS){
+      const items=names.filter(name=>remaining.has(name)).sort((a,b)=>a.localeCompare(b)).map(name=>{const item=remaining.get(name);remaining.delete(name);return item;});
+      if(items.length)result.push([label,items]);
+    }
+    if(remaining.size)result.push(["Other fonts",[...remaining.values()].sort((a,b)=>a.value.localeCompare(b.value))]);
+    return result;
+  }
+
   const MONOGRAM_STYLES = [["classic","Classic — large center"],["straight","Straight — equal initials"],["stacked","Stacked — two small, one large"],["diamond","Raised center — diamond arrangement"],["circle","Circle frame"],["oval","Oval frame"],["round_block","Round block — shaped initials"],["diamond_block","Diamond block — shaped initials"],["hex_block","Hexagon — shaped initials"],["oct_block","Octagon — shaped initials"],["shield_block","Shield — shaped initials"],["tall_block","Tall narrow — geometric initials"],["double_round","Double-line round"],["square_block","Square block — geometric initials"],["interlock","Interlocking serif"],["formal_script","Formal calligraphy"],["ornate_script","Ornamental script"],["heritage","Heritage serif"],["crest","Heraldic crest"],["flourished","Flourished vintage"],["framed","Double rectangular frame"],["deco","Art Deco — tall center"],["varsity","Collegiate — bold initials"],["split_stack","Split stack — large last initial"]];
   const MONOGRAM_FONTS = {"interlock":"Bodoni Moda","formal_script":"Pinyon Script","ornate_script":"Great Vibes","heritage":"Cinzel","crest":"Cinzel","flourished":"Cormorant Garamond","framed":"Libre Caslon Display","deco":"Bebas Neue","varsity":"Graduate","split_stack":"Barlow Condensed"};
   const GEOMETRIC_MONOGRAMS = ["round_block","diamond_block","hex_block","oct_block","shield_block","tall_block","double_round","square_block"];
@@ -124,18 +136,18 @@
     const d=Math.min(W,H), shaped=!["tall_block","square_block"].includes(style);
     const aw=shaped?d*.83:Math.min(W*.89,H*(style==="tall_block"?.66:1.15));
     const ah=shaped?d*.83:Math.min(H*.88,d*.91), x0=(W-aw)/2,y0=(H-ah)/2;
-    const gap=Math.max(.025,.075+tracking*.12), slot=(1-gap*(letters.length-1))/letters.length;
+    const gap=style==='diamond_block'?Math.max(.015,.035+tracking*.15):Math.max(.025,.075+tracking*.12), slot=(1-gap*(letters.length-1))/letters.length;
     const envelope=u=>{
       const x=Math.abs(2*u-1);
       if(style==="round_block"||style==="double_round")return Math.sqrt(Math.max(.035,1-x*x));
-      if(style==="diamond_block")return Math.max(.13,1-x);
+      if(style==="diamond_block")return Math.max(.25,1-x*.92);
       if(style==="hex_block")return Math.min(1,1.7*(1-x)+.13);
       if(style==="oct_block")return Math.min(1,2.4*(1-x)+.33);
       if(style==="shield_block")return Math.max(.35,1-x*.68);
       return 1;
     };
     ctx.save();ctx.strokeStyle=color;ctx.lineCap="square";ctx.lineJoin="round";
-    ctx.lineWidth=d*(style==="double_round"?.012:style==="tall_block"?.038:.047);
+    ctx.lineWidth=d*(style==="double_round"?.012:style==="tall_block"?.038:style==="diamond_block"?.038:.047);
     letters.forEach((letter,i)=>{
       const glyph=MONOGRAM_GLYPHS[letter.toUpperCase()];
       const map=(x,y,offset=0)=>{
@@ -246,6 +258,29 @@
     ctx.drawImage(image, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
   }
 
+  // Fit the stacked initials by measured ink widths so unequal letters remain compact and centered.
+  function stackedMonogramLayout(ctx,letters,font,weight,W,H,tracking,reverse=false){
+    const min=Math.min(W,H);let large=H*.88,small=H*.36;
+    const measure=(t,size)=>{
+      ctx.font=`${weight} ${size}px "${font}", Georgia, serif`;ctx.textAlign="center";ctx.textBaseline="middle";
+      const m=ctx.measureText(t),left=Number.isFinite(m.actualBoundingBoxLeft)?m.actualBoundingBoxLeft:m.width/2,right=Number.isFinite(m.actualBoundingBoxRight)?m.actualBoundingBoxRight:m.width/2;
+      const ascent=Number.isFinite(m.actualBoundingBoxAscent)?m.actualBoundingBoxAscent:size*.35,descent=Number.isFinite(m.actualBoundingBoxDescent)?m.actualBoundingBoxDescent:size*.35;
+      return {t,size,w:Math.max(1,left+right),h:Math.max(1,ascent+descent),offsetX:(left-right)/2,offsetY:(ascent-descent)/2};
+    };
+    const calculate=()=>{
+      const first=measure(letters[0],small),center=measure(letters[1],large),third=measure(letters[2],small);
+      const gap=Math.max(min*.01,Math.min(min*.12,min*(.035+tracking*.12))),verticalGap=Math.max(min*.015,min*(.04+tracking*.04));
+      return {first,center,third,gap,verticalGap,column:Math.max(first.w,third.w),height:Math.max(center.h,first.h+third.h+verticalGap)};
+    };
+    let q=calculate(),width=q.column+q.center.w+q.gap;
+    const scale=Math.min(1,(W*.9-q.gap)/Math.max(1,q.column+q.center.w),(H*.9-q.verticalGap)/Math.max(1,q.height-q.verticalGap));
+    if(scale<1&&scale>0){large*=scale;small*=scale;q=calculate();width=q.column+q.center.w+q.gap;}
+    const left=(W-width)/2,sideX=reverse?left+q.center.w+q.gap+q.column/2:left+q.column/2;
+    const centerX=reverse?left+q.center.w/2:left+q.column+q.gap+q.center.w/2;
+    const top=(H-q.first.h-q.third.h-q.verticalGap)/2;
+    return [{...q.first,x:sideX+q.first.offsetX,y:top+q.first.h/2+q.first.offsetY},{...q.third,x:sideX+q.third.offsetX,y:top+q.first.h+q.verticalGap+q.third.h/2+q.third.offsetY},{...q.center,x:centerX+q.center.offsetX,y:H/2+q.center.offsetY}];
+  }
+
   function drawArtwork(ctx,area,texts,pictures,font,color,weight,fullW,fullH) {
     ctx.fillStyle = color;
     ctx.textAlign = "center";
@@ -287,13 +322,9 @@
         const second=fitFont(ctx,letters[1],font,W*.44,H*.64,weight,tracking);
         drawTracked(ctx,letters[1],W*.73,H*.64,second,tracking);
       } else if (letters.length===3 && (style==="stacked"||style==="split_stack")) {
-        const small=H*.37;
-        const first=fitFont(ctx,letters[0],font,W*.38,small,weight,tracking);
-        drawTracked(ctx,letters[0],W*(style==="split_stack"?.77:.23),H*.26,first,tracking);
-        const third=fitFont(ctx,letters[2],font,W*.38,small,weight,tracking);
-        drawTracked(ctx,letters[2],W*(style==="split_stack"?.77:.23),H*.74,third,tracking);
-        const center=fitFont(ctx,letters[1],font,W*.52,H*.87,weight,tracking);
-        drawTracked(ctx,letters[1],W*((style==="split_stack"?.28:.72)+tracking*.16),H/2,center,tracking);
+        for(const item of stackedMonogramLayout(ctx,letters,font,weight,W,H,tracking,style==="split_stack")){
+          ctx.font=`${weight} ${item.size}px "${font}", Georgia, serif`;ctx.textAlign="center";ctx.fillText(item.t,item.x,item.y);
+        }
       } else if (letters.length===3 && style==="varsity") {
         const size=fitFont(ctx,letters.join(""),font,W*.92,H*.72,weight,tracking);
         drawTracked(ctx,letters.join(""),W/2,H/2,size,tracking);
@@ -301,7 +332,7 @@
         // Classic three-letter monogram: larger center letter, measured so letters never overlap and always fit.
         const measure = (text, size) => { ctx.font = `${weight} ${size}px "${font}", Georgia, serif`; return ctx.measureText(text).width; };
         let big = H * (style==="diamond"?.65:style==="deco"?.96:style==="formal_script"?.9:.82);
-        const layout = (b) => { const sm = b * (style==="heritage"?.78:style==="deco"?.79:style==="formal_script"?.61:.66); const gap = b * (style==="interlock"||style==="formal_script"||style==="ornate_script"?Math.max(-.24,-.14+tracking):Math.max(-.09,.06+tracking)); const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
+        const layout = (b) => { const sm = b * (style==="heritage"?.78:style==="deco"?.79:style==="formal_script"?.61:style==="diamond"?.71:.66); const gap = b * (style==="interlock"||style==="formal_script"||style==="ornate_script"?Math.max(-.24,-.14+tracking):style==="diamond"?Math.max(-.05,.025+tracking):Math.max(-.09,.06+tracking)); const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
         let m = layout(big);
         if (m.total > W - pad * 2) { big *= (W - pad * 2) / m.total; m = layout(big); }
         const left = W / 2 - m.total / 2;
@@ -495,7 +526,7 @@
       save(){stack.push({...state});},restore(){state=stack.pop();},
       translate(x,y){state.transform+=" translate("+x+" "+y+")";},
       rotate(a){state.transform+=" rotate("+(a*180/Math.PI)+")";},
-      measureText(t){measure.font=state.font;return measure.measureText(t);},
+      measureText(t){measure.font=state.font;measure.textAlign=state.textAlign;measure.textBaseline=state.textBaseline||"middle";return measure.measureText(t);},
       fillText(t,x,y){const size=state.font.match(/([0-9.]+)px/)?.[1]||12;
         elements.push('<text x="'+x+'" y="'+y+'" font-family="'+esc(font)+'" font-weight="'+(FONT_WEIGHTS[font]||700)+'" font-size="'+size+'" fill="'+esc(state.fillStyle)+'" text-anchor="'+(state.textAlign==="left"?"start":"middle")+'" dominant-baseline="central"'+transform()+'>'+esc(t)+'</text>');},
       beginPath(){path="";},moveTo(x,y){path+="M"+x+" "+y+" ";},lineTo(x,y){path+="L"+x+" "+y+" ";},
@@ -715,11 +746,14 @@
       }
       if (kind === "font") {
         control = el("div", { class: "pz-fonts", role: "radiogroup", "aria-label": f.label });
-        for (const o of f.options) {
-          ensureFont(o.value);
-          const b = el("button", { type: "button", class: `pz-font${state.values[f.id] === o.value ? " is-on" : ""}`, role: "radio", "aria-checked": String(state.values[f.id] === o.value), style: { fontFamily: `"${o.value}", Georgia, serif` }, text: o.label + (o.price ? ` +${money(o.price)}` : "") });
-          b.addEventListener("click", () => { set(o.value); render(); });
-          control.append(b);
+        for (const [category,options] of groupFontOptions(f.options)) {
+          control.append(el("div",{class:"pz-font-category",style:{flexBasis:"100%",fontSize:".78rem",fontWeight:"600",marginTop:".35rem"},text:category}));
+          for (const o of options) {
+            ensureFont(o.value);
+            const b = el("button", { type: "button", class: `pz-font${state.values[f.id] === o.value ? " is-on" : ""}`, role: "radio", "aria-checked": String(state.values[f.id] === o.value), style: { fontFamily: `"${o.value}", Georgia, serif` }, text: o.label + (o.price ? ` +${money(o.price)}` : "") });
+            b.addEventListener("click", () => { set(o.value); render(); });
+            control.append(b);
+          }
         }
         return el("div", { class: "pz-field" }, el("p", { class: "pz-label" }, f.label, f.required ? " *" : ""), help, control);
       }
@@ -1013,5 +1047,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, MONOGRAM_STYLES, MONOGRAM_FONTS, GEOMETRIC_MONOGRAMS, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, groupFontOptions, stackedMonogramLayout, MONOGRAM_STYLES, MONOGRAM_FONTS, GEOMETRIC_MONOGRAMS, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
 })();

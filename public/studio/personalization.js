@@ -14,6 +14,11 @@
   const input = (value, attrs = {}) => h("input", { type: "text", value: value ?? "", ...attrs });
   const numberInput = (value, attrs = {}) => h("input", { type: "number", value: value ?? "", step: "any", ...attrs });
   const select = (options, value, attrs = {}) => { const el = h("select", attrs, options.map(([v, t]) => h("option", { value: v, text: t }))); el.value = value ?? ""; return el; };
+  function fontSelect(fonts,value) {
+    const groups=PZ().groupFontOptions(fonts);
+    const el=h("select",{"aria-label":"Font"},groups.map(([label,items])=>h("optgroup",{label},items.map(f=>h("option",{value:f.value,text:f.label})))));
+    el.value=value??"";return el;
+  }
   const checkbox = (checked, attrs = {}) => { const el = h("input", { type: "checkbox", ...attrs }); el.checked = Boolean(checked); return el; };
   const chip = (text, cls = "") => h("span", { class: `chip ${cls}`.trim(), text });
   const when = (d) => (d ? new Date(d).toLocaleString() : "—");
@@ -213,7 +218,7 @@
         const view = select([["front", "Front"], ["back", "Back"], ["left", "Left"], ["right", "Right"], ["detail", "Detail"], ["wrap", "Wrap"]], a.view); view.addEventListener("change", () => set("view", view.value));
         const layout = select([["stack", "Stacked lines"], ["arc", "Arched first line"], ["monogram", "Monogram"], ["jersey", "Jersey (name + number)"], ["photo", "Photo + caption"], ["free", "Free"]], a.layout); layout.addEventListener("change", () => set("layout", layout.value));
         const transform = checkbox(a.allowTransform); transform.addEventListener("change", () => set("allowTransform", transform.checked));
-        const font = select(o.fonts.map((f) => [f, f]), a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
+        const font = fontSelect(o.fonts,a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
         const color = h("input", { type: "color", value: a.defaults?.color || "#1B3F66" }); color.addEventListener("change", () => { a.defaults = { ...a.defaults, color: color.value }; refresh(); });
         const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"ERI"}),recommended=>{if(o.fonts.includes(recommended)){font.value=recommended;a.defaults={...a.defaults,font:recommended};}});
         font.addEventListener("change",typography.sync);color.addEventListener("change",typography.sync);
@@ -259,7 +264,7 @@
         if (["choice", "font", "color"].includes(spec.kind)) {
           const opts = h("textarea", { rows: 4 }); opts.value = optionsToText(f.options);
           opts.addEventListener("change", () => set("options", textToOptions(opts.value)));
-          const hintText = spec.kind === "font" ? `One font per line (choose from: ${o.fonts.join(", ")}). Add “| label | price” for premium fonts.` : spec.kind === "color" ? "value | label | price | #hex — one per line." : "value | label | price — one per line. Prices here count as premium options.";
+          const hintText = spec.kind === "font" ? `One font per line (choose from: ${PZ().groupFontOptions(o.fonts).map(([category,items])=>category+": "+items.map(f=>f.value).join(", ")).join("; ")}). Add “| label | price” for premium fonts.` : spec.kind === "color" ? "value | label | price | #hex — one per line." : "value | label | price — one per line. Prices here count as premium options.";
           extras.push(field("Choices", opts, hintText));
         }
         if (spec.kind === "upload") {
@@ -445,7 +450,7 @@
       const placement = select((p.printAreas.length ? p.printAreas : [{ placement: "front", label: "Front" }]).map(a => [a.placement, a.label || a.placement]), old?.placement || p.printAreas[0]?.placement || "front");
       if (!placement.value) placement.selectedIndex = 0;
       const view = select([["front","Front"], ["back","Back"], ["left","Left"], ["right","Right"], ["wrap","Wrap"], ["detail","Detail"]], old?.view || (/back/i.test(placement.value) ? "back" : "front"));
-      const font = select(fontOptions.map(f => [f,f]), fontOptions.includes(old?.defaults?.font) ? old.defaults.font : fontOptions.includes("Bodoni Moda") ? "Bodoni Moda" : fontOptions[0]);
+      const font = fontSelect(fontOptions, fontOptions.includes(old?.defaults?.font) ? old.defaults.font : fontOptions.includes("Bodoni Moda") ? "Bodoni Moda" : fontOptions[0]);
       const color = input(old?.defaults?.color || "#102941", { type: "color" });
       const sample = input(kind.value === "monogram" ? "ERI" : "Avery", { maxlength: kind.value==="monogram"?3:40 });
       const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
