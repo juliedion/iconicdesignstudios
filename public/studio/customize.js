@@ -373,6 +373,15 @@
       root.inert = true;
       try { await previewFinished(status); } finally { root.inert = false; }
     } });
+    const personalizeBtn = h("button", { class: "btn btn-navy", type: "button", disabled: !hasArtwork, text: "Add personalization", onclick: async () => {
+      if (!window.StudioPersonalization) { toast("Reload Studio to load the personalization editor.", true); return; }
+      if (cz.dirty || !cz.customizedId) {
+        if (!window.confirm("Save the current base design as a private draft before adding personalization?")) return;
+        if (!await saveProduct(status, { quiet: true })) return;
+        layout();
+      }
+      await window.StudioPersonalization.openProductSetup(cz.customizedId);
+    } });
     const reviewProduct = () => { const id = cz.customizedId; S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(id), 50); };
     const next = !hasArtwork
       ? { title: "Choose artwork", detail: "Select a pattern or artwork from the library. Adjust it on the product preview.", label: "Choose artwork", action: () => { cz.panel = "artwork"; layout(); if (!stacked()) root.querySelector(".cz-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }
@@ -400,7 +409,7 @@
         record ? h("p", { class: "hint" }, "Editing saved product ", h("strong", { text: record.code }), " · ", h("span", { class: `status ${record.status}`, text: record.status.replace(/_/g, " ") }), " · changes save to this product.") : h("p", { class: "hint", text: "New product: saving creates a new draft." }),
         tabs,
         h("div", { class: "actions" }, viewSwitch),
-        h("div", { class: "panel-card stack" }, h("div", { class: "actions" }, previewBtn), h("p", { class: "hint", text: "See finished mockups of your placed design before approval. This saves a private draft, not a live listing." }), status),
+        h("div", { class: "panel-card stack" }, h("div", { class: "actions" }, previewBtn, personalizeBtn), h("p", { class: "hint", text: "See finished mockups of your placed design before approval. This saves a private draft, not a live listing." }), status),
         cz.lp.mode === "finished" ? finishedGallery(record) : productView ? liveBox : h("div", { class: "cz-canvas-wrap" }, canvas),
         productView || cz.lp.mode === "finished" ? null : h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
         cz.lp.mode === "finished" ? null : controls,

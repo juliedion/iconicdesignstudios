@@ -106,7 +106,7 @@
         o.orderIssues.length ? h("div", {}, h("h4", { text: "Held for review" }), h("ul", { class: "plain-list" }, o.orderIssues.slice(0, 12).map((i) => h("li", { class: "warn", text: `${i.order || ""} ${i.ref || ""}: ${i.message}` })))) : null),
       card("File retention & suppliers",
         h("div", { class: "form-grid" }, field("Delete unordered uploads after (days)", unordered), field("Delete files of completed orders after (days)", completed)),
-        h("label", { class: "check-row" }, yoycol, h("span", { text: " Yoycol personalization verified (leave off until you've confirmed Yoycol can produce per-order personalized artwork)" })),
+        h("label", { class: "check-row" }, yoycol, h("span", { text: " Yoycol personalization verified (leave off until the Iconic storefront order handoff and per-order production artwork have been tested)" })),
         saveRetention),
       card("Shopify permissions this phase needs",
         h("ul", { class: "plain-list" },
@@ -356,28 +356,173 @@
     drawAreas(); drawFields(); drawRules(); drawTiers(); refresh();
   }
 
+  // Product-level setup: edit a sample layer over a current finished mockup without touching base artwork.
+  async function openProductSetup(id, onSaved = null) {
+    openDrawer("Product personalization", "Add personalization", h("p", { class: "loading", text: "Loading product…" }));
+    const body = $("#drawer-body");
+    const loading = body.firstChild;
+    try {
+      const [data, o] = await Promise.all([api(`/personalization/products/${id}`), overview(true)]);
+      if (body.firstChild !== loading || $("#drawer").hidden) return;
+      const p = data.product, previous = data.template;
+      $("#drawer-title").textContent = p.name;
+      const fontOptions = o.fonts.filter(f => !/brush|script|vibes/i.test(f));
+      const old = previous?.areas?.[0], oldField = previous?.fields?.[0];
+      const types = [["first_name", "Name"], ["monogram", "Monogram"], ["custom_text", "Custom text"], ["logo_upload", "Logo upload"], ["photo_upload", "Photo upload"]];
+      const simple = previous?.fields?.length === 1 && previous?.areas?.length === 1 && types.some(([v]) => v === oldField?.type) && !oldField?.condition && !previous.pricing?.tiers?.length && (previous.pricing?.rules || []).length <= 1;
+      const kind = select(types, simple ? oldField.type : "monogram");
+      const placement = select((p.printAreas.length ? p.printAreas : [{ placement: "front", label: "Front" }]).map(a => [a.placement, a.label || a.placement]), old?.placement || p.printAreas[0]?.placement || "front");
+      if (!placement.value) placement.selectedIndex = 0;
+      const view = select([["front","Front"], ["back","Back"], ["left","Left"], ["right","Right"], ["wrap","Wrap"], ["detail","Detail"]], old?.view || (/back/i.test(placement.value) ? "back" : "front"));
+      const font = select(fontOptions.map(f => [f,f]), fontOptions.includes(old?.defaults?.font) ? old.defaults.font : fontOptions.includes("Bodoni Moda") ? "Bodoni Moda" : fontOptions[0]);
+      const color = input(old?.defaults?.color || "#102941", { type: "color" });
+      const sample = input(kind.value === "monogram" ? "AHM" : "Avery", { maxlength: 40 });
+      const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
+      const firstRule = simple ? previous.pricing?.rules?.[0] : null;
+      const fee = numberInput(firstRule?.amount ?? 0, { min: 0, max: 10000, step: "0.01" });
+      const widthIn = numberInput(old?.widthIn || 3, { min: .25, max: 60, step: .25 });
+      const heightIn = numberInput(old?.heightIn || 2, { min: .25, max: 60, step: .25 });
+      const required = checkbox(simple ? oldField.required : true);
+      const box = { ...(old?.box || { x: .3, y: .3, w: .4, h: .25 }) };
+      const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+      const photo = select(p.mockups.map((m,i) => [String(i), m.view_name || `Mockup ${i+1}`]), "0");
+      const stage = h("div", { class: "pz-quick-stage", "aria-label": "Sample personalization placement preview" });
+      const layer = h("canvas", { class: "pz-quick-layer", "aria-label": "Sample customization layer" });
+      const stageNote = h("p", { class: "hint" });
+      const status = h("p", { class: "hint", "aria-live": "polite" });
+      let previewImage = null, seq = 0, busy = false, saved = false, current = data;
+      let editVersion = 0;
+      const slider = (key, label, min, max) => {
+        const el = h("input", { type:"range", min, max, step:.01, value:box[key], "aria-label":label });
+        el.addEventListener("input", () => { box[key] = Number(el.value); changed(); });
+        return el;
+      };
+      const sx = slider("x","Horizontal position",0,1), sy=slider("y","Vertical position",0,1), sw=slider("w","Layer width",.05,1), sh=slider("h","Layer height",.05,1);
+      const upload = () => /_upload$/.test(kind.value);
+      const sampleField = field("Sample text (preview only)", sample);
+      const uploadField = field("Sample image (preview only; not uploaded)", file);
+      function template() {
+        const fieldType = kind.value;
+        const label = types.find(([v]) => v === fieldType)?.[1] || "Your text";
+        return { name: `${p.name.slice(0,58)} — personalization`, category: "Product personalization",
+          areas: [{ id: "personalization", label, placement:placement.value, view:view.value,
+            layout: fieldType === "monogram" ? "monogram" : upload() ? "photo" : "stack",
+            widthIn:Number(widthIn.value), heightIn:Number(heightIn.value), dpi:300, box:{...box}, allowTransform:false,
+            defaults:{font:font.value,color:color.value} }],
+          fields:[{id:"customer_value", type:fieldType, label:fieldType === "monogram" ? "Initials (first, LAST, middle)" : label,
+            required:required.checked, area:"personalization", maxLength:fieldType === "monogram" ? 3 : 40,
+            allowed:upload() ? ["png","jpg"] : undefined, allowTransform:false}],
+          pricing:{rules:[{id:"personalization",kind:upload() ? fieldType : "text", label:"Personalization",amount:Number(fee.value),basis:"per_item"}],tiers:[],proof:"optional"} };
+      }
+      function position() {
+        box.w=clamp(box.w,.05,1); box.h=clamp(box.h,.05,1);
+        box.x=clamp(box.x,0,1-box.w); box.y=clamp(box.y,0,1-box.h);
+        [sx.value,sy.value,sw.value,sh.value]=[box.x,box.y,box.w,box.h];
+        Object.assign(layer.style,{left:`${100*box.x}%`,top:`${100*box.y}%`,width:`${100*box.w}%`,height:`${100*box.h}%`});
+      }
+      async function refresh() {
+        position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
+        font.disabled=upload(); color.disabled=upload();
+        const n=++seq, t=template(), a=t.areas[0];
+        try {
+          const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.slice(0,3).toUpperCase() : sample.value);
+          const art = await PZ().renderArea(t,a,{customer_value:value},previewImage ? {customer_value:previewImage}: {},{pxPerInch:Math.min(100,600/Math.max(a.widthIn||1,a.heightIn||1)),guides:false});
+          if (n!==seq) return;
+          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);
+        } catch (e) { if(n===seq) status.textContent=e.message; }
+      }
+      function changed() { saved=false; editVersion++; if(!busy)save.disabled=false; enable.disabled=true; refresh(); }
+      function setPhoto() {
+        const m=p.mockups[Number(photo.value)];
+        const img=m ? S.img(m.url,m.view_name || "Finished product") : null;
+        const missing = () => h("div",{class:"pz-quick-placeholder",text:"No finished mockup available"});
+        fill(stage,img?.tagName==="IMG" ? img : missing(),layer);
+        if(img?.tagName==="IMG") img.addEventListener("error",()=>{if(stage.contains(img)){img.replaceWith(missing());stageNote.textContent="Mockup could not load. This shows the sample layer only.";}});
+        stageNote.textContent=m ? "Placement simulation on the existing mockup. Choose the matching product view; verify physical dimensions and production placement separately." : "Sample layer only — return to the Customizer and generate finished mockups to see it over the patterned product.";
+        position();
+      }
+      let drag=null;
+      layer.addEventListener("pointerdown",e=>{ if(busy)return; layer.setPointerCapture(e.pointerId); const r=stage.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,bx:box.x,by:box.y,w:r.width,h:r.height}; });
+      layer.addEventListener("pointermove",e=>{ if(!drag)return; box.x=drag.bx+(e.clientX-drag.x)/drag.w;box.y=drag.by+(e.clientY-drag.y)/drag.h;position();saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true; });
+      ["pointerup","pointercancel","lostpointercapture"].forEach(event=>layer.addEventListener(event,()=>{drag=null;}));
+      kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"AHM":"Avery";changed();});
+      placement.addEventListener("change",()=>{const match=["back","left","right","wrap","front"].find(v=>placement.value.toLowerCase().includes(v));if(match)view.value=match;changed();});
+      for(const el of [view,font,color,fee,widthIn,heightIn,required])el.addEventListener("input",changed);
+      sample.addEventListener("input",refresh);
+      photo.addEventListener("change",()=>{setPhoto();changed();});
+      file.addEventListener("change",()=>{const picked=file.files?.[0];previewImage=null;if(!picked){refresh();return;}if(picked.size>10*1024*1024){status.textContent="Choose a sample image under 10 MB.";refresh();return;}const url=URL.createObjectURL(picked);const img=new Image();img.onload=()=>{URL.revokeObjectURL(url);if(file.files?.[0]===picked){previewImage=img;refresh();}};img.onerror=()=>{URL.revokeObjectURL(url);status.textContent="Could not read the sample image.";};img.src=url;});
+      const availability=h("p",{class:current.capability.status==="supported"?"ok-note":"note",text:current.capability.status==="supported"?"Production route supported. Review the layout and price before enabling.":"Supplier handoff is not verified. You can save and preview, but customers cannot order this personalization yet."});
+      const save=btn("Save personalization setup",async()=>{
+        if(busy)return;
+        if(!Number.isFinite(Number(fee.value))||Number(fee.value)<0||Number(fee.value)>10000||[widthIn,heightIn].some(e=>!e.value||Number(e.value)<.25||Number(e.value)>60)){status.textContent="Enter valid dimensions and a fee from $0 to $10,000.";return;}
+        if(previous&&!saved&&!confirm("Save a new product-specific setup? The previous template is preserved, and this product's customer personalization will remain off until you enable it."))return;
+        busy=true;save.disabled=true;enable.disabled=true;status.textContent="Saving product-specific setup…";
+        const revision=editVersion;
+        try {
+          const payload=template();
+          const {template:t}=await api("/personalization/templates",{method:"POST",body:JSON.stringify(payload)});
+          await api(`/personalization/templates/${t.id}`,{method:"PUT",body:JSON.stringify({status:"ready"})});
+          await api(`/personalization/products/${id}`,{method:"PUT",body:JSON.stringify({templateId:t.id,overrides:{},enabled:false})});
+          current=await api(`/personalization/products/${id}`);
+          saved=revision===editVersion;
+          status.textContent=saved?"Saved. Pattern unchanged; customer personalization is off.":"Saved an earlier version. Save again to apply your latest edits.";
+          toast("Personalization setup saved"); onSaved?.();
+        }catch(e){status.textContent=e.message;}
+        finally{busy=false;save.disabled=saved;enable.disabled=!saved||current.capability.status!=="supported"||!current.plan?.ok;}
+      },"btn btn-primary");
+      const enable=btn("Enable for customers",async()=>{
+        if(!saved||busy||current.capability.status!=="supported"||!current.plan?.ok)return;
+        if(!confirm("Enable this product's personalization? If storefront personalization is on, customers may see it. Verify production placement and update the Shopify draft for any paid options first."))return;
+        busy=true;enable.disabled=true;save.disabled=true;
+        try{const r=await api(`/personalization/products/${id}`,{method:"PUT",body:JSON.stringify({enabled:true})});status.textContent=r.note||"Enabled for this product.";toast("Personalization enabled");onSaved?.();}
+        catch(e){status.textContent=e.message;enable.disabled=false;}
+        finally{busy=false;save.disabled=saved;}
+      },"btn btn-navy");
+      enable.disabled=true;
+      fill(body, h("div",{class:"stack"},
+        availability, previous && !simple ? h("p",{class:"note",text:"This product already uses an advanced template. Saving here creates a new simple setup; the old template is retained. Use Templates for multi-area or multi-field editing."}):null,
+        h("div",{class:"pz-quick-grid"},
+          h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
+            h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh))),
+          h("div",{class:"stack"},field("Customer customization",kind),sampleField,uploadField,
+            h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field("Font",font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
+            h("label",{class:"check-row"},required," Customer must provide personalization"),
+            h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}))),
+        h("div",{class:"actions"},save,enable),status));
+      setPhoto();refresh();
+    } catch(error) { if(body.firstChild===loading)fill(body,h("p",{class:"warn",text:error.message})); }
+  }
+
   // ============================== products ==============================
   async function drawProducts(panel) {
     const [{ products }, { assignments }, { templates }] = await Promise.all([api("/personalization/products"), api("/personalization/assignments"), api("/personalization/templates")]);
     const ready = templates.filter((t) => t.status !== "archived");
     const tplOptions = [["", "Automatic (assignment / Product Library)"], ...ready.map((t) => [t.id, `${t.name}${t.status === "ready" ? "" : " (draft)"}`])];
-    const rows = products.map((p) => {
-      const tpl = select(tplOptions, p.source === "product" ? p.template?.id || "" : "");
-      tpl.addEventListener("change", async () => { try { await api(`/personalization/products/${p.id}`, { method: "PUT", body: JSON.stringify({ templateId: tpl.value || null }) }); local.redraw(); } catch (error) { toast(error.message, true); } });
-      const on = checkbox(p.enabled);
-      on.addEventListener("change", async () => {
-        try { const r = await api(`/personalization/products/${p.id}`, { method: "PUT", body: JSON.stringify({ enabled: on.checked }) }); if (r.note) toast(r.note); local.redraw(); } catch (error) { on.checked = !on.checked; toast(error.message, true); }
-      });
-      const plan = p.plan;
-      const cap = p.capability;
-      return h("tr", {},
-        h("td", {}, h("strong", { text: p.name }), h("div", { class: "small muted", text: `${p.code || ""} · ${p.supplier || ""}` })),
-        h("td", {}, tpl, h("div", { class: "small muted", text: p.template ? `Using: ${p.template.name} (${p.source})` : "No template" })),
-        h("td", { text: p.methodLabel || "—" }),
-        h("td", {}, cap ? chip(cap.label, cap.status === "supported" ? "ok" : "off") : "—", cap?.status !== "supported" && cap?.note ? h("div", { class: "small warn", text: cap.note }) : null),
-        h("td", {}, plan ? (plan.paid ? `${plan.levels.length} levels · ${plan.variantCount} variants` : "Free") : "—", (plan?.problems || []).map((x) => h("div", { class: "small warn", text: x })), p.needsShopifyUpdate ? h("div", { class: "small warn", text: "Update the Shopify draft to add the new price levels." }) : null),
-        h("td", {}, h("label", { class: "check-row" }, on, h("span", { text: " Enabled" })), btn("Prices", () => overridesDrawer(p), "btn btn-sm")));
-    });
+    const search = input("", { type:"search", placeholder:"Search products…", "aria-label":"Search products" });
+    const cards = h("div", {class:"pz-product-list"});
+    const drawCards = () => {
+      const q=search.value.trim().toLowerCase();
+      const visible=products.filter(p=>[p.name,p.code,p.supplier].some(v=>String(v||"").toLowerCase().includes(q)));
+      fill(cards,...visible.map(p=>{
+        const tpl=select(tplOptions,p.source==="product setting"?p.template?.id||"":"");
+        tpl.addEventListener("change",async()=>{try{await api(`/personalization/products/${p.id}`,{method:"PUT",body:JSON.stringify({templateId:tpl.value||null})});local.redraw();}catch(e){toast(e.message,true);}});
+        const cap=p.capability, plan=p.plan;
+        const on=checkbox(p.enabled);
+        on.disabled=!p.enabled&&(cap?.status!=="supported"||p.template?.status!=="ready"||!plan?.ok);
+        on.addEventListener("change",async()=>{try{const r=await api(`/personalization/products/${p.id}`,{method:"PUT",body:JSON.stringify({enabled:on.checked})});if(r.note)toast(r.note);local.redraw();}catch(e){on.checked=!on.checked;toast(e.message,true);}});
+        return h("article",{class:"panel-card pz-product-card"},
+          h("div",{class:"stack"},h("strong",{text:p.name}),h("p",{class:"small muted",text:[p.code,p.supplier,p.methodLabel].filter(Boolean).join(" · ")}),
+            chip(cap?.status==="supported"?cap.label:"Supplier verification required",cap?.status==="supported"?"ok":"off"),
+            cap?.status!=="supported"?h("p",{class:"hint",text:"Preview and save now; customer orders stay off until verified."}):null),
+          h("div",{class:"stack"},field("Template",tpl),h("p",{class:"small muted",text:p.template?`Using: ${p.template.name}`:"No template"})),
+          h("div",{class:"stack"},h("p",{class:"small muted",text:plan?(plan.paid?`${plan.levels.length} price levels · ${plan.variantCount} variants`:"Free personalization"):"Not configured"}),
+            ...(plan?.problems||[]).map(x=>h("p",{class:"small warn",text:x})),p.needsShopifyUpdate?h("p",{class:"small warn",text:"Update the Shopify draft."}):null,
+            h("label",{class:"check-row"},on," Enabled for customers"),
+            btn(p.template?"Edit personalization":"Add personalization",()=>openProductSetup(p.id,()=>local.redraw()),"btn btn-primary btn-sm"),
+            btn("Prices",()=>overridesDrawer(p),"btn btn-sm")));
+      }), visible.length?null:h("p",{class:"empty",text:"No matching products."}));
+    };
+    search.addEventListener("input",drawCards);drawCards();
     const scope = select([["category", "Category"], ["collection", "Collection ID"], ["product", "Product ID"]], "category");
     const target = input("", { placeholder: "e.g. tumblers" });
     const tplPick = select(ready.map((t) => [t.id, t.name]), ready[0]?.id || "");
@@ -387,8 +532,7 @@
       card("Assignments",
         assignments.length ? h("ul", { class: "plain-list" }, assignments.map((a) => h("li", {}, `${a.scope}: ${a.product_name || a.collection_name || a.target} → ${a.template_name} `, btn("Remove", async () => { await api(`/personalization/assignments/${a.id}`, { method: "DELETE" }); local.redraw(); }, "btn btn-sm")))) : h("p", { class: "muted", text: "None yet." }),
         h("div", { class: "row" }, scope, target, tplPick, assign)),
-      products.length ? h("div", { class: "table-wrap" }, h("table", { class: "data-table" }, h("thead", {}, h("tr", {}, ["Product", "Template", "Method", "Production", "Shopify price levels", ""].map((x) => h("th", { text: x })))), h("tbody", {}, rows)))
-        : h("p", { class: "empty", text: "No customized products yet. Create them in the Product Customizer." })));
+      search,cards));
   }
   function overridesDrawer(p) {
     const tpl = local.templates.find((t) => t.id === p.template?.id);
@@ -677,5 +821,5 @@
   }
 
   S.registerView("personalization", render);
-  window.StudioPersonalization = { render, openItem };
+  window.StudioPersonalization = { render, openItem, openProductSetup };
 })();
