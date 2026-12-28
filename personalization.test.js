@@ -274,6 +274,29 @@ test("Phase 4 end to end: five scenarios, cart protection, order checks, proofs,
   assert.equal(products.find((p) => p.id === sweatshirt.customized.id).capability.status, "supported");
   assert.ok(!graph.length, "no Shopify calls while setting up products");
 
+  // Product-specific setup preserves existing base placements and blocks an unverified supplier at the API.
+  const patterned = await repo.upsertSupplierProduct("yoycol", { id: "PZ-PATTERN", name: "Patterned tote", group: "Bags", placements: [{placement:"front",label:"Front",printAreaWidth:1200,printAreaHeight:1800}] });
+  await repo.upsertVariants(patterned.id, [{ id:"pz-pat-1",skuCode:"PZ-PAT-1",color:"White",size:"One size",price:10 }]);
+  const patternPlacement = [{placement:"front",mode:"pattern",pattern:{scale:1.2}}];
+  const patternedDraft = await repo.createCustomized({name:"Patterned tote",supplierProductId:patterned.id,placements:patternPlacement});
+  const setup = await studio(`/personalization/products/${patternedDraft.id}`);
+  assert.equal(setup.product.name,"Patterned tote");
+  assert.equal(setup.capability.status,"unverified");
+  assert.equal(setup.enabled,false);
+  assert.deepEqual(setup.product.mockups,[]);
+  const quick = (await studio("/personalization/templates",{method:"POST",body:JSON.stringify({name:"Patterned tote — personalization",areas:[{id:"personalization",placement:"front",layout:"monogram",widthIn:3,heightIn:2,box:{x:.2,y:.3,w:.3,h:.2},defaults:{font:"Bodoni Moda",color:"#102941"}}],fields:[{id:"customer_value",type:"monogram",required:true,area:"personalization",maxLength:3}],pricing:{rules:[{id:"personalization",kind:"text",amount:5,basis:"per_item"}]}})})).template;
+  await studio(`/personalization/templates/${quick.id}`,{method:"PUT",body:JSON.stringify({status:"ready"})});
+  await studio(`/personalization/products/${patternedDraft.id}`,{method:"PUT",body:JSON.stringify({templateId:quick.id,enabled:false})});
+  const afterSetup=await studio(`/personalization/products/${patternedDraft.id}`);
+  assert.equal(afterSetup.template.id,quick.id);
+  assert.equal(afterSetup.template.areas[0].defaults.font,"Bodoni Moda");
+  assert.deepEqual(afterSetup.template.areas[0].box,{x:.2,y:.3,w:.3,h:.2});
+  assert.equal(afterSetup.plan.levels.some(l=>l.amount===5),true);
+  assert.deepEqual((await repo.getCustomized(patternedDraft.id)).placements,patternPlacement);
+  await assert.rejects(studio(`/personalization/products/${patternedDraft.id}`,{method:"PUT",body:JSON.stringify({enabled:true})}),/Supplier personalization fulfillment is not verified/);
+  assert.equal((await studio(`/personalization/products/${patternedDraft.id}`)).enabled,false);
+  assert.ok(!graph.length,"saving personalization did not change Shopify");
+
   // Owner preview works while customers still see nothing.
   const ownerConfig = await fetch(`${origin}/api/personalize/product?id=${encodeURIComponent(sweatshirt.productGid)}`, { headers: { Cookie: owner } }).then((r) => r.json());
   assert.equal(ownerConfig.preview, true);
