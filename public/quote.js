@@ -35,7 +35,7 @@
       for (const file of list) {
         filesInfo.append(el("p", { class: "pz-muted", text: `Uploading ${file.name} securely…` }));
         try {
-          if (!window.IconicPersonalize) await new Promise((resolve, reject) => { const s = document.createElement("script"); s.src = "/personalize.js?v=2"; s.onload = resolve; s.onerror = reject; document.head.append(s); });
+          if (!window.IconicPersonalize) await new Promise((resolve, reject) => { const s = document.createElement("script"); s.src = "/personalize.js?v=3"; s.onload = resolve; s.onerror = reject; document.head.append(s); });
           const storage = status.storage === "local" ? "local" : "blob";
           const { file: saved } = await window.IconicPersonalize.secureUpload(file, { base: "/api/personalize", storage, prefix: "incoming", finalize: "/api/personalize/files", body: { role: "original", fileName: file.name } });
           fileIds.push(saved.id);
