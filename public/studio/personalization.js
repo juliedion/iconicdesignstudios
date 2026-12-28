@@ -398,7 +398,7 @@
     style.addEventListener("change",()=>chooseStyle(style.value));
     const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram style",style),
       h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
-      h("p",{class:"hint",text:"Select a style to preview your initials. Shaped block styles use custom vector letterforms; the other styles can use any listed font."}));
+      h("p",{class:"hint",text:"Select a style to preview your initials. Shaped styles use fixed, filled lettering; other styles can use any listed font."}));
     let previewKey="",previewVersion=0;
     async function renderStyleChoices(){
       const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
