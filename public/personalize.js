@@ -100,7 +100,77 @@
     return { texts, pictures };
   }
 
-  const MONOGRAM_STYLES = [["classic","Classic — large center"],["straight","Straight — equal initials"],["stacked","Stacked — two small, one large"],["diamond","Diamond — raised center"],["circle","Circle frame"],["oval","Oval frame"]];
+  const MONOGRAM_STYLES = [["classic","Classic — large center"],["straight","Straight — equal initials"],["stacked","Stacked — two small, one large"],["diamond","Raised center — diamond arrangement"],["circle","Circle frame"],["oval","Oval frame"],["round_block","Round block — shaped initials"],["diamond_block","Diamond block — shaped initials"],["hex_block","Hexagon — shaped initials"],["oct_block","Octagon — shaped initials"],["shield_block","Shield — shaped initials"],["tall_block","Tall narrow — geometric initials"],["double_round","Double-line round"],["square_block","Square block — geometric initials"],["interlock","Interlocking serif"],["formal_script","Formal calligraphy"],["ornate_script","Ornamental script"],["heritage","Heritage serif"],["crest","Heraldic crest"],["flourished","Flourished vintage"],["framed","Double rectangular frame"],["deco","Art Deco — tall center"],["varsity","Collegiate — bold initials"],["split_stack","Split stack — large last initial"]];
+  const MONOGRAM_FONTS = {"interlock":"Bodoni Moda","formal_script":"Pinyon Script","ornate_script":"Great Vibes","heritage":"Cinzel","crest":"Cinzel","flourished":"Cormorant Garamond","framed":"Libre Caslon Display","deco":"Bebas Neue","varsity":"Graduate","split_stack":"Barlow Condensed"};
+  const GEOMETRIC_MONOGRAMS = ["round_block","diamond_block","hex_block","oct_block","shield_block","tall_block","double_round","square_block"];
+  // Original stroke alphabets; each glyph can be independently deformed into the requested silhouette.
+  // Coordinates are normalized; sloped and curved silhouette edges are generated from the slot position.
+  const MONOGRAM_GLYPHS = {
+    A:"0,1 0,0.22 .5,0 1,.22 1,1|0,.52 1,.52",B:"0,1 0,0 .78,0 1,.16 1,.36 .77,.5 0,.5|.77,.5 1,.65 1,.84 .78,1 0,1",
+    C:"1,.12 .78,0 .22,0 0,.14 0,.86 .22,1 .78,1 1,.88",D:"0,1 0,0 .72,0 1,.19 1,.81 .72,1 0,1",
+    E:"1,0 0,0 0,1 1,1|0,.5 .82,.5",F:"1,0 0,0 0,1|0,.5 .82,.5",
+    G:"1,.12 .78,0 .22,0 0,.14 0,.86 .22,1 1,1 1,.55 .58,.55",H:"0,0 0,1|1,0 1,1|0,.5 1,.5",
+    I:"0,0 1,0|.5,0 .5,1|0,1 1,1",J:"0,0 1,0 1,.84 .78,1 .22,1 0,.84 0,.64",
+    K:"0,0 0,1|1,0 0,.5 1,1",L:"0,0 0,1 1,1",M:"0,1 0,0 .5,.52 1,0 1,1",
+    N:"0,1 0,0 1,1 1,0",O:".2,0 .8,0 1,.14 1,.86 .8,1 .2,1 0,.86 0,.14 .2,0",
+    P:"0,1 0,0 .76,0 1,.18 1,.38 .76,.54 0,.54",Q:".2,0 .8,0 1,.14 1,.86 .8,1 .2,1 0,.86 0,.14 .2,0|.56,.7 1,1",
+    R:"0,1 0,0 .76,0 1,.18 1,.38 .76,.54 0,.54|.48,.54 1,1",S:"1,.12 .78,0 .22,0 0,.15 0,.37 .22,.5 .78,.5 1,.63 1,.85 .78,1 .22,1 0,.88",
+    T:"0,0 1,0|.5,0 .5,1",U:"0,0 0,.84 .22,1 .78,1 1,.84 1,0",
+    V:"0,0 .5,1 1,0",W:"0,0 .25,1 .5,.54 .75,1 1,0",X:"0,0 1,1|1,0 0,1",Y:"0,0 .5,.48 1,0|.5,.48 .5,1",Z:"0,0 1,0 0,1 1,1"
+  };
+  function strokeVertices(ctx,pts){ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();}
+  function drawGeometricMonogram(ctx,letters,style,W,H,color,tracking){
+    if(!letters.length||letters.some(l=>!Object.hasOwn(MONOGRAM_GLYPHS,l.toUpperCase())))return false;
+    const d=Math.min(W,H), shaped=!["tall_block","square_block"].includes(style);
+    const aw=shaped?d*.83:Math.min(W*.89,H*(style==="tall_block"?.66:1.15));
+    const ah=shaped?d*.83:Math.min(H*.88,d*.91), x0=(W-aw)/2,y0=(H-ah)/2;
+    const gap=Math.max(.025,.075+tracking*.12), slot=(1-gap*(letters.length-1))/letters.length;
+    const envelope=u=>{
+      const x=Math.abs(2*u-1);
+      if(style==="round_block"||style==="double_round")return Math.sqrt(Math.max(.035,1-x*x));
+      if(style==="diamond_block")return Math.max(.13,1-x);
+      if(style==="hex_block")return Math.min(1,1.7*(1-x)+.13);
+      if(style==="oct_block")return Math.min(1,2.4*(1-x)+.33);
+      if(style==="shield_block")return Math.max(.35,1-x*.68);
+      return 1;
+    };
+    ctx.save();ctx.strokeStyle=color;ctx.lineCap="square";ctx.lineJoin="round";
+    ctx.lineWidth=d*(style==="double_round"?.012:style==="tall_block"?.038:.047);
+    letters.forEach((letter,i)=>{
+      const glyph=MONOGRAM_GLYPHS[letter.toUpperCase()];
+      const map=(x,y,offset=0)=>{
+        const u=.055+.89*(i*(slot+gap)+x*slot);
+        const e=envelope(u), center=style==="shield_block"?.4+.09*e:.5;
+        return [x0+u*aw+offset,y0+(center+(y-.5)*e)*ah];
+      };
+      for(const line of glyph.split("|")){
+        const coords=line.split(" ").map(p=>p.split(",").map(Number)),pts=[];
+        for(let k=0;k<coords.length-1;k++){const a=coords[k],b=coords[k+1];for(let j=0;j<9;j++){const t=j/8;pts.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}
+        const offsets=style==="double_round"?[-d*.012,d*.012]:[0];
+        offsets.forEach(o=>strokeVertices(ctx,pts.map(([x,y])=>map(x,y,o))));
+      }
+    });
+    ctx.restore();return true;
+  }
+  function drawDecorativeFrame(ctx,style,W,H,color){
+    const d=Math.min(W,H),x=W/2,y=H/2,r=d*.43;
+    ctx.save();ctx.strokeStyle=color;ctx.lineWidth=d*.012;ctx.lineJoin="round";ctx.lineCap="round";
+    if(style==="crest"){
+      strokeVertices(ctx,[[x,y-r],[x+r*.8,y-r*.73],[x+r*.73,y+r*.30],[x,y+r],[x-r*.73,y+r*.30],[x-r*.8,y-r*.73],[x,y-r]]);
+      strokeVertices(ctx,[[x,y-r*.88],[x+r*.67,y-r*.65],[x+r*.6,y+r*.26],[x,y+r*.85],[x-r*.6,y+r*.26],[x-r*.67,y-r*.65],[x,y-r*.88]]);
+    }else if(style==="framed"){
+      for(const k of [.92,.84]){const a=W*k/2,b=H*k/2;strokeVertices(ctx,[[x-a,y-b],[x+a,y-b],[x+a,y+b],[x-a,y+b],[x-a,y-b]]);}
+    }else{
+      const span=Math.min(W*.78,d*1.05),h=d*.14;
+      for(const sign of [-1,1]){
+        const cy=y+sign*d*.36;ctx.beginPath();ctx.moveTo(x-span/2,cy);
+        ctx.bezierCurveTo(x-span*.35,cy-sign*h,x-span*.14,cy+sign*h,x,cy-sign*h*.25);
+        ctx.bezierCurveTo(x+span*.14,cy+sign*h,x+span*.35,cy-sign*h,x+span/2,cy);ctx.stroke();
+        if(style==="ornate_script"){ctx.beginPath();ctx.ellipse(x,cy,span*.08,h*.34,0,0,Math.PI*2);ctx.stroke();}
+      }
+    }
+    ctx.restore();
+  }
   const ORNAMENT_STYLES = [["none","None"],["line","Single line"],["double","Double line"],["swash","Elegant swash"],["swirl","Double swirl"],["flourish","Ornate flourish"]];
   const bound = (n,min,max,fallback=0) => Number.isFinite(Number(n)) ? Math.max(min,Math.min(max,Number(n))) : fallback;
   const trackingFor = area => bound(area.letterSpacing,-.15,.4);
@@ -194,6 +264,12 @@
       const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
       const letters = Array.from(m.value.trim().replace(/\s/g, ""));
       const style=MONOGRAM_STYLES.some(([id])=>id===area.monogramStyle)?area.monogramStyle:"classic";
+      if (GEOMETRIC_MONOGRAMS.includes(style)&&drawGeometricMonogram(ctx,letters,style,W,H,color,tracking))return;
+      if (["crest","framed","flourished","ornate_script"].includes(style)) {
+        drawDecorativeFrame(ctx,style,W,H,color);
+        const w=style==="crest"?Math.min(W,H)*.58:W*.73,h=H*(style==="crest"?.55:.59);
+        ctx.translate((W-w)/2,(H-h)/2);W=w;H=h;
+      }
       if (style==="circle"||style==="oval") {
         const rx=(style==="circle"?Math.min(W,H):W)*.46,ry=(style==="circle"?Math.min(W,H):H)*.46;
         ctx.save();ctx.strokeStyle=color;ctx.lineWidth=Math.min(W,H)*.012;ctx.beginPath();
@@ -210,19 +286,22 @@
         drawTracked(ctx,letters[0],W*.27,H*.36,size,tracking);
         const second=fitFont(ctx,letters[1],font,W*.44,H*.64,weight,tracking);
         drawTracked(ctx,letters[1],W*.73,H*.64,second,tracking);
-      } else if (letters.length===3 && style==="stacked") {
+      } else if (letters.length===3 && (style==="stacked"||style==="split_stack")) {
         const small=H*.37;
         const first=fitFont(ctx,letters[0],font,W*.38,small,weight,tracking);
-        drawTracked(ctx,letters[0],W*.23,H*.26,first,tracking);
+        drawTracked(ctx,letters[0],W*(style==="split_stack"?.77:.23),H*.26,first,tracking);
         const third=fitFont(ctx,letters[2],font,W*.38,small,weight,tracking);
-        drawTracked(ctx,letters[2],W*.23,H*.74,third,tracking);
+        drawTracked(ctx,letters[2],W*(style==="split_stack"?.77:.23),H*.74,third,tracking);
         const center=fitFont(ctx,letters[1],font,W*.52,H*.87,weight,tracking);
-        drawTracked(ctx,letters[1],W*(.72+tracking*.16),H/2,center,tracking);
+        drawTracked(ctx,letters[1],W*((style==="split_stack"?.28:.72)+tracking*.16),H/2,center,tracking);
+      } else if (letters.length===3 && style==="varsity") {
+        const size=fitFont(ctx,letters.join(""),font,W*.92,H*.72,weight,tracking);
+        drawTracked(ctx,letters.join(""),W/2,H/2,size,tracking);
       } else if (letters.length === 3 && style!=="straight") {
         // Classic three-letter monogram: larger center letter, measured so letters never overlap and always fit.
         const measure = (text, size) => { ctx.font = `${weight} ${size}px "${font}", Georgia, serif`; return ctx.measureText(text).width; };
-        let big = H * (style==="diamond"?.65:.82);
-        const layout = (b) => { const sm = b * 0.66; const gap = b * Math.max(-.09,.06+tracking); const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
+        let big = H * (style==="diamond"?.65:style==="deco"?.96:style==="formal_script"?.9:.82);
+        const layout = (b) => { const sm = b * (style==="heritage"?.78:style==="deco"?.79:style==="formal_script"?.61:.66); const gap = b * (style==="interlock"||style==="formal_script"||style==="ornate_script"?Math.max(-.24,-.14+tracking):Math.max(-.09,.06+tracking)); const wl = measure(letters[0], sm), wm = measure(letters[1], b), wr = measure(letters[2], sm); return { sm, gap, wl, wm, wr, total: wl + wm + wr + gap * 2 }; };
         let m = layout(big);
         if (m.total > W - pad * 2) { big *= (W - pad * 2) / m.total; m = layout(big); }
         const left = W / 2 - m.total / 2;
@@ -934,5 +1013,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, MONOGRAM_STYLES, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, MONOGRAM_STYLES, MONOGRAM_FONTS, GEOMETRIC_MONOGRAMS, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
 })();

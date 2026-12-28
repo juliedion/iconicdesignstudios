@@ -702,3 +702,6 @@ canvas, video, svg { max-width: 100%; }
 .pz-style-choice[aria-pressed="true"]{border-color:#d80a73;box-shadow:inset 0 0 0 1px #d80a73;background:#fff5fa;color:#b5085f;font-weight:700}
 .pz-style-choice:focus-visible{outline:2px solid #102941;outline-offset:2px}
 @media(max-width:440px){.pz-style-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.pz-style-grid{max-height:390px;overflow-y:auto;padding:2px 4px 4px 2px;align-content:start}
+.pz-style-choice canvas{background:#fff}

@@ -197,7 +197,7 @@ function cleanArea(a, index) {
     },
     ...(photoQuad ? {photoQuad, photoMockupId} : {}),
     ...(a?.letterSpacing != null ? {letterSpacing: num(a.letterSpacing,-.15,.4,0)} : {}),
-    ...(["classic","straight","stacked","diamond","circle","oval"].includes(a?.monogramStyle) ? {monogramStyle:a.monogramStyle} : {}),
+    ...(["classic","straight","stacked","diamond","circle","oval","round_block","diamond_block","hex_block","oct_block","shield_block","tall_block","double_round","square_block","interlock","formal_script","ornate_script","heritage","crest","flourished","framed","deco","varsity","split_stack"].includes(a?.monogramStyle) ? {monogramStyle:a.monogramStyle} : {}),
     ...(a?.ornaments && typeof a.ornaments==="object" ? {ornaments:{
       ...Object.fromEntries(["top","bottom","left","right"].map(side=>[side,["line","double","swash","swirl","flourish"].includes(a.ornaments[side])?a.ornaments[side]:"none"])),
       size:num(a.ornaments.size,.5,1.25,1),weight:num(a.ornaments.weight,.5,2,1)
