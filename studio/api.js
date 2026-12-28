@@ -459,7 +459,7 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
   // ---------- customized products ----------
   if (route === "/customized") {
     if (method === "GET") {
-      await send(response, 200, { products: await repo.listCustomized({ collectionId: url.searchParams.get("collection") || undefined }) });
+      await send(response, 200, { products: await repo.listCustomized({ collectionId: url.searchParams.get("collection") || undefined, status: url.searchParams.get("status") === "archived" ? "archived" : undefined, limit: 500 }) });
       return true;
     }
     if (method === "POST") {
@@ -486,12 +486,32 @@ async function handleDataApi({ request, response, route, url, env, fetchImpl, se
       return true;
     }
   }
-  const customMatch = route.match(new RegExp(`^/customized/(${UUID})(/approval|/yoycol-template|/yoycol-template/refresh)?$`));
+  const customMatch = route.match(new RegExp(`^/customized/(${UUID})(/approval|/archive|/restore|/yoycol-template|/yoycol-template/refresh)?$`));
   if (customMatch) {
     const [, id, action] = customMatch;
     const current = await repo.getCustomized(id);
     if (!current) throw new ApiError(404, "Customized product not found.");
     if (!action && method === "GET") { await send(response, 200, { product: current }); return true; }
+    if ((action === "/archive" || action === "/restore") && method === "POST") {
+      const body = await readJson(request);
+      if (body.confirm !== true) throw new ApiError(400, "Confirm this product removal or restoration.");
+      if (action === "/restore") {
+        if (current.status !== "archived") throw new ApiError(409, "This product is not archived.");
+        await send(response, 200, { product: await repo.restoreCustomized(id), shopifyRestored: false });
+        return true;
+      }
+      const gids = [...new Set((await repo.getShopifyMappings(id)).map(m => m.shopify_product_gid).filter(Boolean))];
+      if (gids.length > 1) throw new ApiError(409, "Multiple Shopify product links found. Review the mapping before removing this item.");
+      let shopify = null;
+      if (gids.length) {
+        const other = await db.query("SELECT 1 FROM shopify_mappings WHERE shopify_product_gid = $1 AND customized_product_id <> $2 LIMIT 1", [gids[0], id]);
+        if (other.length) throw new ApiError(409, "This Shopify listing is shared with another Studio product. Review the mapping before removing it.");
+        shopify = await shopifyAdmin.archiveProduct(env, fetchImpl, gids[0]);
+      }
+      await send(response, 200, { product: await repo.archiveCustomized(id), shopify });
+      return true;
+    }
+    if (current.status === "archived") throw new ApiError(409, "Restore this product before editing or approving it.");
     if (!action && method === "PUT") {
       const body = await readJson(request);
       const placements = body.placements ? sanitizePlacements(body.placements) : null;

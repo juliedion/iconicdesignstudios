@@ -15,24 +15,94 @@
     return h("label", { class: "field" }, h("span", { text: label }), control, hint ? h("small", { class: "hint", text: hint }) : null);
   }
 
-  async function renderList() {
+  let productListMode = "active";
+  let productListQuery = "";
+
+  async function renderList(report = null) {
     const root = $("#products-root");
     fill(root, h("div", { class: "loading", text: "Loading products…" }));
     try {
-      const { products } = await api("/customized");
-      if (!products.length) {
-        fill(root, h("div", { class: "empty" }, h("p", { text: "No customized products yet. Create one in the Customizer or Collections." })));
-        return;
+      const archived = productListMode === "archived";
+      const { products } = await api(archived ? "/customized?status=archived" : "/customized");
+      const selected = new Set();
+      const search = h("input", { type: "search", value: productListQuery, placeholder: "Search products by name or design", "aria-label": "Search products" });
+      const grid = h("div", { class: "design-grid" });
+      const count = h("span", { class: "muted small", "aria-live": "polite" });
+      const all = h("button", { class: "btn", type: "button", text: "Select all shown" });
+      const clear = h("button", { class: "btn", type: "button", text: "Clear selection" });
+      const action = h("button", { class: "btn btn-primary", type: "button", disabled: true, text: archived ? "Restore selected" : "Remove selected" });
+      const activeTab = h("button", { class: "btn", type: "button", "aria-pressed": String(!archived), text: "Active products", onclick: () => { productListMode = "active"; renderList(); } });
+      const archiveTab = h("button", { class: "btn", type: "button", "aria-pressed": String(archived), text: "Archived products", onclick: () => { productListMode = "archived"; renderList(); } });
+      const progress = h("div", { class: "stack", "aria-live": "polite", role: "status" });
+      let busy = false;
+      let visible = [];
+      function sync() {
+        count.textContent = `${selected.size} selected · ${visible.length} shown`;
+        action.textContent = `${archived ? "Restore" : "Remove"} selected (${selected.size})`;
+        action.disabled = busy || !selected.size;
+        all.disabled = busy || !visible.length || visible.every(p => selected.has(p.id));
+        clear.disabled = busy || !selected.size;
+        grid.querySelectorAll("input[type=checkbox]").forEach(box => { box.disabled = busy; box.checked = selected.has(box.value); });
+        grid.querySelectorAll("button").forEach(button => { button.disabled = busy; });
+        search.disabled = activeTab.disabled = archiveTab.disabled = busy;
       }
-      fill(root, h("div", { class: "design-grid" }, products.map((p) =>
-        h("button", { type: "button", class: "design-card", onclick: () => renderDetail(p.id) },
-          h("div", { class: "thumb" }, S.img(p.mockups?.find((m) => /front/i.test(m.view_name || ""))?.url || p.mockups?.[0]?.url || p.product_image, p.name)),
-          h("div", { class: "meta" },
-            h("span", { class: "product-cat", text: p.code }),
-            h("span", { class: "name", text: p.name }),
-            h("div", { class: "actions" },
-              h("span", { class: `status ${p.status}`, text: STATUS[p.status] || p.status }),
-              h("span", { class: `status ${p.approval_status === "approved" ? "approved" : p.approval_status === "rejected" ? "rejected" : "needs_review"}`, text: p.approval_status })))))));
+      function draw() {
+        const query = productListQuery.trim().toLowerCase();
+        visible = products.filter(p => !query || [p.name, p.code, p.design_name, p.product_name].some(v => String(v || "").toLowerCase().includes(query)));
+        for (const id of selected) if (!visible.some(p => p.id === id)) selected.delete(id);
+        if (!visible.length) {
+          grid.replaceChildren(h("div", { class: "empty", text: query ? "No products match your search." : archived ? "No archived products." : "No active customized products yet." }));
+        } else {
+          grid.replaceChildren(...visible.map(p => {
+            const checkbox = h("input", { type: "checkbox", value: p.id, checked: selected.has(p.id), "aria-label": `Select ${p.name}` });
+            checkbox.addEventListener("change", () => { if (checkbox.checked) selected.add(p.id); else selected.delete(p.id); sync(); });
+            const body = [
+              h("div", { class: "thumb" }, S.img(p.mockups?.find(m => /front/i.test(m.view_name || ""))?.url || p.mockups?.[0]?.url || p.product_image, p.name)),
+              h("div", { class: "meta" }, h("span", { class: "product-cat", text: p.code }), h("span", { class: "name", text: p.name }),
+                h("div", { class: "actions" }, h("span", { class: `status ${p.status}`, text: STATUS[p.status] || p.status }),
+                  p.shopify_linked ? h("span", { class: "chip navy", text: "Shopify linked" }) : null))
+            ];
+            return h("div", { class: "panel-card stack", style: "padding:8px;gap:8px" },
+              h("label", { class: "check", style: "display:flex;align-items:center;gap:8px" }, checkbox, "Select product"),
+              archived ? h("div", { class: "design-card" }, ...body) : h("button", { type: "button", class: "design-card", "aria-label": `Preview ${p.name}`, onclick: () => renderDetail(p.id) }, ...body));
+          }));
+        }
+        sync();
+      }
+      search.addEventListener("input", () => { productListQuery = search.value; draw(); });
+      all.addEventListener("click", () => { visible.forEach(p => selected.add(p.id)); sync(); });
+      clear.addEventListener("click", () => { selected.clear(); sync(); });
+      action.addEventListener("click", async () => {
+        if (busy || !selected.size) return;
+        const targets = visible.filter(p => selected.has(p.id));
+        const linked = targets.filter(p => p.shopify_linked).length;
+        const verb = archived ? "Restore" : "Remove";
+        const details = targets.slice(0, 12).map(p => `• ${p.name}`).join("\n") + (targets.length > 12 ? `\n… and ${targets.length - 12} more` : "");
+        const consequence = archived
+          ? "Restores products to Studio as unpublished drafts. Linked Shopify listings stay archived; nothing is republished."
+          : `Moves these products to the Studio archive.${linked ? ` Also archives ${linked} linked Shopify listing(s), removing them from sale.` : ""} Original artwork, files and order history are retained. No permanent deletion.`;
+        if (!window.confirm(`${verb} ${targets.length} selected product(s)?\n\n${details}\n\n${consequence}`)) return;
+        busy = true;
+        sync();
+        let success = 0;
+        const errors = [];
+        for (const [i, p] of targets.entries()) {
+          fill(progress, h("p", { class: "progress", text: `${verb} · ${i + 1} of ${targets.length}: ${p.name}` }));
+          try {
+            await api(`/customized/${p.id}/${archived ? "restore" : "archive"}`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+            success++;
+          } catch (error) { errors.push(`${p.name}: ${error.message}`); }
+        }
+        toast(`${success} product(s) ${archived ? "restored" : "removed"}${errors.length ? `; ${errors.length} need attention` : ""}`, !!errors.length);
+        await renderList({ text: `${success} of ${targets.length} product(s) ${archived ? "restored to Studio drafts" : "removed"}.`, errors });
+      });
+      fill(root, h("div", { class: "stack" },
+        h("div", { class: "actions" }, activeTab, archiveTab),
+        h("p", { class: "hint", text: archived ? "Restore products to Studio as drafts. Shopify listings will not be republished." : "Select the products you no longer want. Removing them archives the product and any linked Shopify listing, but keeps the original artwork." }),
+        report?.text ? h("div", { class: "stack" }, h("p", { class: report.errors?.length ? "warn" : "ok-note", text: report.text }), report.errors?.length ? h("ul", { class: "plain-list" }, report.errors.map(message => h("li", { class: "warn", text: message }))) : null) : null,
+        search, h("div", { class: "actions" }, all, clear, action, count), progress, grid,
+        products.length === 500 ? h("p", { class: "hint", text: "Showing up to 500 products. Remove or restore these before loading more." }) : null));
+      draw();
     } catch (error) {
       fill(root, h("div", { class: "empty", text: error.message }));
     }
@@ -49,6 +119,7 @@
       return;
     }
     const sections = {
+      preview: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading finished-product preview…" })),
       mockups: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading…" })),
       pricing: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading pricing (fetching live shipping quotes)…" })),
       listing: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading listing…" })),
@@ -63,6 +134,7 @@
         renderDetail(id);
       } catch (error) { toast(error.message, true); }
     };
+    sections.approveButton = h("button", { class: "btn btn-primary", type: "button", disabled: true, onclick: () => approval("approved"), text: "Approve product" });
     fill(root, h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: renderList, text: "← All products" })),
       h("div", {}, h("p", { class: "eyebrow", text: `${product.code} · ${product.product_name}` }),
@@ -70,9 +142,10 @@
         h("div", { class: "actions", style: "margin-top:8px" },
           h("span", { class: `status ${product.status}`, text: STATUS[product.status] || product.status }),
           h("span", { class: `status ${product.approval_status === "approved" ? "approved" : product.approval_status === "rejected" ? "rejected" : "needs_review"}`, text: `Approval: ${product.approval_status}` }),
-          h("button", { class: "btn btn-primary", type: "button", onclick: () => approval("approved"), text: "Approve product" }),
-          h("button", { class: "btn", type: "button", onclick: () => approval("rejected"), text: "Reject" }),
-          h("button", { class: "btn", type: "button", onclick: () => { S.state.customizeCustomizedId = product.id; S.showView("customize"); }, text: "Open in Customizer" }))),
+          h("button", { class: "btn", type: "button", onclick: () => { S.state.customizeCustomizedId = product.id; S.showView("customize"); }, text: "Edit design" }))),
+      sections.preview,
+      h("div", { class: "actions" }, sections.approveButton, h("button", { class: "btn", type: "button", onclick: () => approval("rejected"), text: "Reject product" })),
+      h("p", { class: "hint", text: "Select and save at least one finished mockup before approving. Approval does not publish." }),
       h("h3", { class: "eyebrow", text: "Quality review" }),
       window.StudioAutomation ? h("div", { class: "panel-card stack" }, window.StudioAutomation.qualityPanel(id, product.quality_review, { onChange: (r) => { product.quality_review = r; } })) : null,
       h("h3", { class: "eyebrow", text: "1. Listing images" }), sections.mockups,
@@ -87,6 +160,14 @@
       })() : null,
       h("h3", { class: "eyebrow", text: "3. Shopify listing" }), sections.listing,
       h("h3", { class: "eyebrow", text: "4. Shopify draft" }), sections.shopify));
+    sections.pricing.addEventListener("studio-pricing-saved", async () => {
+      try {
+        const data = await api(`/customized/${id}/listing`);
+        renderFinishedPreview(product, sections.preview, data);
+      sections.approveButton.disabled = !data.listing.images.length;
+        renderShopify(id, product, sections, data);
+      } catch (error) { toast(`Could not refresh preview: ${error.message}`, true); }
+    });
     loadPricing(id, sections.pricing);
     loadListing(id, product, sections);
   }
@@ -98,6 +179,7 @@
         ? await api(`/customized/${id}/pricing`, { method: "PUT", body: JSON.stringify(overrides) })
         : await api(`/customized/${id}/pricing`);
       renderPricing(id, box, context);
+      if (overrides) box.dispatchEvent(new Event("studio-pricing-saved"));
     } catch (error) {
       fill(box, h("p", { class: "warn", text: error.message }));
     }
@@ -172,12 +254,71 @@
   async function loadListing(id, product, sections, body = null) {
     try {
       const data = body ? await api(`/customized/${id}/listing`, { method: "PUT", body: JSON.stringify(body) }) : await api(`/customized/${id}/listing`);
+      renderFinishedPreview(product, sections.preview, data);
+      sections.approveButton.disabled = !data.listing.images.length;
       renderMockups(id, product, sections, data);
       renderListing(id, product, sections, data);
       renderShopify(id, product, sections, data);
     } catch (error) {
+      sections.approveButton.disabled = true;
+      fill(sections.preview, h("p", { class: "warn", text: `Preview could not be loaded: ${error.message}` }));
       fill(sections.listing, h("p", { class: "warn", text: error.message }));
     }
+  }
+
+  // Review the finished mockups, not the unprinted supplier blank.
+  function renderFinishedPreview(product, box, data) {
+    const listing = data.listing;
+    const selected = listing.images || [];
+    const gallery = selected.length ? selected : (data.mockups || []).map(m => ({
+      url: m.url, alt: m.view_name || listing.title, view: m.view_name, color: m.color
+    }));
+    const imagePanel = h("div", { class: "stack", style: "min-width:0" });
+    const focal = h("div", { style: "min-height:160px;display:grid;place-items:center;background:#f7f5f2;border-radius:8px;overflow:hidden" });
+    const caption = h("p", { class: "muted small", "aria-live": "polite" });
+    const thumbs = h("div", { class: "actions", style: "flex-wrap:wrap;gap:8px" });
+    const buttons = [];
+    const show = (index) => {
+      const image = gallery[index];
+      if (!image) return;
+      const picture = S.img(image.url, image.alt || listing.title);
+      picture.style.cssText = "display:block;width:100%;max-height:540px;object-fit:contain";
+      fill(focal, picture);
+      caption.textContent = [image.view || image.alt, image.color].filter(Boolean).join(" · ");
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+    };
+    gallery.forEach((image, index) => {
+      const thumbnail = S.img(image.url, image.alt || "Product mockup");
+      thumbnail.style.cssText = "width:72px;height:72px;object-fit:contain;display:block";
+      const b = h("button", { type: "button", class: "btn", style: "padding:4px;min-width:82px", "aria-label": `Preview ${image.view || image.alt || "image"} ${index + 1}`, "aria-pressed": "false", onclick: () => show(index) }, thumbnail);
+      buttons.push(b);
+      thumbs.append(b);
+    });
+    if (gallery.length) { imagePanel.append(focal, caption, thumbs); show(0); }
+    else imagePanel.append(h("div", { class: "empty" }, h("p", { text: "No finished mockup yet. Open the Customizer and create mockups to see the finished product before you approve it." })));
+    const variants = listing.variants || [];
+    const options = h("select", { "aria-label": "Preview variant" }, variants.map((v, i) => h("option", {
+      value: String(i), text: v.optionValues.map(o => o.name).join(" / ") || "Default"
+    })));
+    const price = h("h3", { style: "font-size:24px;margin:0;color:var(--navy)" });
+    const variantImageNote = h("p", { class: "hint", "aria-live": "polite" });
+    const updateVariant = () => {
+      const variant = variants[Number(options.value) || 0];
+      price.textContent = variant?.price == null ? "Price not saved yet" : money(variant.price);
+      const color = variant?.optionValues?.find(o => o.optionName === "Color")?.name;
+      const match = gallery.findIndex(img => (variant?.imageUrl && img.url === variant.imageUrl) || (color && img.color && String(img.color).toLowerCase() === String(color).toLowerCase()));
+      if (match >= 0) show(match);
+      variantImageNote.textContent = color && match < 0 ? "No matching mockup for this color. The gallery shows other available views." : "";
+    };
+    options.addEventListener("change", updateVariant);
+    updateVariant();
+    fill(box, h("div", { class: "stack" },
+      h("h3", { text: "Finished product preview" }),
+      h("p", { class: "hint", text: selected.length ? "These are the saved listing images. Click a thumbnail to inspect each view. This is a private mockup preview, not a published storefront or a physical sample." : "These are available mockups; select and save the listing images below before creating a draft." }),
+      h("div", { class: "split" }, imagePanel,
+        h("div", { class: "stack" }, h("h2", { text: listing.title }), price,
+          variants.length ? field("Choose a color / size to preview", options) : null, variantImageNote,
+          h("p", { class: "hint", text: "Preview uses saved prices and listing details. Save changes below before approving." })))));
   }
 
   function renderMockups(id, product, sections, data) {

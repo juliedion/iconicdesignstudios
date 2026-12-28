@@ -275,3 +275,47 @@ test("signed-link rewriting copies payloads and never mutates frozen objects", a
   assert.deepEqual(out, { defaults: { rate: 0.029, nested: { label: "x" }, list: [1, "a"] }, when: new Date(0) });
   assert.notEqual(out.defaults, frozen);
 });
+
+
+test("confirmed product removal archives linked Shopify listing, preserves product, and restores Studio only", async (context) => {
+  const log = [];
+  let shopifyStatus = "ACTIVE", writes = 0;
+  const env = makeEnv({ SHOPIFY_STORE_DOMAIN: "archive-test.myshopify.com", SHOPIFY_ADMIN_CLIENT_ID: "cid", SHOPIFY_ADMIN_CLIENT_SECRET: "secret" });
+  const gid = "gid://shopify/Product/123";
+  const service = fakeServices(log);
+  const fetchImpl = async (url, init = {}) => {
+    if (new URL(url).host !== env.SHOPIFY_STORE_DOMAIN) return service(url, init);
+    if (url.endsWith("/oauth/access_token")) return Response.json({ access_token: "mock", expires_in: 86400 });
+    const p = JSON.parse(init.body);
+    if (p.query.includes("mutation ArchiveProduct")) {
+      assert.deepEqual(p.variables, { product: { id: gid, status: "ARCHIVED" } });
+      shopifyStatus = "ARCHIVED"; writes++;
+      return Response.json({ data: { productUpdate: { product: { id: gid, status: shopifyStatus }, userErrors: [] } } });
+    }
+    return Response.json({ data: { product: { id: gid, status: shopifyStatus } } });
+  };
+  const { server, call } = await startStudio(env, fetchImpl);
+  context.after(() => new Promise(resolve => server.close(resolve)));
+  const selected = await call("/selections", { method: "POST", body: { productId: "6319" } });
+  const { product } = await call("/customized", { method: "POST", body: { supplierProductId: selected.selections[0].id, name: "Archive fixture", placements: [] } });
+  const db = await require("./studio/db").getDatabase(env);
+  const repo = require("./studio/repo").createRepo(db);
+  await repo.saveShopifyMappings(product.id, gid, [], "print_on_demand");
+  assert.equal((await call("/customized")).products[0].shopify_linked, true);
+  assert.equal((await call(`/customized/${product.id}/archive`, { method: "POST", body: {} })).status, 400);
+  assert.equal(writes, 0);
+  const result = await call(`/customized/${product.id}/archive`, { method: "POST", body: { confirm: true } });
+  assert.equal(result.status, 200, JSON.stringify(result));
+  assert.equal(result.product.status, "archived");
+  assert.equal(shopifyStatus, "ARCHIVED");
+  assert.equal(writes, 1);
+  assert.equal((await call("/customized")).products.length, 0);
+  assert.equal((await call("/customized?status=archived")).products[0].id, product.id);
+  assert.equal((await call(`/customized/${product.id}/approval`, { method: "POST", body: { status: "approved" } })).status, 409);
+  const restored = await call(`/customized/${product.id}/restore`, { method: "POST", body: { confirm: true } });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.product.status, "draft");
+  assert.equal(restored.product.approval_status, "pending");
+  assert.equal(shopifyStatus, "ARCHIVED");
+  assert.equal(writes, 1);
+});

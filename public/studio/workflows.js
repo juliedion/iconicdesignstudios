@@ -391,7 +391,7 @@
         h("td", { "data-label": "Review" },
           item.stage === "priced" ? h("div", { class: "actions" }, h("button", { class: "btn btn-primary", type: "button", onclick: () => approve("approved"), text: "Approve" }), h("button", { class: "btn", type: "button", onclick: () => approve("rejected"), text: "Reject" })) : null,
           item.error && !reached(item.stage, "mockups") ? retry : null,
-          item.customized_id ? h("button", { class: "link-btn", type: "button", onclick: () => { S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(item.customized_id), 50); }, text: "Details" }) : null));
+          item.customized_id ? h("button", { class: "link-btn", type: "button", onclick: () => { S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(item.customized_id), 50); }, text: "Preview product" }) : null));
     });
     const stageFilter = h("select", {}, h("option", { value: "", text: `All items (${items.length})` }),
       h("option", { value: "attention", text: "Needs attention (errors or quality warnings)" }),
@@ -404,6 +404,18 @@
       h("button", { class: "btn", type: "button", text: "Next →", disabled: view.page >= pages - 1, onclick: () => { view.page += 1; reload(); } })) : null;
     const counts = ORDER.concat(["rejected", "failed"]).map((st) => [st, items.filter((i) => i.stage === st).length]).filter(([, n]) => n);
     const target = run.options?.batchSize;
+    const reviewable = items.filter((item) => item.stage === "priced");
+    const canPrepare = readyForReview.some((item) => !reached(item.stage, "print_files") || reached(item.stage, "mockups") || item.supplier_id !== "yoycol" || yoycolReady);
+    const jumpToProducts = () => $("#workflow-product-review")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const next = !items.length
+      ? { title: "Choose your designs, then plan products", description: "Pick the artwork you want to use in this batch. Planning pairs the selected designs with products; nothing is published.", label: "Go to design selection", action: () => $("#workflow-design-selection")?.scrollIntoView({ behavior: "smooth", block: "start" }) }
+      : reviewable.length
+        ? { title: `Review ${reviewable.length} finished product${reviewable.length === 1 ? "" : "s"}`, description: "Inspect the mockups, prices and quality notes. Approve only the products you want to sell; reject the rest.", label: "Review products", action: () => { stageFilter.value = "priced"; view.stage = "priced"; view.page = 0; return reload(); } }
+        : canPrepare
+          ? { title: "Your designs are ready to prepare", description: "Create the print files, get product mockups, calculate prices and run quality checks in one step. It stops before approval.", label: `Prepare for review (${readyForReview.length})`, action: () => prepareBtn.click() }
+          : approved.length && services.shopify?.configured
+            ? { title: `${approved.length} approved product${approved.length === 1 ? "" : "s"} ready for listing`, description: "Create hidden Shopify drafts. Nothing goes live until you publish it separately.", label: "Create Shopify drafts", action: () => draftBtn.click() }
+            : { title: readyForReview.length ? "Some products need attention" : approved.length ? "Connect Shopify to create drafts" : "Review your batch", description: readyForReview.length ? "Check the product notes and the Yoycol mockup settings before preparing again." : approved.length ? "Approved products stay saved here until Shopify is connected." : "Check product statuses and open Details to inspect any product. No additional approval or publishing happens automatically.", label: "View products and statuses", action: jumpToProducts };
 
     fill(root, h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: renderList, text: "← All workflows" })),
@@ -411,18 +423,21 @@
         h("h2", { style: "margin:0;font-family:var(--serif);font-weight:500;font-size:30px;color:var(--navy)", text: run.name }),
         h("p", { class: "muted", text: `Topic: ${run.topic}${audienceList.length ? ` · Audiences: ${audienceList.join(", ")}` : ""}${run.options?.families?.length ? ` · Categories: ${run.options.families.join(", ")}` : ""}` }),
         counts.length ? h("div", { class: "actions" }, counts.map(([st, n]) => h("span", { class: `status ${STAGE_CLASS[st] || ""}`, text: `${n} ${STAGE_LABEL[st]}` }))) : null),
+      h("div", { class: "panel-card stack", style: "border-left:4px solid var(--navy)" },
+        h("span", { class: "eyebrow", text: "Your next step" }), h("h3", { text: next.title }), h("p", { class: "muted", text: next.description }),
+        h("div", { class: "actions" }, h("button", { class: "btn btn-primary", type: "button", text: next.label, onclick: async () => { await next.action(); if (reviewable.length) requestAnimationFrame(jumpToProducts); } }), reviewable.length && canPrepare ? h("button", { class: "btn", type: "button", text: `Prepare remaining (${readyForReview.length})`, onclick: () => prepareBtn.click() }) : null)),
       pauseBtn, log,
       h("div", { class: "panel-card stack" }, h("h3", { text: "1. Trend research" }), researchBtn,
         report ? h("details", { class: "region" }, h("summary", { text: `Research from ${S.when(report.created_at)} (${report.sources?.length || 0} sources)` }),
           h("div", { style: "padding:0 14px 14px" }, h("div", { class: "research-answer", text: report.answer }),
             h("ol", { class: "sources" }, (report.sources || []).map((s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.title || s.url })))))) : h("p", { class: "hint", text: "Optional, but concepts are better grounded with research." })),
-      h("div", { class: "panel-card stack" }, h("h3", { text: `2. Design concepts (${included.length} included of ${concepts.length})` }),
+      h("div", { class: "panel-card stack", id: "workflow-design-selection" }, h("h3", { text: `2. Design concepts (${included.length} included of ${concepts.length})` }),
         h("div", { class: "actions" }, conceptsBtn, libraryBtn, run.collection_id ? identityBtn : null), libraryPicker,
         concepts.length ? conceptCards : h("p", { class: "hint", text: "Concepts are rendered with the Studio's typography, pattern and monogram tools, or reuse designs from your library." }),
         rejectedConcepts.length ? h("details", {}, h("summary", { class: "small warn", text: `${rejectedConcepts.length} concept(s) rejected automatically` }), h("p", { class: "small", text: rejectedConcepts.map((r) => `${r.name} (${r.reason})`).join("; ") })) : null),
-      h("div", { class: "panel-card stack" }, h("h3", { text: `3. Products & automation${target ? ` (${items.length} of ${target} planned)` : ""}` }),
+      h("div", { class: "panel-card stack", id: "workflow-product-review" }, h("h3", { text: `3. Products & automation${target ? ` (${items.length} of ${target} planned)` : ""}` }),
         h("div", { class: "actions" }, planBtn, prepareBtn),
-        h("div", { class: "actions" }, buildBtn, mockBtn, marketBtn, priceBtn, repriceBtn),
+        h("details", { class: "region" }, h("summary", { text: "Advanced controls — run steps individually" }), h("div", { class: "actions", style: "padding:12px" }, buildBtn, mockBtn, marketBtn, priceBtn, repriceBtn)),
         !services.yoycol?.templatesAllowed ? h("p", { class: "hint", text: "Yoycol mockups are off in Settings." }) : null,
         items.length ? h("div", { class: "actions" }, field("Show", stageFilter), approvePassingBtn) : null,
         items.length ? h("div", { class: "table-wrap stack-tablet" }, h("table", { class: "wf-table" },

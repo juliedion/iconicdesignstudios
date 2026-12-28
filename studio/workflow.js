@@ -356,6 +356,7 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
   if (action === "items" && itemId && !itemAction && method === "PUT") {
     const item = await wf.getItem(runId, itemId);
     if (!item) throw new WorkflowError(404, "Item not found.");
+    if (item.customized_id && (await repo.getCustomized(item.customized_id))?.status === "archived") throw new WorkflowError(409, "This product was removed and cannot be processed.");
     const body = await readBodyJson(readJson, request);
     if (body.stage && !STAGES.includes(body.stage)) throw new WorkflowError(400, "Invalid stage.");
     if (["approved", "rejected", "draft_created"].includes(body.stage)) throw new WorkflowError(400, "Use the approval and Shopify endpoints for that stage.");
@@ -370,6 +371,7 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const item = await wf.getItem(runId, itemId);
     if (!item?.customized_id) throw new WorkflowError(400, "This item has no customized product yet.");
     const customized = await repo.getCustomized(item.customized_id);
+    if (customized?.status === "archived") throw new WorkflowError(409, "This product was removed and cannot be priced.");
     const context = await pricingContext(env, fetchImpl, repo, customized);
     // Market-based when comparable prices have been researched for this product; margin-based otherwise.
     const strategy = await repo.getSetting("pricing_strategy", "balanced");
@@ -403,6 +405,7 @@ async function handleWorkflowApi({ request, route, env, fetchImpl, db, repo, sen
     const body = await readBodyJson(readJson, request);
     if (!["approved", "rejected"].includes(body.status)) throw new WorkflowError(400, "Choose approve or reject.");
     if (!item?.customized_id) throw new WorkflowError(400, "Nothing to approve yet.");
+    if ((await repo.getCustomized(item.customized_id))?.status === "archived") throw new WorkflowError(409, "This product was removed and cannot be approved.");
     if (body.status === "approved") {
       const current = await repo.getCustomized(item.customized_id);
       if (current?.quality_review?.status === "fail" && body.override !== true) {

@@ -284,6 +284,7 @@ async function handleCommerceApi({ request, route, url, env, fetchImpl, repo, se
   const [, id, section] = match;
   const customized = await repo.getCustomized(id);
   if (!customized) throw new CommerceError(404, "Customized product not found.");
+  if (customized.status === "archived") throw new CommerceError(409, "Restore this product before pricing, editing or creating a Shopify draft.");
 
   if (section === "pricing") {
     if (method === "PUT") {
