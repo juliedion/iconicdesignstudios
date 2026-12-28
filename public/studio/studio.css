@@ -707,3 +707,31 @@ canvas, video, svg { max-width: 100%; }
 .pz-style-choice canvas{background:#fff}
 
 .pz-style-choice[hidden]{display:none!important}
+
+/* A dedicated roomy two-column editing workspace. The mockup stays inside the
+   viewport while the right-hand customization and placement controls scroll. */
+.drawer:has(.pz-quick-grid) { width:min(1240px,100vw); }
+.pz-quick-preview { min-width:0; background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:14px; }
+.pz-quick-preview h3 { margin:0; }
+.pz-preview-stage-wrap { display:flex; justify-content:center; min-width:0; width:100%; }
+.pz-quick-preview .pz-quick-stage { width:fit-content; max-width:100%; }
+.pz-quick-preview .pz-quick-stage > img { width:100%; height:auto; max-width:100%; max-height:none; }
+.pz-quick-preview .pz-quick-placeholder { width:min(420px,100%); }
+.pz-quick-preview .hint { margin:0; font-size:12px; }
+.pz-quick-controls { min-width:0; }
+.pz-style-grid { max-height:none; overflow:visible; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.pz-style-choice { padding:7px; border-radius:7px; }
+.pz-style-choice canvas { max-width:190px; }
+@media(min-width:701px) {
+  .pz-quick-grid { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:26px; align-items:start; }
+  .pz-quick-preview { position:sticky; top:0; align-self:start; z-index:4; }
+}
+@media(min-width:701px) and (max-height:640px) {
+  .pz-quick-preview { padding:9px; gap:5px; }
+  .pz-quick-preview .hint { font-size:11px; }
+}
+@media(max-width:700px) {
+  .pz-style-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+@media(min-width:1000px){.pz-template-preview{position:sticky;top:90px;align-self:start;max-height:calc(100dvh - 110px);overflow-y:auto}}

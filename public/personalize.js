@@ -260,11 +260,114 @@
   }
   MONOGRAM_STYLES.push(...HEIRLOOM_MONOGRAMS.map(id=>[id,HEIRLOOM_PRESETS[id].label]));
   for(const [id,p] of Object.entries(HEIRLOOM_PRESETS))if(p.family)MONOGRAM_FONTS[id]=p.family;
+  // A curated, typographic collection. Preserve old style keys as compatible aliases,
+  // but no longer offer dozens of nearly identical frames or distorted outlines.
+  const PREMIUM_PRESETS = {
+    heirloom_tall:{label:"Heirloom",family:"serif",mode:"line",height:.82,side:.60,gap:.032},
+    estate_serif:{label:"Maison",family:"couture",mode:"line",height:.65,side:1,gap:.080},
+    romantic_script:{label:"Élan",family:"romance",mode:"line",height:.70,side:.88,gap:.035,offset:[.04,0,-.04]},
+    interlock:{label:"Atelier interlock",family:"serif",mode:"weave",height:.83,side:.80,gap:-.10,offset:[.055,0,-.055],knock:.017},
+    ribbon_interlock:{label:"Signature weave",family:"romance",mode:"weave",height:.80,side:.83,gap:-.12,offset:[.075,0,-.075],knock:.014,order:"sides"},
+    stacked:{label:"Heritage stack",family:"serif",mode:"stack",height:.86},
+    split_stack:{label:"Architect stack",family:"modern",mode:"stack",height:.81,reverse:true,divider:true},
+    tall_block:{label:"Metropolitan",family:"modern",mode:"line",height:.81,side:1,gap:.045,widthFactor:.71},
+    square_block:{label:"Studio lettermark",family:"modern",mode:"line",height:.63,side:1,gap:.105},
+    round_block:{label:"Modern seal",family:"modern",mode:"line",height:.60,side:.80,gap:.026,frame:"circle"},
+    cameo_oval:{label:"Oval cameo",family:"couture",mode:"line",height:.66,side:.69,gap:.018,frame:"oval"},
+    ornamental_diamond:{label:"Diamond emblem",family:"serif",mode:"line",height:.68,side:.55,gap:.013,frame:"diamond"},
+    antique_crest:{label:"Estate crest",family:"serif",mode:"line",height:.67,side:.70,gap:.027,frame:"shield"},
+    deco_cartouche:{label:"Deco architectural",family:"modern",mode:"line",height:.65,side:.78,gap:.028,frame:"deco",widthFactor:.85},
+    couture_duogram:{label:"Couture initials",family:"couture",mode:"weave",height:.84,side:.80,gap:-.11,offset:[-.065,0,.065],knock:.011},
+    french_scroll:{label:"Parisian signature",family:"couture",mode:"line",height:.63,side:.84,gap:.055,frame:"rules"}
+  };
+  const PREMIUM_MONOGRAMS=Object.keys(PREMIUM_PRESETS);
+  const MONOGRAM_MODERN_OUTLINES={"A":[884,[["M",218,714],["L",788,714],["L",742,605],["L",265,605],["Z"],["M",500,263],["L",685,646],["L",697,673],["L",854,1000],["L",1000,1000],["L",500,0],["L",0,1000],["L",146,1000],["L",306,665],["L",318,641],["Z"]]],"B":[611,[["M",157,471],["L",421,471],["C",519,471,604,463,676,446],["C",749,429,805,403,846,370],["C",886,337,907,297,907,250],["C",907,193,886,146,846,109],["C",805,73,749,45,676,27],["C",604,9,519,0,421,0],["L",0,0],["L",0,1000],["L",444,1000],["C",550,1000,644,989,728,968],["C",811,946,877,914,926,871],["C",975,827,1000,773,1000,707],["C",1000,661,986,622,958,589],["C",930,555,891,528,840,506],["C",789,485,731,469,664,459],["C",597,448,523,443,444,443],["L",157,443],["L",157,510],["L",444,510],["C",497,510,545,514,589,522],["C",632,530,670,542,702,559],["C",734,575,759,595,776,619],["C",793,642,801,670,801,700],["C",801,741,786,776,756,804],["C",725,833,683,855,630,870],["C",576,885,514,893,444,893],["L",199,893],["L",199,107],["L",421,107],["C",503,107,572,120,626,146],["C",681,173,708,210,708,257],["C",708,289,695,315,671,337],["C",646,359,611,376,568,387],["C",524,399,475,404,421,404],["L",157,404],["Z"]]],"C":[799,[["M",157,500],["C",157,424,178,358,220,301],["C",262,244,318,199,386,167],["C",454,134,529,118,609,118],["C",667,118,720,124,768,136],["C",816,148,860,165,899,187],["C",939,209,972,234,1000,262],["L",1000,107],["C",949,71,893,44,833,26],["C",773,9,698,0,609,0],["C",524,0,445,12,371,37],["C",298,61,233,96,177,141],["C",122,186,78,239,47,300],["C",16,361,0,428,0,500],["C",0,572,16,639,47,700],["C",78,761,122,814,177,859],["C",233,904,298,939,371,963],["C",445,988,524,1000,609,1000],["C",698,1000,773,991,833,974],["C",893,956,949,929,1000,893],["L",1000,738],["C",972,766,939,791,899,813],["C",860,835,816,852,768,864],["C",720,876,667,882,609,882],["C",529,882,454,866,386,833],["C",318,801,262,756,220,699],["C",178,641,157,575,157,500],["Z"]]],"D":[800,[["M",0,0],["L",0,1000],["L",152,1000],["L",152,0],["Z"],["M",375,1000],["C",496,1000,604,979,698,937],["C",792,895,866,837,920,762],["C",973,687,1000,600,1000,500],["C",1000,400,973,313,920,238],["C",866,163,792,105,698,63],["C",604,21,496,0,375,0],["L",84,0],["L",84,121],["L",375,121],["C",445,121,510,130,568,148],["C",626,165,676,191,718,224],["C",760,256,792,296,814,343],["C",837,390,848,442,848,500],["C",848,558,837,610,814,657],["C",792,704,760,744,718,776],["C",676,809,626,835,568,852],["C",510,870,445,879,375,879],["L",84,879],["L",84,1000],["Z"]]],"E":[571,[["M",118,1000],["L",1000,1000],["L",1000,886],["L",118,886],["Z"],["M",118,114],["L",1000,114],["L",1000,0],["L",118,0],["Z"],["M",118,514],["L",950,514],["L",950,400],["L",118,400],["Z"],["M",0,0],["L",0,1000],["L",212,1000],["L",212,0],["Z"]]],"F":[514,[["M",131,114],["L",1000,114],["L",1000,0],["L",131,0],["Z"],["M",131,514],["L",972,514],["L",972,400],["L",131,400],["Z"],["M",0,0],["L",0,1000],["L",236,1000],["L",236,0],["Z"]]],"G":[958,[["M",529,604],["L",867,604],["C",858,642,844,678,825,711],["C",807,744,783,774,754,800],["C",725,826,690,846,650,860],["C",610,875,565,882,514,882],["C",443,882,378,866,320,833],["C",262,801,216,756,182,699],["C",148,641,130,575,130,500],["C",130,424,148,358,182,301],["C",216,244,262,199,320,167],["C",378,134,443,118,514,118],["C",592,118,659,133,716,162],["C",773,191,817,231,849,283],["L",936,207],["C",907,162,872,124,830,93],["C",788,62,740,39,688,24],["C",635,8,577,0,514,0],["C",441,0,373,12,310,37],["C",247,61,193,96,146,141],["C",100,186,64,239,38,300],["C",13,361,0,428,0,500],["C",0,572,13,639,38,700],["C",64,761,100,814,146,859],["C",193,904,247,939,310,963],["C",373,988,441,1000,514,1000],["C",592,1000,661,986,721,959],["C",781,932,832,894,874,847],["C",915,800,947,746,968,685],["C",989,625,1000,561,1000,493],["L",529,493],["Z"]]],"H":[793,[["M",85,514],["L",950,514],["L",950,400],["L",85,400],["Z"],["M",847,0],["L",847,1000],["L",1000,1000],["L",1000,0],["Z"],["M",0,0],["L",0,1000],["L",153,1000],["L",153,0],["Z"]]],"I":[121,[["M",0,0],["L",0,1000],["L",1000,1000],["L",1000,0],["Z"]]],"J":[295,[["M",162,874],["L",0,946],["C",20,953,51,961,94,969],["C",137,977,189,985,249,991],["C",309,997,371,1000,435,1000],["C",522,1000,600,997,670,990],["C",740,983,800,972,849,958],["C",898,943,935,925,961,903],["C",987,882,1000,856,1000,826],["L",1000,0],["L",705,0],["L",705,815],["C",705,851,677,876,622,891],["C",566,906,510,913,454,913],["C",387,913,329,910,279,903],["C",228,896,189,886,162,874],["Z"]]],"K":[686,[["M",0,0],["L",0,1000],["L",177,1000],["L",177,0],["Z"],["M",750,0],["L",123,471],["L",781,1000],["L",1000,1000],["L",338,469],["L",969,0],["Z"]]],"L":[514,[["M",0,0],["L",0,1000],["L",1000,1000],["L",1000,886],["L",236,886],["L",236,0],["Z"]]],"M":[993,[["M",188,356],["L",500,912],["L",812,356],["L",884,1000],["L",1000,1000],["L",884,0],["L",500,690],["L",116,0],["L",0,1000],["L",116,1000],["Z"]]],"N":[799,[["M",862,45],["L",862,722],["L",0,0],["L",0,955],["L",138,955],["L",138,278],["L",1000,1000],["L",1000,45],["Z"]]],"O":[986,[["M",127,500],["C",127,427,143,362,175,304],["C",208,247,252,201,308,168],["C",365,135,429,118,500,118],["C",572,118,636,135,692,168],["C",748,201,792,247,825,304],["C",857,362,873,427,873,500],["C",873,573,857,638,825,696],["C",792,753,748,799,692,832],["C",636,865,572,882,500,882],["C",429,882,365,865,308,832],["C",252,799,208,753,175,696],["C",143,638,127,573,127,500],["Z"],["M",0,500],["C",0,570,12,636,37,697],["C",62,758,97,811,142,856],["C",187,901,240,936,301,962],["C",362,987,429,1000,500,1000],["C",572,1000,639,987,699,962],["C",760,936,813,901,858,856],["C",903,811,938,758,963,697],["C",988,636,1000,570,1000,500],["C",1000,429,988,363,963,302],["C",938,241,903,189,858,144],["C",813,99,760,64,699,38],["C",639,13,572,0,500,0],["C",429,0,362,13,301,38],["C",240,64,187,99,142,144],["C",97,189,62,241,37,302],["C",12,363,0,429,0,500],["Z"]]],"P":[611,[["M",0,0],["L",0,1000],["L",199,1000],["L",199,0],["Z"],["M",110,114],["L",444,114],["C",550,114,636,130,702,161],["C",768,192,801,238,801,300],["C",801,361,768,407,702,439],["C",636,470,550,486,444,486],["L",110,486],["L",110,600],["L",444,600],["C",550,600,644,588,728,564],["C",811,539,877,505,926,459],["C",975,414,1000,361,1000,300],["C",1000,238,975,185,926,140],["C",877,95,811,61,728,36],["C",644,12,550,0,444,0],["L",110,0],["Z"]]],"Q":[1040,[["M",120,500],["C",120,427,136,362,166,304],["C",197,247,239,201,292,168],["C",346,135,406,118,474,118],["C",543,118,603,135,656,168],["C",709,201,751,247,782,304],["C",812,362,828,427,828,500],["C",828,573,812,638,782,696],["C",751,753,709,799,656,832],["C",603,865,543,882,474,882],["C",406,882,346,865,292,832],["C",239,799,197,753,166,696],["C",136,638,120,573,120,500],["Z"],["M",0,500],["C",0,570,12,636,35,697],["C",59,758,92,811,135,856],["C",178,901,228,936,286,962],["C",344,987,406,1000,474,1000],["C",543,1000,605,987,663,962],["C",720,936,770,901,813,856],["C",856,811,889,758,913,697],["C",936,636,948,570,948,500],["C",948,429,936,363,913,302],["C",889,241,856,189,813,144],["C",770,99,720,64,663,38],["C",605,13,543,0,474,0],["C",406,0,344,13,286,38],["C",228,64,178,99,135,144],["C",92,189,59,241,35,302],["C",12,363,0,429,0,500],["Z"],["M",453,569],["L",853,986],["L",1000,986],["L",599,569],["Z"]]],"R":[671,[["M",266,507],["L",777,1000],["L",1000,1000],["L",468,507],["Z"],["M",0,0],["L",0,1000],["L",181,1000],["L",181,0],["Z"],["M",100,107],["L",404,107],["C",468,107,524,115,573,130],["C",622,145,661,167,688,196],["C",716,224,730,259,730,300],["C",730,341,716,376,688,404],["C",661,433,622,455,573,470],["C",524,485,468,493,404,493],["L",100,493],["L",100,600],["L",404,600],["C",501,600,587,588,663,564],["C",739,539,799,505,844,459],["C",888,414,911,361,911,300],["C",911,238,888,185,844,140],["C",799,95,739,61,663,36],["C",587,12,501,0,404,0],["L",100,0],["Z"]]],"S":[646,[["M",146,692],["L",0,756],["C",33,798,76,838,128,876],["C",180,913,241,943,311,966],["C",380,989,456,1000,538,1000],["C",598,1000,656,994,711,981],["C",766,968,815,949,859,925],["C",903,901,937,872,962,838],["C",987,803,1000,765,1000,722],["C",1000,678,988,640,963,608],["C",939,576,908,548,870,526],["C",832,503,791,484,746,469],["C",702,455,659,443,619,433],["C",532,414,463,394,412,374],["C",361,354,325,333,303,310],["C",282,288,271,263,271,236],["C",271,205,290,176,327,151],["C",364,125,424,112,505,112],["C",564,112,614,120,655,135],["C",696,150,730,169,759,192],["C",788,215,811,238,830,262],["L",987,204],["C",963,170,929,137,886,106],["C",843,75,791,50,730,30],["C",669,10,598,0,516,0],["C",432,0,356,11,290,33],["C",224,54,173,84,135,122],["C",98,160,80,203,80,251],["C",80,296,93,333,119,364],["C",146,394,180,420,222,441],["C",263,462,307,479,353,492],["C",399,506,440,517,477,525],["C",535,538,589,553,640,569],["C",691,585,732,606,763,632],["C",795,658,811,693,811,736],["C",811,781,786,817,738,846],["C",689,875,624,889,544,889],["C",484,889,430,881,383,864],["C",335,847,293,824,255,794],["C",217,765,181,731,146,692],["Z"]]],"T":[636,[["M",0,114],["L",404,114],["L",404,1000],["L",596,1000],["L",596,114],["L",1000,114],["L",1000,0],["L",0,0],["Z"]]],"U":[670,[["M",0,0],["L",0,662],["C",0,711,12,756,35,797],["C",58,838,91,874,136,904],["C",180,934,232,958,294,975],["C",356,992,424,1000,500,1000],["C",576,1000,644,992,706,975],["C",768,958,820,934,864,904],["C",909,874,942,838,965,797],["C",988,756,1000,711,1000,662],["L",1000,0],["L",821,0],["L",821,662],["C",821,730,794,784,739,825],["C",685,867,605,887,500,887],["C",395,887,315,867,261,825],["C",206,784,179,730,179,662],["L",179,0],["Z"]]],"V":[884,[["M",500,737],["L",146,0],["L",0,0],["L",500,1000],["L",1000,0],["L",854,0],["Z"]]],"W":[1260,[["M",714,714],["L",500,0],["L",290,714],["L",98,45],["L",0,45],["L",284,1000],["L",500,294],["L",716,1000],["L",1000,45],["L",902,45],["Z"]]],"X":[764,[["M",785,0],["L",507,370],["L",234,0],["L",47,0],["L",426,476],["L",0,1000],["L",187,1000],["L",505,581],["L",813,1000],["L",1000,1000],["L",585,476],["L",972,0],["Z"]]],"Y":[787,[["M",828,0],["L",499,463],["L",172,0],["L",0,0],["L",423,570],["L",423,1000],["L",577,1000],["L",577,569],["L",1000,0],["Z"]]],"Z":[729,[["M",39,114],["L",722,114],["L",0,1000],["L",961,1000],["L",961,886],["L",278,886],["L",1000,0],["L",39,0],["Z"]]]};
+  const LEGACY_MONOGRAM_MAP={
+    diamond:"ornamental_diamond",circle:"round_block",oval:"cameo_oval",diamond_block:"ornamental_diamond",hex_block:"deco_cartouche",
+    oct_block:"deco_cartouche",shield_block:"antique_crest",double_round:"round_block",formal_script:"romantic_script",ornate_script:"ribbon_interlock",
+    heritage:"heirloom_tall",crest:"antique_crest",flourished:"french_scroll",framed:"deco_cartouche",deco:"deco_cartouche",varsity:"square_block",
+    botanical_heirloom:"cameo_oval",clover_medallion:"round_block",victorian_filigree:"french_scroll",baroque_lace:"cameo_oval",
+    regal_fleur:"antique_crest",oval_garland:"cameo_oval",wedding_duogram:"ribbon_interlock",filigree_duogram:"couture_duogram",
+    engraved_capitals:"estate_serif",florentine_capitals:"french_scroll",calligraphic_heirloom:"romantic_script",
+    lace_calligraphy:"cameo_oval",intertwined_calligraphy:"ribbon_interlock",script_duet:"couture_duogram"
+  };
+  const premiumMonogramStyle=id=>LEGACY_MONOGRAM_MAP[id]||id;
+  const usesFixedMonogramFont=id=>Object.hasOwn(PREMIUM_PRESETS,premiumMonogramStyle(id));
+  function drawPremiumMonogram(ctx,letters,style,W,H,color,tracking){
+    const p=PREMIUM_PRESETS[premiumMonogramStyle(style)];
+    if(!p||!letters.length||letters.length>3)return false;
+    const glyphs=p.family==="modern"?MONOGRAM_MODERN_OUTLINES:HEIRLOOM_OUTLINES[p.family];
+    if(letters.some(l=>!Object.hasOwn(glyphs,l.toUpperCase())))return false;
+    const d=Math.min(W,H),n=letters.length;
+    if(!d)return false;
+    const cx=W/2,cy=H/2;
+    const X=x=>cx+d*x,Y=y=>cy+d*y;
+    const drawPath=(ops)=>{ctx.beginPath();for(const [c,...v] of ops){
+      if(c==="M")ctx.moveTo(X(v[0]),Y(v[1]));else if(c==="L")ctx.lineTo(X(v[0]),Y(v[1]));else if(c==="C")ctx.bezierCurveTo(X(v[0]),Y(v[1]),X(v[2]),Y(v[3]),X(v[4]),Y(v[5]));else ctx.closePath();
+    }};
+    const line=(ops,weight=.009)=>{drawPath(ops);ctx.lineWidth=d*weight;ctx.stroke();};
+    const ellipse=(rx,ry,weight=.009)=>{ctx.beginPath();ctx.ellipse(X(0),Y(0),rx*d,ry*d,0,0,Math.PI*2);ctx.lineWidth=d*weight;ctx.stroke();};
+    const make=(i,h)=>{const [ratio,ops]=glyphs[letters[i].toUpperCase()];return {i,h,w:h*ratio/1000*(p.widthFactor||1),ops,x:0,y:0};};
+    let items;
+    if(p.mode==="stack"&&n===3){
+      const center=make(1,p.height),first=make(0,p.height*.43),last=make(2,p.height*.43),col=Math.max(first.w,last.w),gap=.065+Math.max(-.025,tracking*.13);
+      const width=center.w+col+gap,sideX=p.reverse?width/2-col/2:-width/2+col/2,centerX=p.reverse?-width/2+center.w/2:width/2-center.w/2;
+      center.x=centerX-center.w/2;center.y=-center.h/2;
+      first.x=sideX-first.w/2; first.y=-p.height/2;
+      last.x=sideX-last.w/2;last.y=p.height/2-last.h;
+      items=[first,center,last];
+    }else{
+      const middle=n===3?1:n===2?1:0;
+      items=letters.map((_,i)=>make(i,p.height*(n===1||i===middle?1:n===2&&p.mode==="weave"?.92:(p.side||1))));
+      const gap=(p.gap??.035)+tracking*.18;
+      let left=-(items.reduce((s,it)=>s+it.w,0)+gap*(n-1))/2;
+      for(const it of items){it.x=left;it.y=-it.h/2+(p.offset?.[it.i]||0);left+=it.w+gap;}
+    }
+    // Fit optical ink bounds, not font advance boxes. Keep more breathing room in framed work.
+    const frameLimits={circle:[.72,.72],oval:[.69,.74],diamond:[.68,.73],shield:[.70,.65],deco:[.72,.70],rules:[.94,.60]};
+    const [frameW,frameH]=frameLimits[p.frame]||[1.22,.89];
+    const minX=Math.min(...items.map(it=>it.x)),maxX=Math.max(...items.map(it=>it.x+it.w)),minY=Math.min(...items.map(it=>it.y)),maxY=Math.max(...items.map(it=>it.y+it.h));
+    const scale=Math.min(1,Math.min(frameW,W/d*.91)/(maxX-minX),Math.min(frameH,H/d*.91)/(maxY-minY));
+    const opticalX=(minX+maxX)/2,opticalY=(minY+maxY)/2;
+    for(const it of items){it.x=(it.x-opticalX)*scale;it.y=(it.y-opticalY)*scale;it.w*=scale;it.h*=scale;}
+    ctx.save();ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineJoin="round";ctx.lineCap="round";
+    const glyphPath=it=>drawPath(it.ops.map(([c,...v])=>[c,...v.map((m,i)=>i%2?it.y+m/1000*it.h:it.x+m/1000*it.w)]));
+    const paint=(it,cut=false)=>{
+      if(cut){ctx.globalCompositeOperation="destination-out";ctx.fillStyle="#000000";ctx.strokeStyle="#000000";ctx.lineWidth=d*(p.knock||.014)*2;glyphPath(it);ctx.stroke();ctx.fill("nonzero");ctx.globalCompositeOperation="source-over";ctx.fillStyle=color;ctx.strokeStyle=color;}
+      glyphPath(it);ctx.fill("nonzero");
+    };
+    if(p.mode==="weave"&&n>1){
+      const ordered=n===3?(p.order==="sides"?[items[1],items[0],items[2]]:[items[0],items[2],items[1]]):items;
+      ordered.forEach((it,i)=>paint(it,i>0));
+    }else items.forEach(it=>paint(it));
+    // Quiet architectural details, sized independently from the letters.
+    if(p.divider&&n===3){const main=items[1],side=items[0];const x=p.reverse?(main.x+main.w+Math.min(side.x,items[2].x))/2:(Math.max(side.x+side.w,items[2].x+items[2].w)+main.x)/2;
+      line([["M",x,-.40*scale],["L",x,.40*scale]],.007);}
+    if(p.frame==="circle"){ellipse(.445,.445,.010);ellipse(.413,.413,.004);}
+    else if(p.frame==="oval"){ellipse(.385,.462,.009);ellipse(.355,.431,.004);}
+    else if(p.frame==="diamond"){
+      line([["M",-.405,-.03],["L",0,-.46],["L",.405,-.03]],.009);
+      line([["M",-.405,.03],["L",0,.46],["L",.405,.03]],.009);
+    }else if(p.frame==="shield"){
+      line([["M",-.405,-.405],["L",.405,-.405],["L",.405,-.05],["C",.40,.22,.21,.365,0,.465],["C",-.21,.365,-.40,.22,-.405,-.05],["Z"]],.010);
+      line([["M",-.365,-.365],["L",.365,-.365]],.004);
+    }else if(p.frame==="deco"){
+      for(const sx of [-1,1]){const x=v=>v*sx;line([["M",x(.08),-.44],["L",x(.31),-.44],["L",x(.43),-.32],["L",x(.43),.32],["L",x(.31),.44],["L",x(.08),.44]],.010);
+      line([["M",x(.36),-.27],["L",x(.36),.27]],.004);}
+    }else if(p.frame==="rules"){
+      const width=Math.min(.38,(maxX-minX)*scale/2);
+      for(const sy of [-1,1]){line([["M",-width,.385*sy],["L",-.045,.385*sy]],.005);
+      line([["M",.045,.385*sy],["L",width,.385*sy]],.005);
+      drawPath([["M",0,.362*sy],["L",.014,.385*sy],["L",0,.408*sy],["L",-.014,.385*sy],["Z"]]);ctx.fill("nonzero");}
+    }
+    ctx.restore();return true;
+  }
+  for(const entry of MONOGRAM_STYLES){const preset=PREMIUM_PRESETS[entry[0]];if(preset)entry[1]=preset.label;}
   const MONOGRAM_GROUPS = [
-    ["Heirloom & ornate",HEIRLOOM_MONOGRAMS.filter(id=>!HEIRLOOM_PRESETS[id].duo)],
-    ["Two-letter duets",HEIRLOOM_MONOGRAMS.filter(id=>HEIRLOOM_PRESETS[id].duo)],
-    ["Traditional & script",MONOGRAM_STYLES.map(([id])=>id).filter(id=>!HEIRLOOM_MONOGRAMS.includes(id)&&!GEOMETRIC_MONOGRAMS.includes(id))],
-    ["Shaped & geometric",GEOMETRIC_MONOGRAMS]
+    ["Signature & couture",["heirloom_tall","estate_serif","romantic_script","interlock","ribbon_interlock","couture_duogram","french_scroll"]],
+    ["Modern lettermarks",["tall_block","square_block","stacked","split_stack"]],
+    ["Emblems & seals",["round_block","cameo_oval","ornamental_diamond","antique_crest","deco_cartouche"]],
+    ["Choose your own font",["classic","straight"]]
   ];
   // Filled A–Z outlines derived from OFL-licensed Oswald, Bebas Neue, and Barlow Condensed.
   // Copyright notices and licenses are in docs/MONOGRAM-FONT-LICENSES.md.
@@ -471,6 +574,7 @@
       const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
       const letters = Array.from(m.value.trim().replace(/\s/g, ""));
       const style=MONOGRAM_STYLES.some(([id])=>id===area.monogramStyle)?area.monogramStyle:"classic";
+      if (usesFixedMonogramFont(style)&&drawPremiumMonogram(ctx,letters,style,W,H,color,tracking))return;
       if (HEIRLOOM_MONOGRAMS.includes(style)&&drawHeirloomMonogram(ctx,letters,style,W,H,color,tracking,font,weight))return;
       if (GEOMETRIC_MONOGRAMS.includes(style)&&drawGeometricMonogram(ctx,letters,style,W,H,color,tracking))return;
       if (["crest","framed","flourished","ornate_script"].includes(style)) {
@@ -582,7 +686,7 @@
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext("2d");
     const { font, color } = styleFor(template, area, values);
-    if((!HEIRLOOM_MONOGRAMS.includes(area.monogramStyle)||HEIRLOOM_PRESETS[area.monogramStyle]?.family)&&!GEOMETRIC_MONOGRAMS.includes(area.monogramStyle))await ensureFont(font);
+    if(!usesFixedMonogramFont(area.monogramStyle))await ensureFont(font);
     const weight = FONT_WEIGHTS[font] || "700";
     const { texts, pictures } = areaContent(template, area, values, images);
     ctx.save();
@@ -703,24 +807,32 @@
     const W = area.widthIn * 96, H = area.heightIn * 96;
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     // Record the same measured drawing operations used for the canvas. Text remains editable.
-    const measure=document.createElement("canvas").getContext("2d"), elements=[], stack=[];
-    let state={font:"",textAlign:"center",fillStyle:color,strokeStyle:color,lineWidth:1,lineCap:"round",lineJoin:"round",transform:""},path="";
+    const measure=document.createElement("canvas").getContext("2d"), elements=[], stack=[],defs=[];let cutouts=[];
+    let state={font:"",textAlign:"center",fillStyle:color,strokeStyle:color,lineWidth:1,lineCap:"round",lineJoin:"round",transform:"",globalCompositeOperation:"source-over"},path="";
     const transform=()=>state.transform?' transform="'+state.transform.trim()+'"':"";
+    function flushCutouts(){
+      if(!cutouts.length)return;
+      const id="monogram-cut-"+defs.length;
+      defs.push('<mask id="'+id+'" maskUnits="userSpaceOnUse" x="0" y="0" width="'+W+'" height="'+H+'"><rect width="'+W+'" height="'+H+'" fill="white"/>'+cutouts.join("")+'</mask>');
+      const previous=elements.splice(0).join("");elements.push('<g mask="url(#'+id+')">'+previous+'</g>');cutouts=[];
+    }
+    function emit(mark){if(state.globalCompositeOperation==="destination-out"){cutouts.push(mark);return;}flushCutouts();elements.push(mark);}
     const ctx={
       save(){stack.push({...state});},restore(){state=stack.pop();},
       translate(x,y){state.transform+=" translate("+x+" "+y+")";},
       rotate(a){state.transform+=" rotate("+(a*180/Math.PI)+")";},
       measureText(t){measure.font=state.font;measure.textAlign=state.textAlign;measure.textBaseline=state.textBaseline||"middle";return measure.measureText(t);},
       fillText(t,x,y){const size=state.font.match(/([0-9.]+)px/)?.[1]||12;
-        elements.push('<text x="'+x+'" y="'+y+'" font-family="'+esc(font)+'" font-weight="'+(FONT_WEIGHTS[font]||700)+'" font-size="'+size+'" fill="'+esc(state.fillStyle)+'" text-anchor="'+(state.textAlign==="left"?"start":"middle")+'" dominant-baseline="central"'+transform()+'>'+esc(t)+'</text>');},
-      beginPath(){path="";},closePath(){path+="Z ";},fill(rule){elements.push('<path d="'+path+'" fill="'+esc(state.fillStyle)+'" fill-rule="'+(rule==="evenodd"?"evenodd":"nonzero")+'"'+transform()+'/>');},moveTo(x,y){path+="M"+x+" "+y+" ";},lineTo(x,y){path+="L"+x+" "+y+" ";},
+        emit('<text x="'+x+'" y="'+y+'" font-family="'+esc(font)+'" font-weight="'+(FONT_WEIGHTS[font]||700)+'" font-size="'+size+'" fill="'+esc(state.fillStyle)+'" text-anchor="'+(state.textAlign==="left"?"start":"middle")+'" dominant-baseline="central"'+transform()+'>'+esc(t)+'</text>');},
+      beginPath(){path="";},closePath(){path+="Z ";},fill(rule){emit('<path d="'+path+'" fill="'+esc(state.fillStyle)+'" fill-rule="'+(rule==="evenodd"?"evenodd":"nonzero")+'"'+transform()+'/>');},moveTo(x,y){path+="M"+x+" "+y+" ";},lineTo(x,y){path+="L"+x+" "+y+" ";},
       bezierCurveTo(...p){path+="C"+p.join(" ")+" ";},
       ellipse(x,y,rx,ry){path+="M"+(x-rx)+" "+y+" A"+rx+" "+ry+" 0 1 0 "+(x+rx)+" "+y+" A"+rx+" "+ry+" 0 1 0 "+(x-rx)+" "+y+" Z";},
-      stroke(){elements.push('<path d="'+path+'" fill="none" stroke="'+esc(state.strokeStyle)+'" stroke-width="'+state.lineWidth+'" stroke-linecap="'+state.lineCap+'" stroke-linejoin="'+state.lineJoin+'"'+transform()+'/>');}
+      stroke(){emit('<path d="'+path+'" fill="none" stroke="'+esc(state.strokeStyle)+'" stroke-width="'+state.lineWidth+'" stroke-linecap="'+state.lineCap+'" stroke-linejoin="'+state.lineJoin+'"'+transform()+'/>');}
     };
-    for(const key of ["font","textAlign","textBaseline","fillStyle","strokeStyle","lineWidth","lineCap","lineJoin"])Object.defineProperty(ctx,key,{get:()=>state[key],set:v=>{state[key]=v;}});
+    for(const key of ["font","textAlign","textBaseline","fillStyle","strokeStyle","lineWidth","lineCap","lineJoin","globalCompositeOperation"])Object.defineProperty(ctx,key,{get:()=>state[key],set:v=>{state[key]=v;}});
     drawArtwork(ctx,area,texts,[],font,color,FONT_WEIGHTS[font]||"700",W,H);
-    const body=elements.join("\n  ");
+    flushCutouts();
+    const body=(defs.length?"<defs>"+defs.join("")+"</defs>\n":"")+elements.join("\n  ");
     const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${area.widthIn}in" height="${area.heightIn}in" viewBox="0 0 ${W} ${H}">\n  <title>${esc(area.label)}</title>\n  ${body}\n</svg>\n`;
     return new Blob([svg], { type: "image/svg+xml" });
   }
@@ -1231,5 +1343,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, groupFontOptions, stackedMonogramLayout, MONOGRAM_STYLES, MONOGRAM_FONTS, GEOMETRIC_MONOGRAMS, HEIRLOOM_MONOGRAMS, HEIRLOOM_PRESETS, MONOGRAM_GROUPS, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize, groupFontOptions, stackedMonogramLayout, MONOGRAM_STYLES, MONOGRAM_FONTS, GEOMETRIC_MONOGRAMS, HEIRLOOM_MONOGRAMS, HEIRLOOM_PRESETS, MONOGRAM_GROUPS, PREMIUM_MONOGRAMS, PREMIUM_PRESETS, premiumMonogramStyle, usesFixedMonogramFont, ORNAMENT_STYLES, trackedMetrics, ornamentGeometry, drawArtwork };
 })();

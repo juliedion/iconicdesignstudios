@@ -602,17 +602,17 @@ test("Phase 4 end to end: five scenarios, cart protection, order checks, proofs,
   assert.equal((await anon("/status")).data.quotes, false);
 });
 
-test("personalization typography persists and renders six monogram layouts",()=>{
+test("personalization typography persists and renders custom-font and premium monogram layouts",()=>{
   const vm=require("node:vm"),context={window:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
   const area=P.cleanTemplate({name:"Custom monogram",areas:[{layout:"monogram",letterSpacing:.2,monogramStyle:"stacked",ornaments:{top:"swash",bottom:"double",left:"swirl",right:"flourish",size:1.2,weight:1.5}}]}).areas[0];
   assert.equal(area.letterSpacing,.2);assert.equal(area.monogramStyle,"stacked");assert.equal(area.ornaments.left,"swirl");
   const g=R.ornamentGeometry(area,300,200);assert.equal(g.items.length,4);assert.ok(g.width>0&&g.height>0);
-  const calls=[],ctx={font:"700 100px Georgia",measureText(t){return {width:t.length*Number(this.font.match(/([0-9.]+)px/)?.[1]||100)*.6}},save(){},restore(){},translate(){},rotate(){},beginPath(){},moveTo(){},lineTo(){},bezierCurveTo(){},ellipse(){},stroke(){},fillText(t,x,y){calls.push({t,x,y});}};
+  const calls=[],ctx={font:"700 100px Georgia",measureText(t){return {width:t.length*Number(this.font.match(/([0-9.]+)px/)?.[1]||100)*.6}},save(){},restore(){},translate(){},rotate(){},beginPath(){},closePath(){},fill(){calls.push({t:"path",x:0,y:0});},moveTo(){},lineTo(){},bezierCurveTo(){},ellipse(){},stroke(){},fillText(t,x,y){calls.push({t,x,y});}};
   assert.ok(R.trackedMetrics(ctx,"ABC",100,.2).width>R.trackedMetrics(ctx,"ABC",100,0).width);
   assert.ok(R.trackedMetrics(ctx,"ABC",100,-.1).width<R.trackedMetrics(ctx,"ABC",100,0).width);
-  for(const [monogramStyle] of R.MONOGRAM_STYLES.slice(0,6)){calls.length=0;R.drawArtwork(ctx,{...area,monogramStyle},[{field:{type:"monogram"},value:"ERI"}],[],"Georgia","#123456","700",300,200);assert.equal(calls.length,3);assert.ok(calls.every(c=>Number.isFinite(c.x)&&Number.isFinite(c.y)));}
+  for(const [monogramStyle] of R.MONOGRAM_STYLES.slice(0,6)){calls.length=0;R.drawArtwork(ctx,{...area,monogramStyle},[{field:{type:"monogram"},value:"ERI"}],[],"Georgia","#123456","700",300,200);assert.ok(calls.length>0);assert.ok(calls.every(c=>Number.isFinite(c.x)&&Number.isFinite(c.y)));}
 });
 
 test("monogram styles produce distinct layouts, including shorter samples and legacy stack areas",()=>{
@@ -625,8 +625,10 @@ test("monogram styles produce distinct layouts, including shorter samples and le
     R.drawArtwork(ctx,area,[{field:{type:"monogram"},value:letters}],[],"Georgia","#102941","700",300,200);
     return JSON.stringify(calls);
   }
-  const all=R.MONOGRAM_STYLES.map(([monogramStyle])=>trace({layout:"monogram",monogramStyle},"ERI"));
-  assert.equal(new Set(all).size,R.MONOGRAM_STYLES.length);
+  const visible=R.MONOGRAM_GROUPS.flatMap(g=>g[1]);
+  const all=visible.map(monogramStyle=>trace({layout:"monogram",monogramStyle},"JDA"));
+  assert.equal(new Set(all).size,visible.length);
+  for(const [old] of R.MONOGRAM_STYLES){const canonical=R.premiumMonogramStyle(old);assert.ok(visible.includes(canonical),old);assert.equal(trace({layout:"monogram",monogramStyle:old},"JDA"),trace({layout:"monogram",monogramStyle:canonical},"JDA"));}
   assert.notEqual(trace({layout:"monogram",monogramStyle:"stacked"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
   assert.notEqual(trace({layout:"monogram",monogramStyle:"diamond"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
   assert.equal(trace({layout:"stack",monogramStyle:"stacked"},"ERI"),trace({layout:"monogram",monogramStyle:"stacked"},"ERI"));
@@ -672,8 +674,8 @@ test("expanded monogram presets persist, and vector alphabet works for all A–Z
     assert.equal(area.monogramStyle,monogramStyle);
   }
   let strokes=0;
-  const ctx={save(){},restore(){},translate(){},beginPath(){},closePath(){},fill(){strokes++;},moveTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},lineTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},stroke(){strokes++;},fillText(){throw Error("Expected vector glyph");}};
-  for(const style of R.GEOMETRIC_MONOGRAMS)for(const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"){
+  const ctx={save(){},restore(){},translate(){},beginPath(){},closePath(){},fill(){strokes++;},moveTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},lineTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},bezierCurveTo(...coords){assert.ok(coords.every(Number.isFinite));},ellipse(...coords){assert.ok(coords.every(Number.isFinite));},stroke(){strokes++;},fillText(){throw Error("Expected vector glyph");}};
+  for(const style of R.PREMIUM_MONOGRAMS)for(const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"){
     strokes=0;R.drawArtwork(ctx,{layout:"monogram",monogramStyle:style},[{field:{type:"monogram"},value:letter}],[],"Georgia","#123456","700",300,200);assert.ok(strokes>0);
   }
 });
@@ -711,12 +713,26 @@ test("heirloom presets are categorized, keep two- and three-letter initials and 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
   assert.equal(R.HEIRLOOM_MONOGRAMS.length,24);
-  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,R.MONOGRAM_STYLES.length);
-  for(const style of R.HEIRLOOM_MONOGRAMS)for(const value of ["AC","SMC","IWI","QXZ"]){
+  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,18);
+  assert.equal(R.PREMIUM_MONOGRAMS.length,16);
+  for(const style of R.PREMIUM_MONOGRAMS)for(const value of ["JD","JDA","IWI","QXZ","WWW"]){
     const a={id:"sample",label:style,layout:"monogram",monogramStyle:style,widthIn:3,heightIn:2,defaults:{font:R.MONOGRAM_FONTS[style]||"Georgia",color:"#85274e"}};
     const blob=R.svgForArea({fields:[{id:"sample",type:"monogram",area:"sample"}]},a,{sample:value});
     const svg=await blob.text();assert.ok(!/NaN|Infinity/.test(svg),style);
-    assert.match(svg,R.HEIRLOOM_PRESETS[style].family?/<text /:/<path /);
+    assert.match(svg,/<path /);assert.ok(!svg.includes("<text "));
+    if(R.PREMIUM_PRESETS[style].mode==="weave"){assert.match(svg,/<mask id=/);assert.match(svg,/mask="url\(#monogram-cut-/);}
     assert.equal(P.cleanTemplate({name:"Test",areas:[a]}).areas[0].monogramStyle,style);
   }
+});
+
+
+test("laptop product preview remains a separate sticky panel and scales to the true mockup aspect ratio",()=>{
+ const js=fs.readFileSync(path.join(__dirname,"public/studio/personalization.js"),"utf8");
+ const css=fs.readFileSync(path.join(__dirname,"public/studio/studio.css"),"utf8");
+ assert.match(js,/class:"stack pz-quick-preview"/);
+ assert.match(js,/class:"stack pz-quick-controls"/);
+ assert.match(js,/cap\*img\.naturalWidth\/img\.naturalHeight/);
+ assert.match(js,/ro\.observe\(stageWrap\)/);
+ assert.match(css,/\.pz-quick-preview\s*\{\s*position:sticky;\s*top:0/);
+ assert.match(css,/\.drawer:has\(\.pz-quick-grid\)/);
 });
