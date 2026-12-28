@@ -90,7 +90,11 @@ const PHOTO_METHODS = new Set(["dtf", "uv_dtf", "sublimation", "dtg", "full_wrap
 const ONE_COLOR_METHODS = new Set(["laser_engraving", "laser_cutting"]);
 
 const FONTS = ["Playfair Display", "Cormorant Garamond", "Bodoni Moda", "DM Serif Display", "Cinzel", "Libre Baskerville", "Raleway",
-  "Montserrat", "Josefin Sans", "Oswald", "Bebas Neue", "Archivo Black", "Graduate", "Alfa Slab One", "Yellowtail", "Great Vibes", "Pinyon Script"];
+  "Montserrat", "Josefin Sans", "Oswald", "Bebas Neue", "Archivo Black", "Graduate", "Alfa Slab One",
+  "Abril Fatface", "Baskervville", "Cardo", "Cormorant Infant", "Cormorant SC", "DM Serif Text", "EB Garamond", "Forum", "Fraunces", "GFS Didot", "Gilda Display", "Italiana", "Libre Caslon Display", "Libre Caslon Text", "Lora", "Marcellus", "Newsreader", "Noto Serif", "Prata", "Spectral", "Tinos",
+  "Barlow Condensed", "DM Sans", "Figtree", "Inter", "Jost", "League Spartan", "Manrope", "Nunito Sans", "Outfit", "Poppins", "Quicksand", "Tenor Sans", "Urbanist",
+  "Anton", "Arvo", "Bungee", "Roboto Slab", "Staatliches", "Zilla Slab",
+  "Yellowtail", "Great Vibes", "Pinyon Script"];
 const BRAND_COLORS = [
   { value: "#1B3F66", label: "Navy" }, { value: "#E0097A", label: "Pink" }, { value: "#FFFFFF", label: "White" }, { value: "#111111", label: "Black" },
   { value: "#C9A96E", label: "Gold" }, { value: "#24452F", label: "Hunter" }, { value: "#6E1E2B", label: "Burgundy" }, { value: "#D6E6F5", label: "Sky" }
@@ -162,8 +166,21 @@ function cleanField(f, index) {
   return out;
 }
 
+// Photo perspective is a four-corner convex quadrilateral (TL, TR, BR, BL), normalized to the selected mockup.
+function cleanPhotoQuad(value) {
+  if (value == null) return null;
+  if (!Array.isArray(value) || value.length !== 4 || value.some(p => !p || typeof p.x !== "number" || typeof p.y !== "number" || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1)) {
+    throw new PersonalizationError(400, "Photo perspective needs four points inside the photo.");
+  }
+  const quad = value.map(p => ({x:p.x,y:p.y}));
+  const cross = (a,b,c) => (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+  if (quad.some((p,i)=>cross(p,quad[(i+1)%4],quad[(i+2)%4]) < 0.0001)) throw new PersonalizationError(400,"Photo perspective corners must form a convex, non-crossing shape.");
+  return quad;
+}
 function cleanArea(a, index) {
   const id = slug(a?.id || a?.placement || a?.label) || `area_${index + 1}`;
+  const photoQuad = cleanPhotoQuad(a?.photoQuad);
+  const photoMockupId = /^\d{1,18}$/.test(String(a?.photoMockupId ?? "")) ? String(a.photoMockupId) : null;
   return {
     id,
     label: str(a?.label, 40) || `Area ${index + 1}`,
@@ -178,6 +195,7 @@ function cleanArea(a, index) {
       x: num(a?.box?.x, 0, 1, 0.3), y: num(a?.box?.y, 0, 1, 0.3),
       w: num(a?.box?.w, 0.02, 1, 0.4), h: num(a?.box?.h, 0.02, 1, 0.3)
     },
+    ...(photoQuad ? {photoQuad, photoMockupId} : {}),
     allowTransform: a?.allowTransform === true,
     defaults: { font: FONTS.includes(a?.defaults?.font) ? a.defaults.font : "Montserrat", color: hex(a?.defaults?.color) || "#1B3F66" }
   };
