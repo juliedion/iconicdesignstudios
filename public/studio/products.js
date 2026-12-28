@@ -49,6 +49,7 @@
       return;
     }
     const sections = {
+      preview: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading finished-product preview…" })),
       mockups: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading…" })),
       pricing: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading pricing (fetching live shipping quotes)…" })),
       listing: h("div", { class: "panel-card stack" }, h("p", { class: "hint", text: "Loading listing…" })),
@@ -63,6 +64,7 @@
         renderDetail(id);
       } catch (error) { toast(error.message, true); }
     };
+    sections.approveButton = h("button", { class: "btn btn-primary", type: "button", disabled: true, onclick: () => approval("approved"), text: "Approve product" });
     fill(root, h("div", { class: "stack" },
       h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: renderList, text: "← All products" })),
       h("div", {}, h("p", { class: "eyebrow", text: `${product.code} · ${product.product_name}` }),
@@ -70,9 +72,10 @@
         h("div", { class: "actions", style: "margin-top:8px" },
           h("span", { class: `status ${product.status}`, text: STATUS[product.status] || product.status }),
           h("span", { class: `status ${product.approval_status === "approved" ? "approved" : product.approval_status === "rejected" ? "rejected" : "needs_review"}`, text: `Approval: ${product.approval_status}` }),
-          h("button", { class: "btn btn-primary", type: "button", onclick: () => approval("approved"), text: "Approve product" }),
-          h("button", { class: "btn", type: "button", onclick: () => approval("rejected"), text: "Reject" }),
-          h("button", { class: "btn", type: "button", onclick: () => { S.state.customizeCustomizedId = product.id; S.showView("customize"); }, text: "Open in Customizer" }))),
+          h("button", { class: "btn", type: "button", onclick: () => { S.state.customizeCustomizedId = product.id; S.showView("customize"); }, text: "Edit design" }))),
+      sections.preview,
+      h("div", { class: "actions" }, sections.approveButton, h("button", { class: "btn", type: "button", onclick: () => approval("rejected"), text: "Reject product" })),
+      h("p", { class: "hint", text: "Select and save at least one finished mockup before approving. Approval does not publish." }),
       h("h3", { class: "eyebrow", text: "Quality review" }),
       window.StudioAutomation ? h("div", { class: "panel-card stack" }, window.StudioAutomation.qualityPanel(id, product.quality_review, { onChange: (r) => { product.quality_review = r; } })) : null,
       h("h3", { class: "eyebrow", text: "1. Listing images" }), sections.mockups,
@@ -87,6 +90,14 @@
       })() : null,
       h("h3", { class: "eyebrow", text: "3. Shopify listing" }), sections.listing,
       h("h3", { class: "eyebrow", text: "4. Shopify draft" }), sections.shopify));
+    sections.pricing.addEventListener("studio-pricing-saved", async () => {
+      try {
+        const data = await api(`/customized/${id}/listing`);
+        renderFinishedPreview(product, sections.preview, data);
+      sections.approveButton.disabled = !data.listing.images.length;
+        renderShopify(id, product, sections, data);
+      } catch (error) { toast(`Could not refresh preview: ${error.message}`, true); }
+    });
     loadPricing(id, sections.pricing);
     loadListing(id, product, sections);
   }
@@ -98,6 +109,7 @@
         ? await api(`/customized/${id}/pricing`, { method: "PUT", body: JSON.stringify(overrides) })
         : await api(`/customized/${id}/pricing`);
       renderPricing(id, box, context);
+      if (overrides) box.dispatchEvent(new Event("studio-pricing-saved"));
     } catch (error) {
       fill(box, h("p", { class: "warn", text: error.message }));
     }
@@ -172,12 +184,71 @@
   async function loadListing(id, product, sections, body = null) {
     try {
       const data = body ? await api(`/customized/${id}/listing`, { method: "PUT", body: JSON.stringify(body) }) : await api(`/customized/${id}/listing`);
+      renderFinishedPreview(product, sections.preview, data);
+      sections.approveButton.disabled = !data.listing.images.length;
       renderMockups(id, product, sections, data);
       renderListing(id, product, sections, data);
       renderShopify(id, product, sections, data);
     } catch (error) {
+      sections.approveButton.disabled = true;
+      fill(sections.preview, h("p", { class: "warn", text: `Preview could not be loaded: ${error.message}` }));
       fill(sections.listing, h("p", { class: "warn", text: error.message }));
     }
+  }
+
+  // Review the finished mockups, not the unprinted supplier blank.
+  function renderFinishedPreview(product, box, data) {
+    const listing = data.listing;
+    const selected = listing.images || [];
+    const gallery = selected.length ? selected : (data.mockups || []).map(m => ({
+      url: m.url, alt: m.view_name || listing.title, view: m.view_name, color: m.color
+    }));
+    const imagePanel = h("div", { class: "stack", style: "min-width:0" });
+    const focal = h("div", { style: "min-height:160px;display:grid;place-items:center;background:#f7f5f2;border-radius:8px;overflow:hidden" });
+    const caption = h("p", { class: "muted small", "aria-live": "polite" });
+    const thumbs = h("div", { class: "actions", style: "flex-wrap:wrap;gap:8px" });
+    const buttons = [];
+    const show = (index) => {
+      const image = gallery[index];
+      if (!image) return;
+      const picture = S.img(image.url, image.alt || listing.title);
+      picture.style.cssText = "display:block;width:100%;max-height:540px;object-fit:contain";
+      fill(focal, picture);
+      caption.textContent = [image.view || image.alt, image.color].filter(Boolean).join(" · ");
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+    };
+    gallery.forEach((image, index) => {
+      const thumbnail = S.img(image.url, image.alt || "Product mockup");
+      thumbnail.style.cssText = "width:72px;height:72px;object-fit:contain;display:block";
+      const b = h("button", { type: "button", class: "btn", style: "padding:4px;min-width:82px", "aria-label": `Preview ${image.view || image.alt || "image"} ${index + 1}`, "aria-pressed": "false", onclick: () => show(index) }, thumbnail);
+      buttons.push(b);
+      thumbs.append(b);
+    });
+    if (gallery.length) { imagePanel.append(focal, caption, thumbs); show(0); }
+    else imagePanel.append(h("div", { class: "empty" }, h("p", { text: "No finished mockup yet. Open the Customizer and create mockups to see the finished product before you approve it." })));
+    const variants = listing.variants || [];
+    const options = h("select", { "aria-label": "Preview variant" }, variants.map((v, i) => h("option", {
+      value: String(i), text: v.optionValues.map(o => o.name).join(" / ") || "Default"
+    })));
+    const price = h("h3", { style: "font-size:24px;margin:0;color:var(--navy)" });
+    const variantImageNote = h("p", { class: "hint", "aria-live": "polite" });
+    const updateVariant = () => {
+      const variant = variants[Number(options.value) || 0];
+      price.textContent = variant?.price == null ? "Price not saved yet" : money(variant.price);
+      const color = variant?.optionValues?.find(o => o.optionName === "Color")?.name;
+      const match = gallery.findIndex(img => (variant?.imageUrl && img.url === variant.imageUrl) || (color && img.color && String(img.color).toLowerCase() === String(color).toLowerCase()));
+      if (match >= 0) show(match);
+      variantImageNote.textContent = color && match < 0 ? "No matching mockup for this color. The gallery shows other available views." : "";
+    };
+    options.addEventListener("change", updateVariant);
+    updateVariant();
+    fill(box, h("div", { class: "stack" },
+      h("h3", { text: "Finished product preview" }),
+      h("p", { class: "hint", text: selected.length ? "These are the saved listing images. Click a thumbnail to inspect each view. This is a private mockup preview, not a published storefront or a physical sample." : "These are available mockups; select and save the listing images below before creating a draft." }),
+      h("div", { class: "split" }, imagePanel,
+        h("div", { class: "stack" }, h("h2", { text: listing.title }), price,
+          variants.length ? field("Choose a color / size to preview", options) : null, variantImageNote,
+          h("p", { class: "hint", text: "Preview uses saved prices and listing details. Save changes below before approving." })))));
   }
 
   function renderMockups(id, product, sections, data) {
