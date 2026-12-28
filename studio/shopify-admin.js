@@ -1,6 +1,6 @@
 "use strict";
 
-// Shopify Admin GraphQL API for creating DRAFT products only.
+// Shopify Admin GraphQL API for creating DRAFT products and explicit owner-requested archival.
 // Auth: Dev Dashboard app + client credentials grant (token valid ~24 h, cached per instance).
 // This module never publishes products or collections and never sets a product ACTIVE.
 
@@ -191,7 +191,7 @@ async function upsertDraftProductOnce(env, fetchImpl, listing, { productId = nul
 // ---- Safe re-sync ----
 // What the Studio controls on a draft, read back from Shopify. After each sync the Studio keeps this snapshot; before
 // the next one it reads the product again, so edits made in Shopify in between are found and shown, never silently
-// overwritten. Live (ACTIVE) and ARCHIVED products are never changed by the Studio at all.
+// overwritten. Live and archived products are never changed by the draft sync; explicit archival is separate.
 async function syncState(env, fetchImpl, productGid) {
   const data = await graphql(env, fetchImpl, `query($id: ID!) {
     product(id: $id) {
@@ -302,10 +302,26 @@ async function draftDetails(env, fetchImpl, productGid) {
   return data.product;
 }
 
+// Explicit removal only; never publish, permanently delete, or change listing content.
+async function archiveProduct(env, fetchImpl, productGid) {
+  if (!/^gid:\/\/shopify\/Product\/\d+$/.test(String(productGid))) throw new ShopifyAdminError(400, "Invalid linked Shopify product ID.");
+  const current = (await graphql(env, fetchImpl, "query($id: ID!) { product(id: $id) { id status } }", { id: productGid })).product;
+  if (!current) return { status: "missing" };
+  if (current.id !== productGid) throw new ShopifyAdminError(409, "Linked product identity could not be verified.");
+  if (current.status === "ARCHIVED") return { status: "ARCHIVED", alreadyArchived: true };
+  const data = await graphql(env, fetchImpl, `mutation ArchiveProduct($product: ProductUpdateInput!) {
+    productUpdate(product: $product) { product { id status } userErrors { field message } }
+  }`, { product: { id: productGid, status: "ARCHIVED" } });
+  const result = data.productUpdate;
+  if (result?.userErrors?.length) throw new ShopifyAdminError(400, result.userErrors.map(e => e.message).join("; "));
+  if (result?.product?.id !== productGid || result.product.status !== "ARCHIVED") throw new ShopifyAdminError(502, "Shopify did not confirm that the linked product was archived.");
+  return { status: "ARCHIVED" };
+}
+
 function adminProductUrl(env, productGid) {
   const { domain } = adminConfig(env);
   const id = String(productGid).split("/").pop();
   return `https://${domain}/admin/products/${id}`;
 }
 
-module.exports = { syncState, syncSnapshot, syncDifferences, allVariants, hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };
+module.exports = { archiveProduct, syncState, syncSnapshot, syncDifferences, allVariants, hasScope, scopesNotCoveredBy, clearToken, tokenScopes, updateVariantCosts, draftDetails, REQUIRED_SCOPES, connectionCheck, adminConfig, accessToken, graphql, shopInfo, upsertDraftProduct, ensureCollection, listCollections, renameCollection, findCollectionByTitle, adminProductUrl, ShopifyAdminError };
