@@ -15,24 +15,94 @@
     return h("label", { class: "field" }, h("span", { text: label }), control, hint ? h("small", { class: "hint", text: hint }) : null);
   }
 
-  async function renderList() {
+  let productListMode = "active";
+  let productListQuery = "";
+
+  async function renderList(report = null) {
     const root = $("#products-root");
     fill(root, h("div", { class: "loading", text: "Loading products…" }));
     try {
-      const { products } = await api("/customized");
-      if (!products.length) {
-        fill(root, h("div", { class: "empty" }, h("p", { text: "No customized products yet. Create one in the Customizer or Collections." })));
-        return;
+      const archived = productListMode === "archived";
+      const { products } = await api(archived ? "/customized?status=archived" : "/customized");
+      const selected = new Set();
+      const search = h("input", { type: "search", value: productListQuery, placeholder: "Search products by name or design", "aria-label": "Search products" });
+      const grid = h("div", { class: "design-grid" });
+      const count = h("span", { class: "muted small", "aria-live": "polite" });
+      const all = h("button", { class: "btn", type: "button", text: "Select all shown" });
+      const clear = h("button", { class: "btn", type: "button", text: "Clear selection" });
+      const action = h("button", { class: "btn btn-primary", type: "button", disabled: true, text: archived ? "Restore selected" : "Remove selected" });
+      const activeTab = h("button", { class: "btn", type: "button", "aria-pressed": String(!archived), text: "Active products", onclick: () => { productListMode = "active"; renderList(); } });
+      const archiveTab = h("button", { class: "btn", type: "button", "aria-pressed": String(archived), text: "Archived products", onclick: () => { productListMode = "archived"; renderList(); } });
+      const progress = h("div", { class: "stack", "aria-live": "polite", role: "status" });
+      let busy = false;
+      let visible = [];
+      function sync() {
+        count.textContent = `${selected.size} selected · ${visible.length} shown`;
+        action.textContent = `${archived ? "Restore" : "Remove"} selected (${selected.size})`;
+        action.disabled = busy || !selected.size;
+        all.disabled = busy || !visible.length || visible.every(p => selected.has(p.id));
+        clear.disabled = busy || !selected.size;
+        grid.querySelectorAll("input[type=checkbox]").forEach(box => { box.disabled = busy; box.checked = selected.has(box.value); });
+        grid.querySelectorAll("button").forEach(button => { button.disabled = busy; });
+        search.disabled = activeTab.disabled = archiveTab.disabled = busy;
       }
-      fill(root, h("div", { class: "design-grid" }, products.map((p) =>
-        h("button", { type: "button", class: "design-card", onclick: () => renderDetail(p.id) },
-          h("div", { class: "thumb" }, S.img(p.mockups?.find((m) => /front/i.test(m.view_name || ""))?.url || p.mockups?.[0]?.url || p.product_image, p.name)),
-          h("div", { class: "meta" },
-            h("span", { class: "product-cat", text: p.code }),
-            h("span", { class: "name", text: p.name }),
-            h("div", { class: "actions" },
-              h("span", { class: `status ${p.status}`, text: STATUS[p.status] || p.status }),
-              h("span", { class: `status ${p.approval_status === "approved" ? "approved" : p.approval_status === "rejected" ? "rejected" : "needs_review"}`, text: p.approval_status })))))));
+      function draw() {
+        const query = productListQuery.trim().toLowerCase();
+        visible = products.filter(p => !query || [p.name, p.code, p.design_name, p.product_name].some(v => String(v || "").toLowerCase().includes(query)));
+        for (const id of selected) if (!visible.some(p => p.id === id)) selected.delete(id);
+        if (!visible.length) {
+          grid.replaceChildren(h("div", { class: "empty", text: query ? "No products match your search." : archived ? "No archived products." : "No active customized products yet." }));
+        } else {
+          grid.replaceChildren(...visible.map(p => {
+            const checkbox = h("input", { type: "checkbox", value: p.id, checked: selected.has(p.id), "aria-label": `Select ${p.name}` });
+            checkbox.addEventListener("change", () => { if (checkbox.checked) selected.add(p.id); else selected.delete(p.id); sync(); });
+            const body = [
+              h("div", { class: "thumb" }, S.img(p.mockups?.find(m => /front/i.test(m.view_name || ""))?.url || p.mockups?.[0]?.url || p.product_image, p.name)),
+              h("div", { class: "meta" }, h("span", { class: "product-cat", text: p.code }), h("span", { class: "name", text: p.name }),
+                h("div", { class: "actions" }, h("span", { class: `status ${p.status}`, text: STATUS[p.status] || p.status }),
+                  p.shopify_linked ? h("span", { class: "chip navy", text: "Shopify linked" }) : null))
+            ];
+            return h("div", { class: "panel-card stack", style: "padding:8px;gap:8px" },
+              h("label", { class: "check", style: "display:flex;align-items:center;gap:8px" }, checkbox, "Select product"),
+              archived ? h("div", { class: "design-card" }, ...body) : h("button", { type: "button", class: "design-card", "aria-label": `Preview ${p.name}`, onclick: () => renderDetail(p.id) }, ...body));
+          }));
+        }
+        sync();
+      }
+      search.addEventListener("input", () => { productListQuery = search.value; draw(); });
+      all.addEventListener("click", () => { visible.forEach(p => selected.add(p.id)); sync(); });
+      clear.addEventListener("click", () => { selected.clear(); sync(); });
+      action.addEventListener("click", async () => {
+        if (busy || !selected.size) return;
+        const targets = visible.filter(p => selected.has(p.id));
+        const linked = targets.filter(p => p.shopify_linked).length;
+        const verb = archived ? "Restore" : "Remove";
+        const details = targets.slice(0, 12).map(p => `• ${p.name}`).join("\n") + (targets.length > 12 ? `\n… and ${targets.length - 12} more` : "");
+        const consequence = archived
+          ? "Restores products to Studio as unpublished drafts. Linked Shopify listings stay archived; nothing is republished."
+          : `Moves these products to the Studio archive.${linked ? ` Also archives ${linked} linked Shopify listing(s), removing them from sale.` : ""} Original artwork, files and order history are retained. No permanent deletion.`;
+        if (!window.confirm(`${verb} ${targets.length} selected product(s)?\n\n${details}\n\n${consequence}`)) return;
+        busy = true;
+        sync();
+        let success = 0;
+        const errors = [];
+        for (const [i, p] of targets.entries()) {
+          fill(progress, h("p", { class: "progress", text: `${verb} · ${i + 1} of ${targets.length}: ${p.name}` }));
+          try {
+            await api(`/customized/${p.id}/${archived ? "restore" : "archive"}`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+            success++;
+          } catch (error) { errors.push(`${p.name}: ${error.message}`); }
+        }
+        toast(`${success} product(s) ${archived ? "restored" : "removed"}${errors.length ? `; ${errors.length} need attention` : ""}`, !!errors.length);
+        await renderList({ text: `${success} of ${targets.length} product(s) ${archived ? "restored to Studio drafts" : "removed"}.`, errors });
+      });
+      fill(root, h("div", { class: "stack" },
+        h("div", { class: "actions" }, activeTab, archiveTab),
+        h("p", { class: "hint", text: archived ? "Restore products to Studio as drafts. Shopify listings will not be republished." : "Select the products you no longer want. Removing them archives the product and any linked Shopify listing, but keeps the original artwork." }),
+        report?.text ? h("div", { class: "stack" }, h("p", { class: report.errors?.length ? "warn" : "ok-note", text: report.text }), report.errors?.length ? h("ul", { class: "plain-list" }, report.errors.map(message => h("li", { class: "warn", text: message }))) : null) : null,
+        search, h("div", { class: "actions" }, all, clear, action, count), progress, grid,
+        products.length === 500 ? h("p", { class: "hint", text: "Showing up to 500 products. Remove or restore these before loading more." }) : null));
+      draw();
     } catch (error) {
       fill(root, h("div", { class: "empty", text: error.message }));
     }
