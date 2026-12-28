@@ -337,6 +337,48 @@
     if (!Array.isArray(q) || q.length !== 4 || q.some(p=>!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x<0 || p.x>1 || p.y<0 || p.y>1)) return false;
     return q.every((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)>=0.0001;});
   }
+  function photoQuadBounds(q) {
+    const xs=q.map(p=>p.x),ys=q.map(p=>p.y),x=Math.min(...xs),y=Math.min(...ys);
+    return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};
+  }
+  // Reset to an undistorted rectangle fitted inside the previous photo-space bounds.
+  // The ratio must be measured in pixels, not normalized photo coordinates.
+  function fitPhotoQuad(q, photoW, photoH, artW, artH) {
+    if (!validPhotoQuad(q) || ![photoW,photoH,artW,artH].every(v=>Number.isFinite(v)&&v>0)) return null;
+    const b=photoQuadBounds(q), ratio=(artW/artH)*(photoH/photoW);
+    const w=Math.min(b.w,b.h*ratio),h=w/ratio;
+    const x=b.x+(b.w-w)/2,y=b.y+(b.h-h)/2;
+    const next=[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];
+    return validPhotoQuad(next)?next:null;
+  }
+  // Linked resize scales an existing quad uniformly, preserving its perspective and photo-space aspect.
+  function resizePhotoQuad(q,key,value,locked=true) {
+    if(!validPhotoQuad(q)||!["x","y","w","h"].includes(key)||!Number.isFinite(value))return null;
+    const b=photoQuadBounds(q),clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+    const next={...b,[key]:value};
+    if(locked&&(key==="w"||key==="h")) {
+      const factor=clamp(value/b[key],Math.min(1,.01/b[key]),Math.min(1/b.w,1/b.h));
+      next.w=b.w*factor;next.h=b.h*factor;
+      next.x=b.x+(b.w-next.w)/2;next.y=b.y+(b.h-next.h)/2;
+    }else{
+      if(key==="w")next.w=clamp(next.w,.01,1);
+      if(key==="h")next.h=clamp(next.h,.01,1);
+    }
+    next.x=clamp(next.x,0,1-next.w);next.y=clamp(next.y,0,1-next.h);
+    const result=q.map(p=>({x:clamp(next.x+(p.x-b.x)/b.w*next.w,0,1),y:clamp(next.y+(p.y-b.y)/b.h*next.h,0,1)}));
+    return validPhotoQuad(result)?result:null;
+  }
+  // Physical print dimensions stay within the existing production limits while retaining their ratio.
+  function linkedPrintSize(width,height,key,value,locked=true) {
+    if(![width,height,value].every(Number.isFinite)||width<.25||height<.25||value<.25||value>60||!["w","h"].includes(key))return null;
+    let w=key==="w"?value:width,h=key==="h"?value:height;
+    if(locked) {
+      const scale=Math.max(.25/width,.25/height,Math.min(value/(key==="w"?width:height),60/width,60/height));
+      w=width*scale;h=height*scale;
+    }
+    return {w:Math.round(w*1000)/1000,h:Math.round(h*1000)/1000};
+  }
+
   function perspectiveMatrix(q, photoW, photoH, artW, artH) {
     if (!validPhotoQuad(q) || ![photoW,photoH,artW,artH].every(v=>Number.isFinite(v)&&v>0)) return null;
     const [p0,p1,p2,p3]=q.map(p=>({x:p.x*photoW,y:p.y*photoH}));
@@ -793,5 +835,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix, fitPhotoQuad, resizePhotoQuad, linkedPrintSize };
 })();
