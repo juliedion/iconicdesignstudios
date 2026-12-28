@@ -300,6 +300,7 @@ function createRepo(db) {
            p.product_code, p.supplier_id, p.all_over_print, p.source_type, sup.kind AS supplier_kind, sup.integration AS supplier_integration,
            sup.name AS supplier_name, d.name AS design_name, d.code AS design_code, d.kind AS design_kind,
            da.url AS design_image_url,
+           EXISTS (SELECT 1 FROM shopify_mappings sm WHERE sm.customized_product_id = cp.id AND sm.shopify_product_gid IS NOT NULL) AS shopify_linked,
            COALESCE((SELECT json_agg(m ORDER BY m.id) FROM mockups m WHERE m.customized_product_id = cp.id), '[]'::json) AS mockups,
            (SELECT row_to_json(t) FROM supplier_templates t WHERE t.customized_product_id = cp.id ORDER BY t.id DESC LIMIT 1) AS supplier_template
     FROM customized_products cp
@@ -309,7 +310,7 @@ function createRepo(db) {
     LEFT JOIN assets da ON da.id = d.asset_id`;
 
   async function listCustomized({ collectionId, status, limit = 200 } = {}) {
-    const where = ["cp.status <> 'archived'"];
+    const where = [status === "archived" ? "cp.status = 'archived'" : "cp.status <> 'archived'"];
     const params = [];
     if (collectionId) { params.push(collectionId); where.push(`cp.collection_id = $${params.length}`); }
     if (status) { params.push(status); where.push(`cp.status = $${params.length}`); }
@@ -342,6 +343,20 @@ function createRepo(db) {
       [id, name ? String(name).slice(0, 160) : null, designId || null, collectionId || null,
         placements ? json(placements) : null, quality ? json(quality) : null, status || null,
         fulfillment && FULFILLMENT.includes(fulfillment) ? fulfillment : null, notes ?? null]);
+    return getCustomized(id);
+  }
+  // Remove only the customized product, not the reusable design, blank, assets, or order history.
+  // Retire its batch items in the same statement so a later batch run does not recreate it.
+  async function archiveCustomized(id) {
+    await q(`WITH archived AS (
+      UPDATE customized_products SET status = 'archived', approval_status = 'rejected', updated_at = now()
+      WHERE id = $1 RETURNING id
+    ) UPDATE workflow_items SET stage = 'rejected', error = NULL, updated_at = now()
+      WHERE customized_id IN (SELECT id FROM archived)`, [id]);
+    return getCustomized(id);
+  }
+  async function restoreCustomized(id) {
+    await q("UPDATE customized_products SET status = 'draft', approval_status = 'pending', updated_at = now() WHERE id = $1 AND status = 'archived'", [id]);
     return getCustomized(id);
   }
   async function setCustomizedApproval(id, approvalStatus, note = null) {
@@ -490,7 +505,7 @@ function createRepo(db) {
     listDesigns, countDesigns, findDuplicateDesigns, getDesign, getDesignByCode, createDesign, updateDesign, duplicateDesign, setDesignStatus,
     listLicenses, getLicense, createLicense, updateLicense, deleteLicense, collectionsWithTags,
     listCollections, getCollection, createCollection, updateCollection, deleteCollection, addDesignToCollection, removeDesignFromCollection,
-    listCustomized, getCustomized, createCustomized, updateCustomized, setCustomizedApproval,
+    listCustomized, getCustomized, createCustomized, updateCustomized, archiveCustomized, restoreCustomized, setCustomizedApproval,
     recordTemplateTask, updateTemplate, replaceSupplierMockups,
     latestCost, recordShippingCosts, shippingCostsFresh, verifySupplierCosts, savePricing, saveRetailPrices, saveListing,
     getShopifyMappings, saveShopifyMappings, personalizationLevels, markPersonalizationSynced, supplierCostHistory, markWorkflowDraft,
