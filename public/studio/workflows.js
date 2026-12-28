@@ -391,7 +391,7 @@
         h("td", { "data-label": "Review" },
           item.stage === "priced" ? h("div", { class: "actions" }, h("button", { class: "btn btn-primary", type: "button", onclick: () => approve("approved"), text: "Approve" }), h("button", { class: "btn", type: "button", onclick: () => approve("rejected"), text: "Reject" })) : null,
           item.error && !reached(item.stage, "mockups") ? retry : null,
-          item.customized_id ? h("button", { class: "link-btn", type: "button", onclick: () => { S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(item.customized_id), 50); }, text: "Details" }) : null));
+          item.customized_id ? h("button", { class: "link-btn", type: "button", onclick: () => { S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(item.customized_id), 50); }, text: "Preview product" }) : null));
     });
     const stageFilter = h("select", {}, h("option", { value: "", text: `All items (${items.length})` }),
       h("option", { value: "attention", text: "Needs attention (errors or quality warnings)" }),
