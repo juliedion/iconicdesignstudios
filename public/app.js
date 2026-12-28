@@ -706,7 +706,7 @@ async function attachPersonalization(product) {
     if (!window.IconicPersonalize) {
       await new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/personalize.js?v=7";
+        script.src = "/personalize.js?v=8";
         script.onload = resolve;
         script.onerror = reject;
         document.head.append(script);
