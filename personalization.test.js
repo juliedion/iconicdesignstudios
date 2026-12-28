@@ -668,7 +668,7 @@ test("expanded monogram presets persist, and vector alphabet works for all A–Z
   const vm=require("node:vm"),context={window:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
-  assert.equal(R.MONOGRAM_STYLES.length,72);
+  assert.equal(R.MONOGRAM_STYLES.length,77);
   for(const [monogramStyle] of R.MONOGRAM_STYLES){
     const area=P.cleanTemplate({name:"Monogram",areas:[{layout:"monogram",monogramStyle}]}).areas[0];
     assert.equal(area.monogramStyle,monogramStyle);
@@ -713,8 +713,8 @@ test("heirloom presets are categorized, keep two- and three-letter initials and 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
   assert.equal(R.HEIRLOOM_MONOGRAMS.length,24);
-  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,42);
-  assert.equal(R.PREMIUM_MONOGRAMS.length,40);
+  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,47);
+  assert.equal(R.PREMIUM_MONOGRAMS.length,45);
   for(const style of R.PREMIUM_MONOGRAMS)for(const value of ["JD","JDA","IWI","QXZ","WWW"]){
     const a={id:"sample",label:style,layout:"monogram",monogramStyle:style,widthIn:3,heightIn:2,defaults:{font:R.MONOGRAM_FONTS[style]||"Georgia",color:"#85274e"}};
     const blob=R.svgForArea({fields:[{id:"sample",type:"monogram",area:"sample"}]},a,{sample:value});
