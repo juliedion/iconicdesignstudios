@@ -367,6 +367,22 @@
       : services.storage?.mode !== "blob" ? "Yoycol needs public file links: connect Vercel Blob first."
       : !canMockup ? "Save and render print files first." : "Uploads this design to your Yoycol account for real mockups (asks to confirm; no order or charge).";
 
+    const hasArtwork = Object.values(cz.placements).some((p) => p.mode !== "none" && p.designId);
+    const reviewProduct = () => { const id = cz.customizedId; S.showView("products"); setTimeout(() => window.StudioProducts?.renderDetail(id), 50); };
+    const next = !hasArtwork
+      ? { title: "Choose artwork", detail: "Select a pattern or artwork from the library. Adjust it on the product preview.", label: "Choose artwork", action: () => { cz.panel = "artwork"; layout(); if (!stacked()) root.querySelector(".cz-library")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }
+      : record?.status === "mockup_requested" && !cz.dirty
+        ? { title: "Your mockups are processing", detail: "Check whether the supplier has finished generating your product images.", label: "Check mockup status", action: () => pollMockups(status, true) }
+        : record?.status === "mockup_ready" && !cz.dirty
+          ? { title: "Your product is ready for review", detail: "Check the mockup images, pricing, quality and listing details before creating a Shopify draft.", label: "Review product", action: () => cz.dirty ? renderPrintFiles(status) : reviewProduct }
+          : canMockup && cz.product.supplier_id === "yoycol" && services.yoycol?.templatesAllowed && services.storage?.mode === "blob"
+            ? { title: "Preview your finished product", detail: "Create official Yoycol mockups from the saved print files. You will be asked to confirm; no order or charge.", label: "Create product mockups", action: () => cz.dirty ? renderPrintFiles(status) : requestMockups(status) }
+            : canMockup
+              ? { title: "Print files are ready", detail: cz.product.supplier_id === "yoycol" ? "Official mockups require Yoycol and storage settings. You can review your saved product now." : "Review your saved product and use the Mockup Generator for product images.", label: "Review saved product", action: () => cz.dirty ? renderPrintFiles(status) : reviewProduct }
+              : { title: "Happy with your design?", detail: "Name your product, then save the design and prepare production-ready print files. Nothing is published.", label: "Save & prepare product", action: () => renderPrintFiles(status) };
+    const nextButton = h("button", { class: "btn btn-primary", type: "button", text: next.label });
+    nextButton.addEventListener("click", async () => { nextButton.disabled = true; try { await next.action(); } finally { nextButton.disabled = false; } });
+
     const switcher = h("div", { class: "cz-switch", role: "tablist", "aria-label": "Customizer panels" }, [["products", "Products"], ["canvas", "Canvas"], ["artwork", "Artwork"]].map(([key, label]) =>
       h("button", { type: "button", role: "tab", "data-panel": key, "aria-selected": String(cz.panel === key), onclick: () => { cz.panel = key; layout(); } }, label)));
 
@@ -383,8 +399,10 @@
         productView ? null : h("p", { class: "hint", text: area ? `${area.label || area.placement}: print area ${area.printAreaWidth} × ${area.printAreaHeight} px (≈ ${(area.printAreaWidth / 300).toFixed(1)} × ${(area.printAreaHeight / 300).toFixed(1)} in at 300 DPI). Pink dashes mark the printable area.` : "" }),
         controls,
         h("div", { class: "panel-card stack cz-save" },
+          h("h3", { text: next.title }), h("p", { class: "hint", text: next.detail }),
           field("Product name", nameInput),
-          h("div", { class: "actions" }, saveBtn, renderBtn),
+          h("div", { class: "actions" }, nextButton),
+          h("details", { class: "region" }, h("summary", { text: "Advanced save and print controls" }), h("div", { class: "actions", style: "padding:12px" }, saveBtn, renderBtn)),
           status)),
       h("section", { class: "cz-panel stack", "data-panel": "artwork", "aria-label": "Artwork" },
         h("div", { class: "panel-card stack cz-library" }, h("h3", { text: "Artwork library" }),
