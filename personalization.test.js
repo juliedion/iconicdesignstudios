@@ -666,7 +666,7 @@ test("expanded monogram presets persist, and vector alphabet works for all A–Z
   const vm=require("node:vm"),context={window:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
-  assert.equal(R.MONOGRAM_STYLES.length,24);
+  assert.equal(R.MONOGRAM_STYLES.length,48);
   for(const [monogramStyle] of R.MONOGRAM_STYLES){
     const area=P.cleanTemplate({name:"Monogram",areas:[{layout:"monogram",monogramStyle}]}).areas[0];
     assert.equal(area.monogramStyle,monogramStyle);
@@ -704,4 +704,19 @@ test("stacked monograms measure close columns for narrow and wide initials",()=>
    const gap=rows[2].x-rows[2].w/2-Math.max(rows[0].x+rows[0].w/2,rows[1].x+rows[1].w/2);
    assert.ok(gap>0&&gap<20);
  }
+});
+
+test("heirloom presets are categorized, keep two- and three-letter initials and export real vector artwork",async()=>{
+  const vm=require("node:vm"),context={window:{},Blob,document:{createElement(){return{getContext(){return{font:"",measureText(t){const size=Number(this.font.match(/([0-9.]+)px/)?.[1]||100);return{width:size*.6,actualBoundingBoxLeft:size*.3,actualBoundingBoxRight:size*.3,actualBoundingBoxAscent:size*.35,actualBoundingBoxDescent:size*.35};}}}}}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const R=context.window.IconicPersonalize;
+  assert.equal(R.HEIRLOOM_MONOGRAMS.length,24);
+  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,R.MONOGRAM_STYLES.length);
+  for(const style of R.HEIRLOOM_MONOGRAMS)for(const value of ["AC","SMC","IWI","QXZ"]){
+    const a={id:"sample",label:style,layout:"monogram",monogramStyle:style,widthIn:3,heightIn:2,defaults:{font:R.MONOGRAM_FONTS[style]||"Georgia",color:"#85274e"}};
+    const blob=R.svgForArea({fields:[{id:"sample",type:"monogram",area:"sample"}]},a,{sample:value});
+    const svg=await blob.text();assert.ok(!/NaN|Infinity/.test(svg),style);
+    assert.match(svg,R.HEIRLOOM_PRESETS[style].family?/<text /:/<path /);
+    assert.equal(P.cleanTemplate({name:"Test",areas:[a]}).areas[0].monogramStyle,style);
+  }
 });

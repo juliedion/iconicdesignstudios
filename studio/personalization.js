@@ -197,7 +197,7 @@ function cleanArea(a, index) {
     },
     ...(photoQuad ? {photoQuad, photoMockupId} : {}),
     ...(a?.letterSpacing != null ? {letterSpacing: num(a.letterSpacing,-.15,.4,0)} : {}),
-    ...(["classic","straight","stacked","diamond","circle","oval","round_block","diamond_block","hex_block","oct_block","shield_block","tall_block","double_round","square_block","interlock","formal_script","ornate_script","heritage","crest","flourished","framed","deco","varsity","split_stack"].includes(a?.monogramStyle) ? {monogramStyle:a.monogramStyle} : {}),
+    ...(["classic","straight","stacked","diamond","circle","oval","round_block","diamond_block","hex_block","oct_block","shield_block","tall_block","double_round","square_block","interlock","formal_script","ornate_script","heritage","crest","flourished","framed","deco","varsity","split_stack","heirloom_tall","estate_serif","romantic_script","ribbon_interlock","french_scroll","botanical_heirloom","ornamental_diamond","cameo_oval","clover_medallion","antique_crest","victorian_filigree","deco_cartouche","baroque_lace","regal_fleur","oval_garland","wedding_duogram","couture_duogram","filigree_duogram","engraved_capitals","florentine_capitals","calligraphic_heirloom","lace_calligraphy","intertwined_calligraphy","script_duet"].includes(a?.monogramStyle) ? {monogramStyle:a.monogramStyle} : {}),
     ...(a?.ornaments && typeof a.ornaments==="object" ? {ornaments:{
       ...Object.fromEntries(["top","bottom","left","right"].map(side=>[side,["line","double","swash","swirl","flourish"].includes(a.ornaments[side])?a.ornaments[side]:"none"])),
       size:num(a.ornaments.size,.5,1.25,1),weight:num(a.ornaments.weight,.5,2,1)
