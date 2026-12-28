@@ -215,7 +215,7 @@
         const transform = checkbox(a.allowTransform); transform.addEventListener("change", () => set("allowTransform", transform.checked));
         const font = select(o.fonts.map((f) => [f, f]), a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
         const color = h("input", { type: "color", value: a.defaults?.color || "#1B3F66" }); color.addEventListener("change", () => { a.defaults = { ...a.defaults, color: color.value }; refresh(); });
-        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"ERI"}));
+        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"ERI"}),recommended=>{if(o.fonts.includes(recommended)){font.value=recommended;a.defaults={...a.defaults,font:recommended};}});
         font.addEventListener("change",typography.sync);color.addEventListener("change",typography.sync);
         layout.addEventListener("change",typography.sync);
         return h("div", { class: "card" },
@@ -365,7 +365,7 @@
 
   // Product-level setup: edit a sample layer over a current finished mockup without touching base artwork.
   // The designer owns these settings; the same artwork renderer is used for customer previews and production.
-  function typographyControls(initial,onChange,isMonogram=()=>true,previewOptions=()=>({})) {
+  function typographyControls(initial,onChange,isMonogram=()=>true,previewOptions=()=>({}),applyFont=()=>{}) {
     const state={letterSpacing:initial?.letterSpacing||0,monogramStyle:initial?.monogramStyle||"classic",
       ornaments:{top:"none",bottom:"none",left:"none",right:"none",size:1,weight:1,...initial?.ornaments}};
     const value=()=>({...state,ornaments:{...state.ornaments}});
@@ -386,25 +386,29 @@
     const chooseStyle=id=>{
       if(!choices.some(c=>c.id===id))return;
       state.monogramStyle=id;style.value=id;
+      const recommended=PZ().MONOGRAM_FONTS?.[id];if(recommended)applyFont(recommended);
       choices.forEach(c=>c.button.setAttribute("aria-pressed",String(c.id===id)));
       notify();
     };
     style.addEventListener("change",()=>chooseStyle(style.value));
     const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram style",style),
       h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
-      h("p",{class:"hint",text:"Choose a layout by clicking a preview. Three initials show the most variation; circle and oval work with any number of initials."}));
+      h("p",{class:"hint",text:"Select a style to preview your initials. Shaped block styles use custom vector letterforms; the other styles can use any listed font."}));
     let previewKey="",previewVersion=0;
     async function renderStyleChoices(){
       const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
       const sample=String(p.sample||"").replace(/\s/g,"").slice(0,3).toUpperCase()||"ERI";
-      const key=JSON.stringify([font,color,sample,state.letterSpacing]);
+      const key=JSON.stringify([font,color,sample,state.letterSpacing,state.monogramStyle]);
       if(key===previewKey)return;previewKey=key;const n=++previewVersion;
       const f={id:"sample",type:"monogram",area:"sample"};
       try {
         await Promise.all(choices.map(async c=>{
-          const a={id:"sample",layout:"monogram",monogramStyle:c.id,widthIn:3,heightIn:2,letterSpacing:state.letterSpacing,defaults:{font,color}};
+          const preset=c.id===state.monogramStyle?font:(PZ().MONOGRAM_FONTS?.[c.id]||font);
+          const a={id:"sample",layout:"monogram",monogramStyle:c.id,widthIn:3,heightIn:2,letterSpacing:state.letterSpacing,defaults:{font:preset,color}};
           const art=await PZ().renderArea({fields:[f]},a,{sample},{},{pxPerInch:52});
           if(n!==previewVersion)return;
+          const rgb=/^#[0-9a-f]{6}$/i.test(color)?[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)):[16,41,65];
+          if(c.canvas.style)c.canvas.style.background=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>155?"#283546":"#fff";
           const ctx=c.canvas.getContext("2d");ctx.clearRect(0,0,c.canvas.width,c.canvas.height);ctx.drawImage(art,2,0);
         }));
       } catch(error){if(n===previewVersion)previewKey="";}
@@ -434,7 +438,7 @@
       const p = data.product, previous = data.template;
       $("#drawer-title").textContent = p.name;
       const old = previous?.areas?.[0], oldField = previous?.fields?.[0];
-      const fontOptions = o.fonts.filter(f => f===old?.defaults?.font || !/brush|script|vibes|yellowtail/i.test(f));
+      const fontOptions = o.fonts.filter(f => f===old?.defaults?.font || !/brush|yellowtail/i.test(f));
       const types = [["first_name", "Name"], ["monogram", "Monogram"], ["custom_text", "Custom text"], ["logo_upload", "Logo upload"], ["photo_upload", "Photo upload"]];
       const simple = previous?.fields?.length === 1 && previous?.areas?.length === 1 && types.some(([v]) => v === oldField?.type) && !oldField?.condition && !previous.pricing?.tiers?.length && (previous.pricing?.rules || []).length <= 1;
       const kind = select(types, simple ? oldField.type : "monogram");
@@ -468,6 +472,7 @@
       const handles=corners.map((name,i)=>h("button",{type:"button",class:"pz-perspective-handle","aria-label":`${name} perspective corner`,title:`Drag ${name.toLowerCase()} corner`,text:String(i+1)}));
       const outline=h("div",{class:"pz-perspective-outline","aria-hidden":"true"});
       const stageNote = h("p", { class: "hint" });
+      const previewError = h("p",{class:"warn",role:"status",hidden:true});
       const status = h("p", { class: "hint", "aria-live": "polite" });
       let previewImage = null, seq = 0, busy = false, saved = false, current = data;
       let editVersion = 0;
@@ -480,7 +485,7 @@
       const upload = () => /_upload$/.test(kind.value);
       const sampleField = field("Sample text (preview only)", sample);
       const uploadField = field("Sample image (preview only; not uploaded)", file);
-      const typography=typographyControls(old,()=>changed(),()=>kind.value==="monogram",()=>({font:font.value,color:color.value,sample:sample.value}));
+      const typography=typographyControls(old,()=>changed(),()=>kind.value==="monogram",()=>({font:font.value,color:color.value,sample:sample.value}),recommended=>{if(fontOptions.includes(recommended))font.value=recommended;});
       function template() {
         const fieldType = kind.value;
         const label = types.find(([v]) => v === fieldType)?.[1] || "Your text";
@@ -533,14 +538,14 @@
       async function refresh() {
         artworkReady=false;
         position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
-        font.disabled=upload(); color.disabled=false; typography.sync();
+        font.disabled=upload()||(kind.value==="monogram"&&(PZ().GEOMETRIC_MONOGRAMS||[]).includes(typography.value().monogramStyle)); color.disabled=false; typography.sync();
         const n=++seq, t=template(), a=t.areas[0];
         try {
           const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.replace(/\s/g,"").slice(0,3).toUpperCase() : sample.value);
           const art = await PZ().renderArea(t,a,{customer_value:value},previewImage ? {customer_value:previewImage}: {},{pxPerInch:Math.min(100,600/Math.max(a.widthIn||1,a.heightIn||1)),guides:false});
           if (n!==seq) return;
-          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);artworkReady=true;position();
-        } catch (e) { if(n===seq) status.textContent=e.message; }
+          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);artworkReady=true;position();previewError.hidden=true;
+        } catch (e) { if(n===seq){previewError.hidden=false;previewError.textContent="Preview could not update: "+e.message;status.textContent=e.message;artworkReady=layer.width>0&&layer.height>0;} }
       }
       function changed() { saved=false; editVersion++; if(!busy)save.disabled=false; enable.disabled=true; refresh(); }
       function setPhoto() {
@@ -643,7 +648,7 @@
       fill(body, h("div",{class:"stack"},
         availability, previous && !simple ? h("p",{class:"note",text:"This product already uses an advanced template. Saving here creates a new simple setup; the old template is retained. Use Templates for multi-area or multi-field editing."}):null,
         h("div",{class:"pz-quick-grid"},
-          h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
+          h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,previewError,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
             h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh)),
             h("label",{class:"check-row"},lockPhoto," Keep photo aspect ratio"),
             h("div",{class:"actions"},btn("Rotate −5°",()=>rotate(-5),"btn btn-sm"),btn("Rotate +5°",()=>rotate(5),"btn btn-sm"),resetPerspective,h("label",{class:"check-row"},guides," Show guides")),
