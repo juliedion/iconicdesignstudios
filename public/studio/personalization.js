@@ -206,7 +206,7 @@
       fill(areasBox, t.areas.map((a, i) => {
         const set = (key, value) => { a[key] = value; refresh(); };
         const n = (key, attrs) => { const el = numberInput(a[key], attrs); el.addEventListener("change", () => set(key, Number(el.value))); return el; };
-        const box = (key) => { const el = numberInput(a.box[key], { min: 0, max: 1, step: 0.01 }); el.addEventListener("change", () => { a.box[key] = Number(el.value); refresh(); }); return el; };
+        const box = (key) => { const el = numberInput(a.box[key], { min: 0, max: 1, step: 0.01 }); el.addEventListener("change", () => { a.box[key] = Number(el.value); delete a.photoQuad; delete a.photoMockupId; refresh(); }); return el; };
         const label = input(a.label, { maxlength: 40 }); label.addEventListener("change", () => set("label", label.value));
         const id = input(a.id, { maxlength: 40 }); id.addEventListener("change", () => { const old = a.id; a.id = id.value; t.fields.forEach((f) => { if (f.area === old) f.area = a.id; }); refresh(); drawFields(); });
         const placement = input(a.placement, { maxlength: 40 }); placement.addEventListener("change", () => set("placement", placement.value));
@@ -366,8 +366,8 @@
       if (body.firstChild !== loading || $("#drawer").hidden) return;
       const p = data.product, previous = data.template;
       $("#drawer-title").textContent = p.name;
-      const fontOptions = o.fonts.filter(f => !/brush|script|vibes/i.test(f));
       const old = previous?.areas?.[0], oldField = previous?.fields?.[0];
+      const fontOptions = o.fonts.filter(f => f===old?.defaults?.font || !/brush|script|vibes|yellowtail/i.test(f));
       const types = [["first_name", "Name"], ["monogram", "Monogram"], ["custom_text", "Custom text"], ["logo_upload", "Logo upload"], ["photo_upload", "Photo upload"]];
       const simple = previous?.fields?.length === 1 && previous?.areas?.length === 1 && types.some(([v]) => v === oldField?.type) && !oldField?.condition && !previous.pricing?.tiers?.length && (previous.pricing?.rules || []).length <= 1;
       const kind = select(types, simple ? oldField.type : "monogram");
@@ -385,16 +385,23 @@
       const required = checkbox(simple ? oldField.required : true);
       const box = { ...(old?.box || { x: .3, y: .3, w: .4, h: .25 }) };
       const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
-      const photo = select(p.mockups.map((m,i) => [String(i), m.view_name || `Mockup ${i+1}`]), "0");
+      const savedPhotoIndex=p.mockups.findIndex(m=>String(m.id)===String(old?.photoMockupId));
+      const photo = select(p.mockups.map((m,i) => [String(i), m.view_name || `Mockup ${i+1}`]), String(Math.max(0,savedPhotoIndex)));
+      const rectQuad=b=>[{x:b.x,y:b.y},{x:clamp(b.x+b.w,0,1),y:b.y},{x:clamp(b.x+b.w,0,1),y:clamp(b.y+b.h,0,1)},{x:b.x,y:clamp(b.y+b.h,0,1)}];
+      box.w=clamp(box.w,.05,1);box.h=clamp(box.h,.05,1);box.x=clamp(box.x,0,1-box.w);box.y=clamp(box.y,0,1-box.h);
+      let quad=(savedPhotoIndex>=0 || (!p.mockups.length && !old?.photoMockupId)) && PZ().validPhotoQuad(old?.photoQuad) ? old.photoQuad.map(p=>({...p})) : rectQuad(box);
       const stage = h("div", { class: "pz-quick-stage", "aria-label": "Sample personalization placement preview" });
-      const layer = h("canvas", { class: "pz-quick-layer", "aria-label": "Sample customization layer" });
+      const layer = h("canvas", { class: "pz-quick-layer pz-perspective-art", "aria-label": "Sample customization layer" });
+      const corners=["Top left","Top right","Bottom right","Bottom left"];
+      const handles=corners.map((name,i)=>h("button",{type:"button",class:"pz-perspective-handle","aria-label":`${name} perspective corner`,title:`Drag ${name.toLowerCase()} corner`,text:String(i+1)}));
+      const outline=h("div",{class:"pz-perspective-outline","aria-hidden":"true"});
       const stageNote = h("p", { class: "hint" });
       const status = h("p", { class: "hint", "aria-live": "polite" });
       let previewImage = null, seq = 0, busy = false, saved = false, current = data;
       let editVersion = 0;
       const slider = (key, label, min, max) => {
         const el = h("input", { type:"range", min, max, step:.01, value:box[key], "aria-label":label });
-        el.addEventListener("input", () => { box[key] = Number(el.value); changed(); });
+        el.addEventListener("input", () => { resizeQuad(key,Number(el.value)); geometryChanged(); });
         return el;
       };
       const sx = slider("x","Horizontal position",0,1), sy=slider("y","Vertical position",0,1), sw=slider("w","Layer width",.05,1), sh=slider("h","Layer height",.05,1);
@@ -407,19 +414,34 @@
         return { name: `${p.name.slice(0,58)} — personalization`, category: "Product personalization",
           areas: [{ id: "personalization", label, placement:placement.value, view:view.value,
             layout: fieldType === "monogram" ? "monogram" : upload() ? "photo" : "stack",
-            widthIn:Number(widthIn.value), heightIn:Number(heightIn.value), dpi:300, box:{...box}, allowTransform:false,
+            widthIn:Number(widthIn.value), heightIn:Number(heightIn.value), dpi:300, box:{...box}, photoQuad:quad.map(p=>({...p})), photoMockupId:p.mockups[Number(photo.value)]?.id ?? null, allowTransform:false,
             defaults:{font:font.value,color:color.value} }],
           fields:[{id:"customer_value", type:fieldType, label:fieldType === "monogram" ? "Initials (first, LAST, middle)" : label,
             required:required.checked, area:"personalization", maxLength:fieldType === "monogram" ? 3 : 40,
             allowed:upload() ? ["png","jpg"] : undefined, allowTransform:false}],
           pricing:{rules:[{id:"personalization",kind:upload() ? fieldType : "text", label:"Personalization",amount:Number(fee.value),basis:"per_item"}],tiers:[],proof:"optional"} };
       }
-      function position() {
-        box.w=clamp(box.w,.05,1); box.h=clamp(box.h,.05,1);
-        box.x=clamp(box.x,0,1-box.w); box.y=clamp(box.y,0,1-box.h);
-        [sx.value,sy.value,sw.value,sh.value]=[box.x,box.y,box.w,box.h];
-        Object.assign(layer.style,{left:`${100*box.x}%`,top:`${100*box.y}%`,width:`${100*box.w}%`,height:`${100*box.h}%`});
+      function bounds() {
+        const xs=quad.map(p=>p.x),ys=quad.map(p=>p.y);
+        const x=Math.min(...xs),y=Math.min(...ys);
+        return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};
       }
+      function resizeQuad(key,value) {
+        const b=bounds(),next={...b,[key]:value};
+        next.w=clamp(next.w,.05,1);next.h=clamp(next.h,.05,1);
+        next.x=clamp(next.x,0,1-next.w);next.y=clamp(next.y,0,1-next.h);
+        const candidate=quad.map(p=>({x:clamp(next.x+(p.x-b.x)/b.w*next.w,0,1),y:clamp(next.y+(p.y-b.y)/b.h*next.h,0,1)}));
+        if(PZ().validPhotoQuad(candidate))quad=candidate;
+      }
+      function position() {
+        Object.assign(box,bounds());
+        [sx.value,sy.value,sw.value,sh.value]=[box.x,box.y,box.w,box.h];
+        const r=stage.getBoundingClientRect(), matrix=PZ().perspectiveMatrix(quad,r.width,r.height,layer.width,layer.height);
+        if(matrix)Object.assign(layer.style,{width:`${layer.width}px`,height:`${layer.height}px`,transform:`matrix3d(${matrix.join(",")})`});
+        handles.forEach((el,i)=>Object.assign(el.style,{left:`${100*quad[i].x}%`,top:`${100*quad[i].y}%`}));
+        outline.style.clipPath=`polygon(${quad.map(p=>`${100*p.x}% ${100*p.y}%`).join(",")})`;
+      }
+      function geometryChanged() { saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;position(); }
       async function refresh() {
         position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
         font.disabled=upload(); color.disabled=upload();
@@ -428,7 +450,7 @@
           const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.slice(0,3).toUpperCase() : sample.value);
           const art = await PZ().renderArea(t,a,{customer_value:value},previewImage ? {customer_value:previewImage}: {},{pxPerInch:Math.min(100,600/Math.max(a.widthIn||1,a.heightIn||1)),guides:false});
           if (n!==seq) return;
-          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);
+          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);position();
         } catch (e) { if(n===seq) status.textContent=e.message; }
       }
       function changed() { saved=false; editVersion++; if(!busy)save.disabled=false; enable.disabled=true; refresh(); }
@@ -436,20 +458,57 @@
         const m=p.mockups[Number(photo.value)];
         const img=m ? S.img(m.url,m.view_name || "Finished product") : null;
         const missing = () => h("div",{class:"pz-quick-placeholder",text:"No finished mockup available"});
-        fill(stage,img?.tagName==="IMG" ? img : missing(),layer);
+        fill(stage,img?.tagName==="IMG" ? img : missing(),outline,layer,...handles);
+        if(img?.tagName==="IMG")img.addEventListener("load",position,{once:true});
         if(img?.tagName==="IMG") img.addEventListener("error",()=>{if(stage.contains(img)){img.replaceWith(missing());stageNote.textContent="Mockup could not load. This shows the sample layer only.";}});
-        stageNote.textContent=m ? "Placement simulation on the existing mockup. Choose the matching product view; verify physical dimensions and production placement separately." : "Sample layer only — return to the Customizer and generate finished mockups to see it over the patterned product.";
+        stageNote.textContent=m ? "Placement simulation on the existing mockup. Drag the four numbered corners to align the personalization with the photo. The original print artwork is not warped." : "Sample layer only — return to the Customizer and generate finished mockups to see it over the patterned product.";
         position();
       }
       let drag=null;
-      layer.addEventListener("pointerdown",e=>{ if(busy)return; layer.setPointerCapture(e.pointerId); const r=stage.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,bx:box.x,by:box.y,w:r.width,h:r.height}; });
-      layer.addEventListener("pointermove",e=>{ if(!drag)return; box.x=drag.bx+(e.clientX-drag.x)/drag.w;box.y=drag.by+(e.clientY-drag.y)/drag.h;position();saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true; });
-      ["pointerup","pointercancel","lostpointercapture"].forEach(event=>layer.addEventListener(event,()=>{drag=null;}));
+      function startDrag(e,index=null) {
+        if(busy || e.button!==0)return;
+        e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
+        const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;
+        drag={index,x:e.clientX,y:e.clientY,w:r.width,h:r.height,quad:quad.map(p=>({...p})),bounds:bounds()};
+      }
+      function dragMove(e) {
+        if(!drag)return;
+        let dx=(e.clientX-drag.x)/drag.w,dy=(e.clientY-drag.y)/drag.h;
+        let candidate;
+        if(drag.index===null) {
+          const b=drag.bounds;dx=clamp(dx,-b.x,1-b.x-b.w);dy=clamp(dy,-b.y,1-b.y-b.h);
+          candidate=drag.quad.map(p=>({x:clamp(p.x+dx,0,1),y:clamp(p.y+dy,0,1)}));
+        }else candidate=drag.quad.map((p,i)=>i===drag.index?{x:clamp(p.x+dx,0,1),y:clamp(p.y+dy,0,1)}:p);
+        if(PZ().validPhotoQuad(candidate)){quad=candidate;geometryChanged();}
+      }
+      [layer,...handles].forEach((el,i)=>{
+        el.addEventListener("pointerdown",e=>startDrag(e,i===0?null:i-1));
+        el.addEventListener("pointermove",dragMove);
+        ["pointerup","pointercancel","lostpointercapture"].forEach(event=>el.addEventListener(event,()=>{drag=null;}));
+      });
+      handles.forEach((el,i)=>el.addEventListener("keydown",e=>{
+        if(busy||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
+        e.preventDefault();const step=e.shiftKey?.05:.01;
+        const q=quad.map(p=>({...p})),p=q[i];
+        p.x=clamp(p.x+(e.key==="ArrowRight"?step:e.key==="ArrowLeft"?-step:0),0,1);
+        p.y=clamp(p.y+(e.key==="ArrowDown"?step:e.key==="ArrowUp"?-step:0),0,1);
+        if(PZ().validPhotoQuad(q)){quad=q;geometryChanged();}
+      }));
+      const guides=checkbox(true);guides.addEventListener("change",()=>{stage.classList.toggle("pz-guides-hidden",!guides.checked);});
+      const resetPerspective=btn("Reset perspective",()=>{quad=rectQuad(bounds());geometryChanged();},"btn btn-sm");
+      const rotate=(degrees)=>{
+        const r=stage.getBoundingClientRect(),b=bounds(),cx=b.x+b.w/2,cy=b.y+b.h/2,angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+        if(!r.width||!r.height)return;
+        const q=quad.map(p=>{const x=(p.x-cx)*r.width,y=(p.y-cy)*r.height;return{x:cx+(x*c-y*s)/r.width,y:cy+(x*s+y*c)/r.height};});
+        if(PZ().validPhotoQuad(q)){quad=q;geometryChanged();}else status.textContent="Move or shrink the layer before rotating further.";
+      };
+      // Respond to image loading, drawer resizing and the mobile layout.
+      const ro=new ResizeObserver(()=>{if(stage.isConnected)position();else ro.disconnect();});ro.observe(stage);
       kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"AHM":"Avery";changed();});
       placement.addEventListener("change",()=>{const match=["back","left","right","wrap","front"].find(v=>placement.value.toLowerCase().includes(v));if(match)view.value=match;changed();});
       for(const el of [view,font,color,fee,widthIn,heightIn,required])el.addEventListener("input",changed);
       sample.addEventListener("input",refresh);
-      photo.addEventListener("change",()=>{setPhoto();changed();});
+      photo.addEventListener("change",()=>{quad=rectQuad(bounds());setPhoto();geometryChanged();status.textContent="New mockup angle selected. Align its four corners before saving.";});
       file.addEventListener("change",()=>{const picked=file.files?.[0];previewImage=null;if(!picked){refresh();return;}if(picked.size>10*1024*1024){status.textContent="Choose a sample image under 10 MB.";refresh();return;}const url=URL.createObjectURL(picked);const img=new Image();img.onload=()=>{URL.revokeObjectURL(url);if(file.files?.[0]===picked){previewImage=img;refresh();}};img.onerror=()=>{URL.revokeObjectURL(url);status.textContent="Could not read the sample image.";};img.src=url;});
       const availability=h("p",{class:current.capability.status==="supported"?"ok-note":"note",text:current.capability.status==="supported"?"Production route supported. Review the layout and price before enabling.":"Supplier handoff is not verified. You can save and preview, but customers cannot order this personalization yet."});
       const save=btn("Save personalization setup",async()=>{
@@ -483,9 +542,11 @@
         availability, previous && !simple ? h("p",{class:"note",text:"This product already uses an advanced template. Saving here creates a new simple setup; the old template is retained. Use Templates for multi-area or multi-field editing."}):null,
         h("div",{class:"pz-quick-grid"},
           h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
-            h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh))),
+            h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh)),
+            h("div",{class:"actions"},btn("Rotate −5°",()=>rotate(-5),"btn btn-sm"),btn("Rotate +5°",()=>rotate(5),"btn btn-sm"),resetPerspective,h("label",{class:"check-row"},guides," Show guides")),
+            h("p",{class:"hint",text:"Drag the artwork to move it, or drag each numbered corner to distort its perspective. Arrow keys also move a focused corner."})),
           h("div",{class:"stack"},field("Customer customization",kind),sampleField,uploadField,
-            h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field("Font",font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
+            h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field(`Font (${fontOptions.length} choices)`,font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
             h("label",{class:"check-row"},required," Customer must provide personalization"),
             h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}))),
         h("div",{class:"actions"},save,enable),status));
