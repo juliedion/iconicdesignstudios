@@ -518,7 +518,7 @@ function productCard(product, index = 0) {
     <article class="product-card" style="animation-delay:${Math.min(index * 45, 270)}ms">
       <a class="product-image-wrap" href="${escapeHTML(productPath(product))}" data-open-product="${escapeHTML(product.id)}" aria-label="${escapeHTML(product.title)}, ${escapeHTML(priceText)}">
         ${product.badge ? `<span class="product-badge">${escapeHTML(product.badge)}</span>` : ""}
-        <img class="product-image" src="${escapeHTML(sized(product.image, 600))}" alt="${escapeHTML(product.alt || product.title)}" loading="lazy" decoding="async" width="600" height="750" />
+        <img class="product-image" src="${escapeHTML(sized(product.image, 600))}" alt="${escapeHTML(product.alt || product.title)}" loading="lazy" decoding="async" width="600" height="600" />
       </a>
       <div class="product-info">
         <h3 class="product-title"><a href="${escapeHTML(productPath(product))}" data-open-product="${escapeHTML(product.id)}">${escapeHTML(product.title)}</a></h3>

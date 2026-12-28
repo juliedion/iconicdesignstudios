@@ -176,11 +176,12 @@ body.collection-shirts ul.assurance { display: flex !important; }
 .sort-control { display: flex; align-items: center; gap: 10px; font-family: var(--label); font-weight: 600; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--slate); }
 .sort-control select { min-height: 40px; padding: 0 12px; border: 1px solid rgba(27,63,102,.25); border-radius: 999px; background: #fff; color: var(--navy); font-family: var(--body); font-size: 13px; letter-spacing: 0; text-transform: none; }
 .product-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; }
-.product-card { display: flex; flex-direction: column; background: #fff; padding: 10px 10px 18px; animation: rise .5s ease both; }
+.product-card { display: flex; flex-direction: column; min-width: 0; background: #fff; padding: 10px 10px 18px; animation: rise .5s ease both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.product-image-wrap { position: relative; display: block; width: 100%; padding: 0; border: 0; background: var(--sky); overflow: hidden; }
-.product-image { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; transition: transform .5s ease; }
-.product-image-wrap:hover .product-image { transform: scale(1.03); }
+/* A square wrapper owns the sizing; intrinsic HTML image dimensions cannot set card height.
+   Contain the entire source photograph (including portrait/landscape uploads) without clipping it. */
+.product-image-wrap { position: relative; display: block; flex: 0 0 auto; width: 100%; aspect-ratio: 1 / 1; padding: 0; border: 0; background: #fff; overflow: hidden; }
+.product-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center; }
 .product-badge { position: absolute; z-index: 1; top: 10px; left: 10px; padding: 5px 10px; border-radius: 999px; background: var(--navy); color: #fff; font-family: var(--label); font-weight: 600; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
 .product-info { display: flex; flex-direction: column; flex: 1; padding: 14px 6px 0; }
 .product-meta { order: -1; margin: 0 0 4px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--slate); }
@@ -407,7 +408,7 @@ a.product-image-wrap { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .spark, .product-card { animation: none; }
-  .product-image, .category-card { transition: none; }
+  .category-card { transition: none; }
 }
 
 /* Store policy pages */
