@@ -614,3 +614,50 @@ test("personalization typography persists and renders six monogram layouts",()=>
   assert.ok(R.trackedMetrics(ctx,"ABC",100,-.1).width<R.trackedMetrics(ctx,"ABC",100,0).width);
   for(const [monogramStyle] of R.MONOGRAM_STYLES){calls.length=0;R.drawArtwork(ctx,{...area,monogramStyle},[{field:{type:"monogram"},value:"ERI"}],[],"Georgia","#123456","700",300,200);assert.equal(calls.length,3);assert.ok(calls.every(c=>Number.isFinite(c.x)&&Number.isFinite(c.y)));}
 });
+
+test("monogram styles produce distinct layouts, including shorter samples and legacy stack areas",()=>{
+  const vm=require("node:vm"),context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const R=context.window.IconicPersonalize;
+  function trace(area,letters){
+    const calls=[],stack=[];
+    const ctx={font:"",textAlign:"center",measureText(t){return {width:t.length*Number(this.font.match(/([0-9.]+)px/)?.[1]||100)*.6}},save(){stack.push({font:this.font,textAlign:this.textAlign});},restore(){Object.assign(this,stack.pop());},translate(...v){calls.push(["translate",...v]);},rotate(){},beginPath(){},moveTo(){},lineTo(){},bezierCurveTo(){},ellipse(...v){calls.push(["frame",...v]);},stroke(){},fillText(t,x,y){calls.push([t,x,y,this.font,this.textAlign]);}};
+    R.drawArtwork(ctx,area,[{field:{type:"monogram"},value:letters}],[],"Georgia","#102941","700",300,200);
+    return JSON.stringify(calls);
+  }
+  const all=R.MONOGRAM_STYLES.map(([monogramStyle])=>trace({layout:"monogram",monogramStyle},"ERI"));
+  assert.equal(new Set(all).size,6);
+  assert.notEqual(trace({layout:"monogram",monogramStyle:"stacked"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
+  assert.notEqual(trace({layout:"monogram",monogramStyle:"diamond"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
+  assert.equal(trace({layout:"stack",monogramStyle:"stacked"},"ERI"),trace({layout:"monogram",monogramStyle:"stacked"},"ERI"));
+});
+
+test("Studio monogram style preview buttons update selected layout and saved state",async()=>{
+ const vm=require("node:vm"),context={window:{},console};
+ const all=[];
+ function h(tag,attrs={},...children){
+   const events={};const el={tag,attrs:{...attrs},children:children.flat().filter(Boolean),value:attrs.value||"",hidden:false,
+   addEventListener(k,fn){events[k]=fn;},setAttribute(k,v){this.attrs[k]=v;},fire(k){events[k]?.();},
+   getContext(){return {clearRect(){},drawImage(){}};}};
+   all.push(el);return el;
+ }
+ context.window.Studio={h,api(){},toast(){},registerView(){}};
+ const renderCalls=[];
+ context.window.IconicPersonalize={MONOGRAM_STYLES:[["classic","Classic"],["straight","Straight"],["stacked","Stacked"],["diamond","Diamond"],["circle","Circle"],["oval","Oval"]],ORNAMENT_STYLES:[["none","None"]],async renderArea(t,a){renderCalls.push(a.monogramStyle);return{};}};
+ const src=fs.readFileSync(path.join(__dirname,"public/studio/personalization.js"),"utf8").replace("window.StudioPersonalization = { render, openItem, openProductSetup };","window.StudioPersonalization = { typographyControls };");
+ vm.runInNewContext(src,context);
+ let selected;
+ const controls=context.window.StudioPersonalization.typographyControls({},v=>{selected=v;},()=>true,()=>({font:"Georgia",sample:"ERI"}));
+ await Promise.resolve();
+ assert.equal(new Set(renderCalls).size,6);
+ const circle=all.find(el=>el.tag==="button"&&el.attrs["aria-label"]==="Circle");
+ circle.fire("click");
+ assert.equal(selected.monogramStyle,"circle");
+ assert.equal(controls.value().monogramStyle,"circle");
+ assert.equal(circle.attrs["aria-pressed"],"true");
+ const classic=all.find(el=>el.tag==="button"&&el.attrs["aria-label"]==="Classic");
+ assert.equal(classic.attrs["aria-pressed"],"false");
+ const dropdown=all.find(el=>el.tag==="select"&&el.attrs["aria-label"]==="Monogram style");
+ dropdown.value="diamond";dropdown.fire("change");
+ assert.equal(controls.value().monogramStyle,"diamond");
+});
