@@ -380,8 +380,10 @@
       const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
       const firstRule = simple ? previous.pricing?.rules?.[0] : null;
       const fee = numberInput(firstRule?.amount ?? 0, { min: 0, max: 10000, step: "0.01" });
-      const widthIn = numberInput(old?.widthIn || 3, { min: .25, max: 60, step: .25 });
-      const heightIn = numberInput(old?.heightIn || 2, { min: .25, max: 60, step: .25 });
+      const widthIn = numberInput(old?.widthIn || 3, { min: .25, max: 60, step: .001 });
+      const heightIn = numberInput(old?.heightIn || 2, { min: .25, max: 60, step: .001 });
+      const lockPrint = checkbox(true);
+      let lastPrint={w:Number(widthIn.value),h:Number(heightIn.value)};
       const required = checkbox(simple ? oldField.required : true);
       const box = { ...(old?.box || { x: .3, y: .3, w: .4, h: .25 }) };
       const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -389,7 +391,10 @@
       const photo = select(p.mockups.map((m,i) => [String(i), m.view_name || `Mockup ${i+1}`]), String(Math.max(0,savedPhotoIndex)));
       const rectQuad=b=>[{x:b.x,y:b.y},{x:clamp(b.x+b.w,0,1),y:b.y},{x:clamp(b.x+b.w,0,1),y:clamp(b.y+b.h,0,1)},{x:b.x,y:clamp(b.y+b.h,0,1)}];
       box.w=clamp(box.w,.05,1);box.h=clamp(box.h,.05,1);box.x=clamp(box.x,0,1-box.w);box.y=clamp(box.y,0,1-box.h);
-      let quad=(savedPhotoIndex>=0 || (!p.mockups.length && !old?.photoMockupId)) && PZ().validPhotoQuad(old?.photoQuad) ? old.photoQuad.map(p=>({...p})) : rectQuad(box);
+      const hasSavedQuad=(savedPhotoIndex>=0 || (!p.mockups.length && !old?.photoMockupId)) && PZ().validPhotoQuad(old?.photoQuad);
+      let quad=hasSavedQuad ? old.photoQuad.map(p=>({...p})) : rectQuad(box);
+      const lockPhoto=checkbox(true);
+      let autoFitPending=!hasSavedQuad, artworkReady=false, manualPerspective=hasSavedQuad;
       const stage = h("div", { class: "pz-quick-stage", "aria-label": "Sample personalization placement preview" });
       const layer = h("canvas", { class: "pz-quick-layer pz-perspective-art", "aria-label": "Sample customization layer" });
       const corners=["Top left","Top right","Bottom right","Bottom left"];
@@ -404,7 +409,7 @@
         el.addEventListener("input", () => { resizeQuad(key,Number(el.value)); geometryChanged(); });
         return el;
       };
-      const sx = slider("x","Horizontal position",0,1), sy=slider("y","Vertical position",0,1), sw=slider("w","Layer width",.05,1), sh=slider("h","Layer height",.05,1);
+      const sx = slider("x","Horizontal position",0,1), sy=slider("y","Vertical position",0,1), sw=slider("w","Layer width",.01,1), sh=slider("h","Layer height",.01,1);
       const upload = () => /_upload$/.test(kind.value);
       const sampleField = field("Sample text (preview only)", sample);
       const uploadField = field("Sample image (preview only; not uploaded)", file);
@@ -427,13 +432,28 @@
         return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};
       }
       function resizeQuad(key,value) {
-        const b=bounds(),next={...b,[key]:value};
-        next.w=clamp(next.w,.05,1);next.h=clamp(next.h,.05,1);
-        next.x=clamp(next.x,0,1-next.w);next.y=clamp(next.y,0,1-next.h);
-        const candidate=quad.map(p=>({x:clamp(next.x+(p.x-b.x)/b.w*next.w,0,1),y:clamp(next.y+(p.y-b.y)/b.h*next.h,0,1)}));
-        if(PZ().validPhotoQuad(candidate))quad=candidate;
+        const candidate=PZ().resizePhotoQuad(quad,key,value,lockPhoto.checked);
+        if(candidate)quad=candidate;
+      }
+      function fitWhenReady() {
+        if(!autoFitPending||!artworkReady)return false;
+        const image=stage.querySelector("img");
+        if(image&&(!image.complete||!image.naturalWidth))return false;
+        const r=stage.getBoundingClientRect();
+        const next=PZ().fitPhotoQuad(quad,r.width,r.height,layer.width,layer.height);
+        if(!next)return false;
+        quad=next;autoFitPending=false;manualPerspective=false;
+        status.textContent="Artwork fitted with its original proportions.";
+        saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;
+        return true;
+      }
+      function resetToArtwork() {
+        autoFitPending=true;manualPerspective=false;
+        if(fitWhenReady()) { position();status.textContent="Perspective reset to the artwork's original proportions."; }
+        else status.textContent="Waiting for the artwork and photo to load before resetting.";
       }
       function position() {
+        fitWhenReady();
         Object.assign(box,bounds());
         [sx.value,sy.value,sw.value,sh.value]=[box.x,box.y,box.w,box.h];
         const r=stage.getBoundingClientRect(), matrix=PZ().perspectiveMatrix(quad,r.width,r.height,layer.width,layer.height);
@@ -441,8 +461,9 @@
         handles.forEach((el,i)=>Object.assign(el.style,{left:`${100*quad[i].x}%`,top:`${100*quad[i].y}%`}));
         outline.style.clipPath=`polygon(${quad.map(p=>`${100*p.x}% ${100*p.y}%`).join(",")})`;
       }
-      function geometryChanged() { saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;position(); }
+      function geometryChanged() { autoFitPending=false;manualPerspective=true;saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;position(); }
       async function refresh() {
+        artworkReady=false;
         position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
         font.disabled=upload(); color.disabled=upload();
         const n=++seq, t=template(), a=t.areas[0];
@@ -450,7 +471,7 @@
           const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.slice(0,3).toUpperCase() : sample.value);
           const art = await PZ().renderArea(t,a,{customer_value:value},previewImage ? {customer_value:previewImage}: {},{pxPerInch:Math.min(100,600/Math.max(a.widthIn||1,a.heightIn||1)),guides:false});
           if (n!==seq) return;
-          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);position();
+          layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);artworkReady=true;position();
         } catch (e) { if(n===seq) status.textContent=e.message; }
       }
       function changed() { saved=false; editVersion++; if(!busy)save.disabled=false; enable.disabled=true; refresh(); }
@@ -495,7 +516,7 @@
         if(PZ().validPhotoQuad(q)){quad=q;geometryChanged();}
       }));
       const guides=checkbox(true);guides.addEventListener("change",()=>{stage.classList.toggle("pz-guides-hidden",!guides.checked);});
-      const resetPerspective=btn("Reset perspective",()=>{quad=rectQuad(bounds());geometryChanged();},"btn btn-sm");
+      const resetPerspective=btn("Reset perspective",resetToArtwork,"btn btn-sm");
       const rotate=(degrees)=>{
         const r=stage.getBoundingClientRect(),b=bounds(),cx=b.x+b.w/2,cy=b.y+b.h/2,angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
         if(!r.width||!r.height)return;
@@ -506,10 +527,23 @@
       const ro=new ResizeObserver(()=>{if(stage.isConnected)position();else ro.disconnect();});ro.observe(stage);
       kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"AHM":"Avery";changed();});
       placement.addEventListener("change",()=>{const match=["back","left","right","wrap","front"].find(v=>placement.value.toLowerCase().includes(v));if(match)view.value=match;changed();});
-      for(const el of [view,font,color,fee,widthIn,heightIn,required])el.addEventListener("input",changed);
+      for(const el of [view,font,color,fee,required])el.addEventListener("input",changed);
+      function updatePrint(key,el) {
+        const value=Number(el.value);
+        if(!el.value||!Number.isFinite(value)||value<.25||value>60){saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;return;}
+        const size=PZ().linkedPrintSize(lastPrint.w,lastPrint.h,key,value,lockPrint.checked);
+        if(!size)return;
+        if(key!=="w"||Math.abs(size.w-value)>.0005)widthIn.value=String(size.w);
+        if(key!=="h"||Math.abs(size.h-value)>.0005)heightIn.value=String(size.h);
+        lastPrint=size;
+        if(!manualPerspective)autoFitPending=true;
+        changed();
+      }
+      widthIn.addEventListener("input",()=>updatePrint("w",widthIn));
+      heightIn.addEventListener("input",()=>updatePrint("h",heightIn));
       sample.addEventListener("input",refresh);
-      photo.addEventListener("change",()=>{quad=rectQuad(bounds());setPhoto();geometryChanged();status.textContent="New mockup angle selected. Align its four corners before saving.";});
-      file.addEventListener("change",()=>{const picked=file.files?.[0];previewImage=null;if(!picked){refresh();return;}if(picked.size>10*1024*1024){status.textContent="Choose a sample image under 10 MB.";refresh();return;}const url=URL.createObjectURL(picked);const img=new Image();img.onload=()=>{URL.revokeObjectURL(url);if(file.files?.[0]===picked){previewImage=img;refresh();}};img.onerror=()=>{URL.revokeObjectURL(url);status.textContent="Could not read the sample image.";};img.src=url;});
+      photo.addEventListener("change",()=>{autoFitPending=true;manualPerspective=false;setPhoto();saved=false;editVersion++;if(!busy)save.disabled=false;enable.disabled=true;status.textContent="New mockup angle selected. The artwork fits automatically; align its corners if needed.";});
+      file.addEventListener("change",()=>{const picked=file.files?.[0];previewImage=null;if(!picked){refresh();return;}if(picked.size>10*1024*1024){status.textContent="Choose a sample image under 10 MB.";refresh();return;}const url=URL.createObjectURL(picked);const img=new Image();img.onload=()=>{URL.revokeObjectURL(url);if(file.files?.[0]===picked){previewImage=img;if(!manualPerspective)autoFitPending=true;refresh();}};img.onerror=()=>{URL.revokeObjectURL(url);status.textContent="Could not read the sample image.";};img.src=url;});
       const availability=h("p",{class:current.capability.status==="supported"?"ok-note":"note",text:current.capability.status==="supported"?"Production route supported. Review the layout and price before enabling.":"Supplier handoff is not verified. You can save and preview, but customers cannot order this personalization yet."});
       const save=btn("Save personalization setup",async()=>{
         if(busy)return;
@@ -543,10 +577,12 @@
         h("div",{class:"pz-quick-grid"},
           h("div",{class:"stack"},h("h3",{text:"Finished product preview"}),p.mockups.length?field("Mockup angle",photo):null,stage,stageNote, !p.mockups.length ? btn("Open Customizer to generate mockups",()=>{closeDrawer();S.state.customizeCustomizedId=id;S.showView("customize");},"btn") : null,
             h("div",{class:"form-grid"},field("Horizontal",sx),field("Vertical",sy),field("Width on photo",sw),field("Height on photo",sh)),
+            h("label",{class:"check-row"},lockPhoto," Keep photo aspect ratio"),
             h("div",{class:"actions"},btn("Rotate −5°",()=>rotate(-5),"btn btn-sm"),btn("Rotate +5°",()=>rotate(5),"btn btn-sm"),resetPerspective,h("label",{class:"check-row"},guides," Show guides")),
             h("p",{class:"hint",text:"Drag the artwork to move it, or drag each numbered corner to distort its perspective. Arrow keys also move a focused corner."})),
           h("div",{class:"stack"},field("Customer customization",kind),sampleField,uploadField,
             h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field(`Font (${fontOptions.length} choices)`,font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
+            h("label",{class:"check-row"},lockPrint," Keep print width and height proportional"),
             h("label",{class:"check-row"},required," Customer must provide personalization"),
             h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}))),
         h("div",{class:"actions"},save,enable),status));

@@ -42,6 +42,31 @@ test("photo perspective validates convex geometry, maps exact corners and suppor
   assert.ok(P.FONTS.length>=50);
 });
 
+test("photo reset and linked dimensions respect original artwork proportions", () => {
+  const vm=require("node:vm"), context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const {fitPhotoQuad,resizePhotoQuad,linkedPrintSize,validPhotoQuad}=context.window.IconicPersonalize;
+  const q=[{x:.2,y:.2},{x:.7,y:.15},{x:.77,y:.7},{x:.25,y:.8}];
+  const bounds=q=>({w:Math.max(...q.map(p=>p.x))-Math.min(...q.map(p=>p.x)),h:Math.max(...q.map(p=>p.y))-Math.min(...q.map(p=>p.y))});
+  const near=(a,b)=>Math.abs(a-b)<1e-8;
+  const fit=fitPhotoQuad(q,1000,500,200,400), f=bounds(fit), initial=bounds(q);
+  assert.equal(validPhotoQuad(fit),true);
+  assert.ok(near(f.w*1000/(f.h*500),.5),"portrait artwork is not distorted by landscape photo coordinates");
+  const lockedW=bounds(resizePhotoQuad(q,"w",.3,true));
+  assert.ok(near(lockedW.w,.3)&&near(lockedW.w/lockedW.h,initial.w/initial.h));
+  const lockedH=bounds(resizePhotoQuad(q,"h",.3,true));
+  assert.ok(near(lockedH.h,.3)&&near(lockedH.w/lockedH.h,initial.w/initial.h));
+  const unlocked=bounds(resizePhotoQuad(q,"w",.3,false));
+  assert.ok(near(unlocked.w,.3)&&near(unlocked.h,initial.h));
+  const move=bounds(resizePhotoQuad(q,"x",.9,true));
+  assert.ok(near(move.w,initial.w)&&near(move.h,initial.h));
+  const size=(...args)=>JSON.stringify(linkedPrintSize(...args));
+  assert.equal(size(3,2,"w",6,true),JSON.stringify({w:6,h:4}));
+  assert.equal(size(3,2,"h",4,true),JSON.stringify({w:6,h:4}));
+  assert.equal(size(2,4,"w",60,true),JSON.stringify({w:30,h:60}));
+  assert.equal(size(3,2,"h",4,false),JSON.stringify({w:3,h:4}));
+});
+
 // ---------- helpers ----------
 function crc32(buf) {
   let c = 0xffffffff;
