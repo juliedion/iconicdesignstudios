@@ -151,6 +151,21 @@ async function storefrontConfig({ env, db, repo, productGid }) {
     for (const [k, v] of Object.entries(refs)) signedRefs[k] = await signed(env, v);
     views.push({ id: t.id, view: t.view, color: t.base_color, colorHex: t.base_color_hex, template: { base_url: await signed(env, t.base_url), settings: t.settings, refs: signedRefs, base_color: t.base_color, base_color_hex: t.base_color_hex } });
   }
+  // Only return the exact, current mockup tied to the saved photo perspective.
+  // A multi-color product may use it only for its matching color; never show another color as the selected variant.
+  const photoIds = new Set(template.areas.filter(a=>a.photoQuad && a.photoMockupId).map(a=>String(a.photoMockupId)));
+  const perspectivePhotos = [];
+  if (photoIds.size && customized.status === "mockup_ready") {
+    const colors = new Set(map.entries.map(e=>e.color).filter(Boolean));
+    const variants = await repo.listVariantsWithCosts(customized.supplier_product_id);
+    for (const m of customized.mockups || []) {
+      if (!photoIds.has(String(m.id))) continue;
+      const color = m.color || variants.find(v=>v.sku === m.variant_sku)?.color || (colors.size === 1 ? [...colors][0] : null);
+      if (colors.size > 1 && !color) continue;
+      const url = await signed(env,m.url);
+      if (url) perspectivePhotos.push({id:String(m.id),url,color});
+    }
+  }
   const s = await settings(repo);
   return {
     productGid,
@@ -159,7 +174,7 @@ async function storefrontConfig({ env, db, repo, productGid }) {
     levels: levels.map((l) => ({ code: l.code, amount: l.amount, label: l.label })),
     variants: map.entries.map((e) => ({ color: e.color, size: e.size, base: e.levels.P0, levels: e.levels })),
     method, methodLabel: P.DECORATION_LABELS[method] || method,
-    views,
+    views, perspectivePhotos,
     fonts: P.FONTS,
     maxUploadMB: Math.round(CF.MAX_UPLOAD_BYTES / 1024 / 1024),
     setupFee: Boolean(s.setupFee?.variants?.length),
