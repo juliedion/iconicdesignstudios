@@ -215,11 +215,14 @@
         const transform = checkbox(a.allowTransform); transform.addEventListener("change", () => set("allowTransform", transform.checked));
         const font = select(o.fonts.map((f) => [f, f]), a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
         const color = h("input", { type: "color", value: a.defaults?.color || "#1B3F66" }); color.addEventListener("change", () => { a.defaults = { ...a.defaults, color: color.value }; refresh(); });
+        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram");
+        layout.addEventListener("change",typography.sync);
         return h("div", { class: "card" },
           h("div", { class: "row" }, h("strong", { text: `Area ${i + 1}` }), t.areas.length > 1 ? btn("Remove", () => { t.areas.splice(i, 1); drawAreas(); refresh(); }, "btn btn-sm") : null),
           h("div", { class: "form-grid" }, field("Label", label), field("ID", id), field("Placement", placement, "Matches the product's print area / mockup layer"), field("View", view), field("Layout", layout),
             field("Width (in)", n("widthIn", { min: 0.25, max: 60 })), field("Height (in)", n("heightIn", { min: 0.25, max: 60 })), field("Production DPI", n("dpi", { min: 72, max: 1200 })),
             field("Default font", font), field("Default color", color)),
+          typography.root,
           h("details", {}, h("summary", { text: "Position on the product photo (used when there's no mockup template)" }),
             h("div", { class: "form-grid" }, field("Left (0–1)", box("x")), field("Top (0–1)", box("y")), field("Width (0–1)", box("w")), field("Height (0–1)", box("h")))),
           h("label", { class: "check-row" }, transform, h("span", { text: " Customers may move, resize and rotate uploads here" })));
@@ -357,6 +360,36 @@
   }
 
   // Product-level setup: edit a sample layer over a current finished mockup without touching base artwork.
+  // The designer owns these settings; the same artwork renderer is used for customer previews and production.
+  function typographyControls(initial,onChange,isMonogram=()=>true) {
+    const state={letterSpacing:initial?.letterSpacing||0,monogramStyle:initial?.monogramStyle||"classic",
+      ornaments:{top:"none",bottom:"none",left:"none",right:"none",size:1,weight:1,...initial?.ornaments}};
+    const value=()=>({...state,ornaments:{...state.ornaments}});
+    const notify=()=>onChange(value());
+    const range=(label,min,max,step,val,apply,display)=>{
+      const out=h("span",{class:"hint",text:display(val)});
+      const el=h("input",{type:"range",min,max,step,value:val,"aria-label":label});
+      el.addEventListener("input",()=>{const v=Number(el.value);out.textContent=display(v);apply(v);notify();});
+      return field(label,h("div",{class:"stack"},el,out));
+    };
+    const style=select(PZ().MONOGRAM_STYLES,state.monogramStyle);
+    style.addEventListener("change",()=>{state.monogramStyle=style.value;notify();});
+    const styleField=field("Monogram style",style,"All styles use the same three customer initials.");
+    const sides=["top","bottom","left","right"].map(side=>{
+      const el=select(PZ().ORNAMENT_STYLES,state.ornaments[side]);
+      el.addEventListener("change",()=>{state.ornaments[side]=el.value;notify();});
+      return field(side[0].toUpperCase()+side.slice(1),el);
+    });
+    const spacing=range("Letter spacing",-.15,.4,.01,state.letterSpacing,v=>state.letterSpacing=v,v=>v===0?"Default":(v>0?"+":"")+Math.round(v*100)+"% of letter size");
+    const size=range("Flourish size",.5,1.25,.05,state.ornaments.size,v=>state.ornaments.size=v,v=>Math.round(v*100)+"%");
+    const weight=range("Flourish thickness",.5,2,.05,state.ornaments.weight,v=>state.ornaments.weight=v,v=>Math.round(v*100)+"%");
+    const root=h("div",{class:"stack"},h("h3",{text:"Typography & flourishes"}),styleField,spacing,
+      h("div",{class:"form-grid"},...sides,size,weight),
+      h("p",{class:"hint",text:"Choose an ornament independently for each side. All ornaments use the selected personalization color."}));
+    const sync=()=>{styleField.hidden=!isMonogram();};
+    sync();return {root,value,sync};
+  }
+
   async function openProductSetup(id, onSaved = null) {
     openDrawer("Product personalization", "Add personalization", h("p", { class: "loading", text: "Loading product…" }));
     const body = $("#drawer-body");
@@ -413,6 +446,7 @@
       const upload = () => /_upload$/.test(kind.value);
       const sampleField = field("Sample text (preview only)", sample);
       const uploadField = field("Sample image (preview only; not uploaded)", file);
+      const typography=typographyControls(old,()=>changed(),()=>kind.value==="monogram");
       function template() {
         const fieldType = kind.value;
         const label = types.find(([v]) => v === fieldType)?.[1] || "Your text";
@@ -420,7 +454,7 @@
           areas: [{ id: "personalization", label, placement:placement.value, view:view.value,
             layout: fieldType === "monogram" ? "monogram" : upload() ? "photo" : "stack",
             widthIn:Number(widthIn.value), heightIn:Number(heightIn.value), dpi:300, box:{...box}, photoQuad:quad.map(p=>({...p})), photoMockupId:p.mockups[Number(photo.value)]?.id ?? null, allowTransform:false,
-            defaults:{font:font.value,color:color.value} }],
+            ...typography.value(), defaults:{font:font.value,color:color.value} }],
           fields:[{id:"customer_value", type:fieldType, label:fieldType === "monogram" ? "Initials (first, LAST, middle)" : label,
             required:required.checked, area:"personalization", maxLength:fieldType === "monogram" ? 3 : 40,
             allowed:upload() ? ["png","jpg"] : undefined, allowTransform:false}],
@@ -465,7 +499,7 @@
       async function refresh() {
         artworkReady=false;
         position(); sampleField.hidden=upload(); uploadField.hidden=!upload();
-        font.disabled=upload(); color.disabled=upload();
+        font.disabled=upload(); color.disabled=false; typography.sync();
         const n=++seq, t=template(), a=t.areas[0];
         try {
           const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.slice(0,3).toUpperCase() : sample.value);
@@ -582,6 +616,7 @@
             h("p",{class:"hint",text:"Drag the artwork to move it, or drag each numbered corner to distort its perspective. Arrow keys also move a focused corner."})),
           h("div",{class:"stack"},field("Customer customization",kind),sampleField,uploadField,
             h("div",{class:"form-grid"},field("Print area",placement),field("Product view",view),field(`Font (${fontOptions.length} choices)`,font),field("Color",color),field("Print width (in)",widthIn),field("Print height (in)",heightIn),field("Fee per item ($)",fee)),
+            typography.root,
             h("label",{class:"check-row"},lockPrint," Keep print width and height proportional"),
             h("label",{class:"check-row"},required," Customer must provide personalization"),
             h("p",{class:"hint",text:"The original pattern and print files are not modified. Personalized production files must be combined with the base art and checked before fulfillment."}))),
