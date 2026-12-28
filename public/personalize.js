@@ -187,9 +187,12 @@
     let W=geometry.width,H=geometry.height;
     const pad = Math.min(W, H) * 0.04;
     const lines = texts.flatMap((t) => t.value.split("\n").map((line) => ({ ...t, value: line })));
-    if (area.layout === "monogram" && lines.length) {
+    // A saved monogram field can predate the dedicated monogram layout.
+    // Explicit monogram styling must still work for that field.
+    const hasMonogram=lines.some(l=>["monogram","initials"].includes(l.field.type));
+    if ((area.layout === "monogram" || (area.layout==="stack" && hasMonogram && area.monogramStyle)) && lines.length) {
       const m = lines.find((l) => ["monogram", "initials"].includes(l.field.type)) || lines[0];
-      const letters = [...m.value.replace(/\s/g, "")];
+      const letters = Array.from(m.value.trim().replace(/\s/g, ""));
       const style=MONOGRAM_STYLES.some(([id])=>id===area.monogramStyle)?area.monogramStyle:"classic";
       if (style==="circle"||style==="oval") {
         const rx=(style==="circle"?Math.min(W,H):W)*.46,ry=(style==="circle"?Math.min(W,H):H)*.46;
@@ -197,7 +200,17 @@
         ctx.ellipse(W/2,H/2,rx,ry,0,0,Math.PI*2);ctx.stroke();ctx.restore();
         ctx.translate(W/2-rx*.79,H/2-ry*.65);W=rx*1.58;H=ry*1.30;
       }
-      if (letters.length===3 && style==="stacked") {
+      if (letters.length===2 && style==="stacked") {
+        const first=fitFont(ctx,letters[0],font,W*.75,H*.44,weight,tracking);
+        drawTracked(ctx,letters[0],W/2,H*.25,first,tracking);
+        const second=fitFont(ctx,letters[1],font,W*.75,H*.44,weight,tracking);
+        drawTracked(ctx,letters[1],W/2,H*.75,second,tracking);
+      } else if (letters.length===2 && style==="diamond") {
+        const size=fitFont(ctx,letters[0],font,W*.44,H*.64,weight,tracking);
+        drawTracked(ctx,letters[0],W*.27,H*.36,size,tracking);
+        const second=fitFont(ctx,letters[1],font,W*.44,H*.64,weight,tracking);
+        drawTracked(ctx,letters[1],W*.73,H*.64,second,tracking);
+      } else if (letters.length===3 && style==="stacked") {
         const small=H*.37;
         const first=fitFont(ctx,letters[0],font,W*.38,small,weight,tracking);
         drawTracked(ctx,letters[0],W*.23,H*.26,first,tracking);
