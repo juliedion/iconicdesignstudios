@@ -215,7 +215,8 @@
         const transform = checkbox(a.allowTransform); transform.addEventListener("change", () => set("allowTransform", transform.checked));
         const font = select(o.fonts.map((f) => [f, f]), a.defaults?.font || "Montserrat"); font.addEventListener("change", () => { a.defaults = { ...a.defaults, font: font.value }; refresh(); });
         const color = h("input", { type: "color", value: a.defaults?.color || "#1B3F66" }); color.addEventListener("change", () => { a.defaults = { ...a.defaults, color: color.value }; refresh(); });
-        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram");
+        const typography=typographyControls(a,v=>{Object.assign(a,v);refresh();},()=>layout.value==="monogram",()=>({font:font.value,color:color.value,sample:"ERI"}));
+        font.addEventListener("change",typography.sync);color.addEventListener("change",typography.sync);
         layout.addEventListener("change",typography.sync);
         return h("div", { class: "card" },
           h("div", { class: "row" }, h("strong", { text: `Area ${i + 1}` }), t.areas.length > 1 ? btn("Remove", () => { t.areas.splice(i, 1); drawAreas(); refresh(); }, "btn btn-sm") : null),
@@ -309,14 +310,16 @@
     }
 
     // ---- live preview ----
-    let timer = null;
+    let timer = null, previewRevision=0;
     function refresh() {
+      const revision=++previewRevision;
       clearTimeout(timer);
       timer = setTimeout(async () => {
         let result;
         try {
           result = await api("/personalization/templates/preview", { method: "POST", body: JSON.stringify({ template: collect(), values: sampleValues(t), method: method || null, quantity: 1, variantCount: 12 }) });
         } catch (error) { fill(check, h("p", { class: "warn", text: error.message })); return; }
+        if(revision!==previewRevision)return;
         const clean = result.template;
         const values = sampleValues(clean);
         const images = Object.fromEntries(clean.fields.filter((f) => PZ().kindOf(f) === "upload").map((f) => [f.id, placeholderImage(f.label)]));
@@ -325,6 +328,7 @@
           const c = await PZ().renderArea(clean, area, values, images, { pxPerInch: Math.min(60, 360 / Math.max(area.widthIn, area.heightIn)), guides: true });
           canvases.push(h("figure", { class: "card" }, c, h("figcaption", { class: "small muted", text: `${area.label} · ${area.widthIn}×${area.heightIn} in at ${area.dpi} DPI = ${Math.round(area.widthIn * area.dpi)}×${Math.round(area.heightIn * area.dpi)} px` })));
         }
+        if(revision!==previewRevision)return;
         fill(preview, canvases);
         const lv = result.levels;
         fill(check,
@@ -361,20 +365,50 @@
 
   // Product-level setup: edit a sample layer over a current finished mockup without touching base artwork.
   // The designer owns these settings; the same artwork renderer is used for customer previews and production.
-  function typographyControls(initial,onChange,isMonogram=()=>true) {
+  function typographyControls(initial,onChange,isMonogram=()=>true,previewOptions=()=>({})) {
     const state={letterSpacing:initial?.letterSpacing||0,monogramStyle:initial?.monogramStyle||"classic",
       ornaments:{top:"none",bottom:"none",left:"none",right:"none",size:1,weight:1,...initial?.ornaments}};
     const value=()=>({...state,ornaments:{...state.ornaments}});
-    const notify=()=>onChange(value());
+    const notify=()=>{onChange(value());renderStyleChoices();};
     const range=(label,min,max,step,val,apply,display)=>{
       const out=h("span",{class:"hint",text:display(val)});
       const el=h("input",{type:"range",min,max,step,value:val,"aria-label":label});
       el.addEventListener("input",()=>{const v=Number(el.value);out.textContent=display(v);apply(v);notify();});
       return field(label,h("div",{class:"stack"},el,out));
     };
-    const style=select(PZ().MONOGRAM_STYLES,state.monogramStyle);
-    style.addEventListener("change",()=>{state.monogramStyle=style.value;notify();});
-    const styleField=field("Monogram style",style,"All styles use the same three customer initials.");
+    const style=select(PZ().MONOGRAM_STYLES,state.monogramStyle,{"aria-label":"Monogram style"});
+    const choices=PZ().MONOGRAM_STYLES.map(([id,label])=>{
+      const canvas=h("canvas",{width:160,height:104,"aria-hidden":"true"});
+      const button=h("button",{type:"button",class:"pz-style-choice","aria-label":label,"aria-pressed":String(id===state.monogramStyle)},canvas,h("span",{text:label.split(" — ")[0]}));
+      button.addEventListener("click",()=>chooseStyle(id));
+      return {id,canvas,button};
+    });
+    const chooseStyle=id=>{
+      if(!choices.some(c=>c.id===id))return;
+      state.monogramStyle=id;style.value=id;
+      choices.forEach(c=>c.button.setAttribute("aria-pressed",String(c.id===id)));
+      notify();
+    };
+    style.addEventListener("change",()=>chooseStyle(style.value));
+    const styleField=h("div",{class:"pz-style-picker stack"},field("Monogram style",style),
+      h("div",{class:"pz-style-grid"},choices.map(c=>c.button)),
+      h("p",{class:"hint",text:"Choose a layout by clicking a preview. Three initials show the most variation; circle and oval work with any number of initials."}));
+    let previewKey="",previewVersion=0;
+    async function renderStyleChoices(){
+      const p=previewOptions(),font=p.font||"Bodoni Moda",color=p.color||"#102941";
+      const sample=String(p.sample||"").replace(/\s/g,"").slice(0,3).toUpperCase()||"ERI";
+      const key=JSON.stringify([font,color,sample,state.letterSpacing]);
+      if(key===previewKey)return;previewKey=key;const n=++previewVersion;
+      const f={id:"sample",type:"monogram",area:"sample"};
+      try {
+        await Promise.all(choices.map(async c=>{
+          const a={id:"sample",layout:"monogram",monogramStyle:c.id,widthIn:3,heightIn:2,letterSpacing:state.letterSpacing,defaults:{font,color}};
+          const art=await PZ().renderArea({fields:[f]},a,{sample},{},{pxPerInch:52});
+          if(n!==previewVersion)return;
+          const ctx=c.canvas.getContext("2d");ctx.clearRect(0,0,c.canvas.width,c.canvas.height);ctx.drawImage(art,2,0);
+        }));
+      } catch(error){if(n===previewVersion)previewKey="";}
+    }
     const sides=["top","bottom","left","right"].map(side=>{
       const el=select(PZ().ORNAMENT_STYLES,state.ornaments[side]);
       el.addEventListener("change",()=>{state.ornaments[side]=el.value;notify();});
@@ -386,7 +420,7 @@
     const root=h("div",{class:"stack"},h("h3",{text:"Typography & flourishes"}),styleField,spacing,
       h("div",{class:"form-grid"},...sides,size,weight),
       h("p",{class:"hint",text:"Choose an ornament independently for each side. All ornaments use the selected personalization color."}));
-    const sync=()=>{styleField.hidden=!isMonogram();};
+    const sync=()=>{styleField.hidden=!isMonogram();if(!styleField.hidden)renderStyleChoices();};
     sync();return {root,value,sync};
   }
 
@@ -409,7 +443,7 @@
       const view = select([["front","Front"], ["back","Back"], ["left","Left"], ["right","Right"], ["wrap","Wrap"], ["detail","Detail"]], old?.view || (/back/i.test(placement.value) ? "back" : "front"));
       const font = select(fontOptions.map(f => [f,f]), fontOptions.includes(old?.defaults?.font) ? old.defaults.font : fontOptions.includes("Bodoni Moda") ? "Bodoni Moda" : fontOptions[0]);
       const color = input(old?.defaults?.color || "#102941", { type: "color" });
-      const sample = input(kind.value === "monogram" ? "AHM" : "Avery", { maxlength: 40 });
+      const sample = input(kind.value === "monogram" ? "ERI" : "Avery", { maxlength: kind.value==="monogram"?3:40 });
       const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp" });
       const firstRule = simple ? previous.pricing?.rules?.[0] : null;
       const fee = numberInput(firstRule?.amount ?? 0, { min: 0, max: 10000, step: "0.01" });
@@ -446,7 +480,7 @@
       const upload = () => /_upload$/.test(kind.value);
       const sampleField = field("Sample text (preview only)", sample);
       const uploadField = field("Sample image (preview only; not uploaded)", file);
-      const typography=typographyControls(old,()=>changed(),()=>kind.value==="monogram");
+      const typography=typographyControls(old,()=>changed(),()=>kind.value==="monogram",()=>({font:font.value,color:color.value,sample:sample.value}));
       function template() {
         const fieldType = kind.value;
         const label = types.find(([v]) => v === fieldType)?.[1] || "Your text";
@@ -502,7 +536,7 @@
         font.disabled=upload(); color.disabled=false; typography.sync();
         const n=++seq, t=template(), a=t.areas[0];
         try {
-          const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.slice(0,3).toUpperCase() : sample.value);
+          const value=upload() ? (previewImage ? "sample" : "") : (kind.value==="monogram" ? sample.value.replace(/\s/g,"").slice(0,3).toUpperCase() : sample.value);
           const art = await PZ().renderArea(t,a,{customer_value:value},previewImage ? {customer_value:previewImage}: {},{pxPerInch:Math.min(100,600/Math.max(a.widthIn||1,a.heightIn||1)),guides:false});
           if (n!==seq) return;
           layer.width=art.width; layer.height=art.height; layer.getContext("2d").drawImage(art,0,0);artworkReady=true;position();
@@ -559,7 +593,7 @@
       };
       // Respond to image loading, drawer resizing and the mobile layout.
       const ro=new ResizeObserver(()=>{if(stage.isConnected)position();else ro.disconnect();});ro.observe(stage);
-      kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"AHM":"Avery";changed();});
+      kind.addEventListener("change",()=>{sample.value=kind.value==="monogram"?"ERI":"Avery";sample.maxLength=kind.value==="monogram"?3:40;changed();});
       placement.addEventListener("change",()=>{const match=["back","left","right","wrap","front"].find(v=>placement.value.toLowerCase().includes(v));if(match)view.value=match;changed();});
       for(const el of [view,font,color,fee,required])el.addEventListener("input",changed);
       function updatePrint(key,el) {
