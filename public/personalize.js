@@ -8,7 +8,7 @@
 //   • open(): the customer customizer (desktop, tablet and phone). Prices always come from the server.
 (() => {
   const API = "/api/personalize";
-  const FONT_WEIGHTS = { "Archivo Black": "400", "Alfa Slab One": "400", "Bebas Neue": "400", "Graduate": "400", "DM Serif Display": "400", "Yellowtail": "400", "Great Vibes": "400", "Pinyon Script": "400" };
+  const FONT_WEIGHTS = { "Abril Fatface":"400", "Baskervville":"400", "DM Serif Text":"400", "Forum":"400", "GFS Didot":"400", "Gilda Display":"400", "Italiana":"400", "Libre Caslon Display":"400", "Marcellus":"400", "Prata":"400", "Tenor Sans":"400", "Anton":"400", "Bungee":"400", "Staatliches":"400", "Archivo Black": "400", "Alfa Slab One": "400", "Bebas Neue": "400", "Graduate": "400", "DM Serif Display": "400", "Yellowtail": "400", "Great Vibes": "400", "Pinyon Script": "400" };
   const loadedFonts = new Map();
   const loadedScripts = new Map();
 
@@ -48,8 +48,21 @@
     if (!loadedFonts.has(family)) {
       const weight = FONT_WEIGHTS[family] || "700";
       const href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, "+")}:wght@${weight === "400" ? "400" : "400;700"}&display=swap`;
-      if (!document.querySelector(`link[data-font="${family}"]`)) document.head.append(el("link", { rel: "stylesheet", href, "data-font": family }));
-      loadedFonts.set(family, document.fonts.load(`${weight} 48px "${family}"`).catch(() => null).then(() => document.fonts.load(`${weight} 48px "${family}"`)).catch(() => null));
+      let link = document.querySelector(`link[data-font="${family}"]`);
+      const css = new Promise(resolve => {
+        if (link?.sheet) { resolve(); return; }
+        if (!link) {
+          link = el("link", { rel: "stylesheet", href, "data-font": family });
+          link.addEventListener("load", resolve, {once:true});
+          link.addEventListener("error", resolve, {once:true});
+          document.head.append(link);
+        } else {
+          link.addEventListener("load", resolve, {once:true});
+          link.addEventListener("error", resolve, {once:true});
+        }
+        setTimeout(resolve, 5000);
+      });
+      loadedFonts.set(family, css.then(() => document.fonts.load(`${weight} 48px "${family}"`)).catch(() => null));
     }
     return loadedFonts.get(family);
   }
@@ -319,6 +332,23 @@
     return new Blob([svg], { type: "image/svg+xml" });
   }
 
+  // Unit-square corners, normalized to the actual photo. Reject crossed or degenerate quads.
+  function validPhotoQuad(q) {
+    if (!Array.isArray(q) || q.length !== 4 || q.some(p=>!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x<0 || p.x>1 || p.y<0 || p.y>1)) return false;
+    return q.every((a,i)=>{const b=q[(i+1)%4],c=q[(i+2)%4];return (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)>=0.0001;});
+  }
+  function perspectiveMatrix(q, photoW, photoH, artW, artH) {
+    if (!validPhotoQuad(q) || ![photoW,photoH,artW,artH].every(v=>Number.isFinite(v)&&v>0)) return null;
+    const [p0,p1,p2,p3]=q.map(p=>({x:p.x*photoW,y:p.y*photoH}));
+    const sx=p0.x-p1.x+p2.x-p3.x, sy=p0.y-p1.y+p2.y-p3.y;
+    const dx1=p1.x-p2.x,dx2=p3.x-p2.x,dy1=p1.y-p2.y,dy2=p3.y-p2.y;
+    const det=dx1*dy2-dx2*dy1;
+    if(Math.abs(det)<1e-9)return null;
+    const g=(sx*dy2-dx2*sy)/det, h=(dx1*sy-sx*dy1)/det;
+    const a=p1.x-p0.x+g*p1.x,b=p3.x-p0.x+h*p3.x,d=p1.y-p0.y+g*p1.y,e=p3.y-p0.y+h*p3.y;
+    return [a/artW,d/artW,0,g/artW,b/artH,e/artH,0,h/artH,0,0,1,0,p0.x,p0.y,0,1];
+  }
+
   // ---------- previews on the product ----------
   async function engineReady() {
     if (window.StudioMockup) return;
@@ -328,6 +358,23 @@
   // Mockup Generator template (realistic) when there is one for this view and color, else the photo + area box.
   async function previewCanvas({ config, view, color, colorHex, photoUrl, areaCanvases, maxSide = 900 }) {
     const areasHere = config.template.areas.filter((a) => (a.view || "front") === view && areaCanvases[a.id]);
+    // A hand-aligned perspective is calibrated to a specific finished photo, not a blank supplier template.
+    const photo = (config.perspectivePhotos || []).find(p=>areasHere.length && areasHere.every(a=>String(a.photoMockupId)===p.id && validPhotoQuad(a.photoQuad)) && (!p.color || !color || String(p.color).toLowerCase()===String(color).toLowerCase()));
+    if(photo) {
+      try {
+        const base=await loadImage(photo.url).catch(()=>loadImage(photo.url,false));
+        await engineReady();
+        const W=Math.min(maxSide,base.naturalWidth),H=Math.max(1,Math.round(W*base.naturalHeight/base.naturalWidth));
+        const c=document.createElement("canvas");c.width=W;c.height=H;
+        const ctx=c.getContext("2d");ctx.drawImage(base,0,0,W,H);
+        const areas=areasHere.filter(a=>String(a.photoMockupId)===photo.id && validPhotoQuad(a.photoQuad));
+        for(const a of areas) {
+          const pts=a.photoQuad.map(p=>({x:p.x*W,y:p.y*H}));
+          window.StudioMockup.meshDraw(ctx,areaCanvases[a.id],window.StudioMockup.homography(pts),20);
+        }
+        return {canvas:c,mode:"overlay"};
+      } catch { /* unavailable calibrated image: use the existing preview fallback */ }
+    }
     const candidates = config.views.filter((v) => (v.view || "front") === view);
     const tpl = candidates.find((v) => String(v.color || "").toLowerCase() === String(color || "").toLowerCase()) || candidates.find((v) => v.template.settings?.productColor?.enabled) || null;
     if (tpl && areasHere.length) {
@@ -746,5 +793,5 @@
     return dialog;
   }
 
-  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf };
+  window.IconicPersonalize = { status, attach, open, renderArea, secureUpload, decrypt, pngWithDpi, pdfFromCanvas, svgForArea, ensureFont, loadScript, formatDate, areaContent, styleFor, canvasBlob, previewCanvas, kindOf, validPhotoQuad, perspectiveMatrix };
 })();
