@@ -384,7 +384,11 @@
     const groups=PZ().MONOGRAM_GROUPS||[["All styles",PZ().MONOGRAM_STYLES.map(([id])=>id)]];
     const stylesById=new Map(PZ().MONOGRAM_STYLES);
     const ordered=groups.flatMap(([label,ids])=>ids.map(id=>[id,stylesById.get(id)]));
-    const style=h("select",{"aria-label":"Monogram style"},groups.map(([label,ids])=>h("optgroup",{label},ids.map(id=>h("option",{value:id,text:stylesById.get(id)})))));
+    const retired=stylesById.has(state.monogramStyle)&&!ordered.some(([id])=>id===state.monogramStyle);
+    const style=h("select",{"aria-label":"Monogram style"},
+      retired?h("option",{value:state.monogramStyle,disabled:true,text:"Previously saved style (retired)"}):null,
+      groups.map(([label,ids])=>h("optgroup",{label},ids.map(id=>h("option",{value:id,text:stylesById.get(id)})))));
+
     style.value=state.monogramStyle;
     const choices=ordered.map(([id,label])=>{
       const canvas=h("canvas",{width:160,height:104,"aria-hidden":"true"});

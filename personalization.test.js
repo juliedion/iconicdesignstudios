@@ -628,7 +628,7 @@ test("monogram styles produce distinct layouts, including shorter samples and le
   const visible=R.MONOGRAM_GROUPS.flatMap(g=>g[1]);
   const all=visible.map(monogramStyle=>trace({layout:"monogram",monogramStyle},"JDA"));
   assert.equal(new Set(all).size,visible.length);
-  for(const [old] of R.MONOGRAM_STYLES){const canonical=R.premiumMonogramStyle(old);assert.ok(visible.includes(canonical),old);assert.equal(trace({layout:"monogram",monogramStyle:old},"JDA"),trace({layout:"monogram",monogramStyle:canonical},"JDA"));}
+  for(const [old] of R.MONOGRAM_STYLES){const canonical=R.premiumMonogramStyle(old);assert.ok(R.MONOGRAM_STYLES.some(([id])=>id===canonical),old);assert.equal(trace({layout:"monogram",monogramStyle:old},"JDA"),trace({layout:"monogram",monogramStyle:canonical},"JDA"));}
   assert.notEqual(trace({layout:"monogram",monogramStyle:"stacked"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
   assert.notEqual(trace({layout:"monogram",monogramStyle:"diamond"},"ER"),trace({layout:"monogram",monogramStyle:"straight"},"ER"));
   assert.equal(trace({layout:"stack",monogramStyle:"stacked"},"ERI"),trace({layout:"monogram",monogramStyle:"stacked"},"ERI"));
@@ -713,7 +713,7 @@ test("heirloom presets are categorized, keep two- and three-letter initials and 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
   const R=context.window.IconicPersonalize;
   assert.equal(R.HEIRLOOM_MONOGRAMS.length,24);
-  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,47);
+  assert.equal(new Set(R.MONOGRAM_GROUPS.flatMap(g=>g[1])).size,29);
   assert.equal(R.PREMIUM_MONOGRAMS.length,45);
   for(const style of R.PREMIUM_MONOGRAMS)for(const value of ["JD","JDA","IWI","QXZ","WWW"]){
     const a={id:"sample",label:style,layout:"monogram",monogramStyle:style,widthIn:3,heightIn:2,defaults:{font:R.MONOGRAM_FONTS[style]||"Georgia",color:"#85274e"}};
@@ -764,4 +764,28 @@ test("approved JDA cipher artwork uses the original traced silhouette in both pr
     assert.equal(trace.join(""),pathData.match(/[MLZ]/g).join(""));
   }
   assert.equal(shapes.size,5);
+});
+
+
+test("owner-retired monograms are excluded from all picker groups without deleting saved artwork",()=>{
+  const vm=require("node:vm"),context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"public/personalize.js"),"utf8"),context);
+  const R=context.window.IconicPersonalize;
+  const retired=["Fleur de Paris","Arabesque interlace","Calligraphic stack","Élan","Regency","Prima","Gothic revival","Florentine cartouche","Adorned initials","Filigree","Royal cameo","Botanical garland","Fleur interlace","Oval cameo","Modern seal","Diamond emblem","Estate crest","Deco architectural"];
+  const visible=R.MONOGRAM_GROUPS.flatMap(g=>g[1]);
+  const labels=new Map(R.MONOGRAM_STYLES);
+  for(const label of retired){
+    const ids=R.MONOGRAM_STYLES.filter(([,name])=>name===label).map(([id])=>id);
+    assert.equal(ids.length,1,label);
+    const id=ids[0];
+    assert.ok(!visible.includes(id),label);
+    assert.ok(R.PREMIUM_PRESETS[id],label);
+    assert.equal(P.cleanTemplate({name:"Existing product",areas:[{layout:"monogram",monogramStyle:id}]}).areas[0].monogramStyle,id);
+  }
+  assert.equal(visible.length,29);
+  assert.equal(new Set(visible).size,29);
+  assert.ok(R.MONOGRAM_GROUPS.every(([,ids])=>ids.length>0));
+  assert.equal(R.MONOGRAM_GROUPS[0][0],"Bespoke heirloom");
+  assert.equal(R.MONOGRAM_GROUPS[0][1].length,5);
+  assert.ok(visible.every(id=>!retired.includes(labels.get(id))));
 });
