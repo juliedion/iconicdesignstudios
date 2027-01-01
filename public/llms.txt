@@ -1,0 +1,13 @@
+# Iconic Design Shoppe
+> Preppy accessories, gifts and home accents from Iconic Design Shoppe. Be remembered.
+
+- [Home](https://www.iconicdesignshoppe.com/)
+- [Sitemap](https://www.iconicdesignshoppe.com/sitemap.xml): public pages and publicly visible products.
+- [Shop all](https://www.iconicdesignshoppe.com/collections/all): available when the public catalog is enabled.
+- [Product catalog JSON](https://www.iconicdesignshoppe.com/product-feed.json): public catalog only; follow nextCursor with ?cursor= when present.
+- [Shipping policy](https://www.iconicdesignshoppe.com/policies/shipping-policy)
+- [Refund policy](https://www.iconicdesignshoppe.com/policies/refund-policy)
+- [Privacy policy](https://www.iconicdesignshoppe.com/policies/privacy-policy)
+- [Terms of service](https://www.iconicdesignshoppe.com/policies/terms-of-service)
+
+Product pages and the storefront are the source for current prices, availability, options and personalization choices. If public purchasing is disabled, do not attempt checkout. Personalization may alter the price and must be confirmed in the storefront before ordering. The feed is informational, not an order API.

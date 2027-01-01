@@ -36,6 +36,7 @@ const PUBLIC_FILES = new Map([
   ["/iconic-studios-logo.png", "iconic-studios-logo.png"],
   ["/og-image.png", "og-image.png"],
   ["/robots.txt", "robots.txt"],
+  ["/llms.txt", "llms.txt"],
   ["/brand/iconic-design-studios-wordmark-navy.png", "brand/iconic-design-studios-wordmark-navy.png"],
   ["/brand/iconic-design-studios-wordmark-white.png", "brand/iconic-design-studios-wordmark-white.png"],
   ["/brand/iconic-design-shoppe-wordmark-navy.png", "brand/iconic-design-shoppe-wordmark-navy.png"],
@@ -129,6 +130,17 @@ const CATALOG_QUERY = `query StoreCatalog($productCursor: String, $collectionCur
   collections(first: 100, after: $collectionCursor, sortKey: TITLE) {
     nodes { id title handle description }
     pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+const DISCOVERY_PRODUCT_QUERY = `query DiscoveryProduct($handle: String!) {
+  product(handle: $handle) {
+    title handle description productType availableForSale
+    seo { title description }
+    featuredImage { url altText }
+    images(first: 5) { nodes { url altText } }
+    priceRange { minVariantPrice { amount currencyCode } maxVariantPrice { amount currencyCode } }
+    variants(first: 100) { nodes { id title availableForSale price { amount currencyCode } selectedOptions { name value } } pageInfo { hasNextPage } }
   }
 }`;
 
@@ -273,6 +285,42 @@ async function handleApi(request, response, url, env, fetchImpl) {
   if (url.pathname === "/api/personalize" || url.pathname.startsWith("/api/personalize/")) {
     const { handlePersonalizePublic } = require("./studio/personalization-api");
     return handlePersonalizePublic(request, response, url, env, fetchImpl);
+  }
+
+  if (url.pathname === "/api/discovery") {
+    if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
+    // Deliberately ignore authentication: this is the public view, even for the Studio owner.
+    const shop = await storefrontAccess.access({ headers: {} }, env);
+    const { describeProduct, renderProductPage } = require("./discovery");
+    if (url.searchParams.get("kind") === "feed") {
+      if (!shop.catalogPublic) return sendJson(response, 404, { error: "Public catalog is not available." });
+      const data = await shopifyRequest(env, fetchImpl, CATALOG_QUERY, { productCursor: url.searchParams.get("cursor") || null, collectionCursor: null });
+      return sendJson(response, 200, {
+        store: "Iconic Design Shoppe", catalogOnly: !shop.open,
+        products: data.products.nodes.filter((p) => p.featuredImage?.url || p.images?.nodes?.length).map((p) => describeProduct(p, shop.open)),
+        nextCursor: data.products.pageInfo.hasNextPage ? data.products.pageInfo.endCursor : null
+      });
+    }
+    const handle = url.searchParams.get("handle") || "";
+    if (!/^[a-z0-9][a-z0-9-]{0,254}$/i.test(handle)) throw new HttpError(404, "Not found.");
+    const shell = await readFile(path.join(PUBLIC_ROOT, "index.html"), "utf8");
+    const headers = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+    if (!shop.catalogPublic) {
+      response.writeHead(200, { ...headers, "X-Robots-Tag": "noindex, nofollow" });
+      return response.end(request.method === "HEAD" ? undefined : shell);
+    }
+    let data;
+    try { data = await shopifyRequest(env, fetchImpl, DISCOVERY_PRODUCT_QUERY, { handle }); }
+    catch {
+      response.writeHead(503, { ...headers, "Retry-After": "60", "X-Robots-Tag": "noindex" });
+      return response.end(request.method === "HEAD" ? undefined : shell);
+    }
+    if (!data.product || !(data.product.featuredImage?.url || data.product.images?.nodes?.length)) {
+      response.writeHead(404, { ...headers, "X-Robots-Tag": "noindex" });
+      return response.end(request.method === "HEAD" ? undefined : shell);
+    }
+    response.writeHead(200, headers);
+    return response.end(request.method === "HEAD" ? undefined : renderProductPage(shell, data.product, shop.open));
   }
 
   if (request.method === "GET" && url.pathname === "/api/status") {
@@ -432,6 +480,14 @@ function createServer({ env = process.env, fetchImpl = fetch } = {}) {
     try {
       if (url.pathname === "/api/studio" || url.pathname.startsWith("/api/studio/")) {
         await handleStudioRequest(request, response, url, env, fetchImpl);
+        return;
+      }
+      const discoveryMatch = /^\/products\/([a-z0-9-]+)\/?$/i.exec(url.pathname);
+      if (discoveryMatch || url.pathname === "/product-feed.json") {
+        url.searchParams.set("kind", discoveryMatch ? "product" : "feed");
+        if (discoveryMatch) url.searchParams.set("handle", discoveryMatch[1]);
+        url.pathname = "/api/discovery";
+        await handleApi(request, response, url, env, fetchImpl);
         return;
       }
       if (url.pathname.startsWith("/api/")) {

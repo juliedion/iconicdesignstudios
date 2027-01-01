@@ -4,6 +4,10 @@
   "outputDirectory": "public",
   "rewrites": [
     {
+      "source": "/product-feed.json",
+      "destination": "/api/discovery?kind=feed"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },
@@ -97,7 +101,7 @@
     },
     {
       "source": "/products/:handle",
-      "destination": "/index.html"
+      "destination": "/api/discovery?kind=product&handle=:handle"
     },
     {
       "source": "/collections/:slug",
@@ -164,5 +168,10 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/discovery.js": {
+      "includeFiles": "public/index.html"
+    }
+  }
 }
