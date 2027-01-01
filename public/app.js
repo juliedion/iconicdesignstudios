@@ -623,23 +623,29 @@ function showDialogImage(index) {
 }
 
 function productStructuredData(product) {
-  return {
+  const data = {
     "@context": "https://schema.org",
     "@type": "Product",
     name: product.title,
-    description: product.seoDescription || product.description || "",
+    description: product.description || product.seoDescription || "",
     image: product.images.slice(0, 5).map((image) => image.url),
     brand: { "@type": "Brand", name: SITE_NAME },
-    url: SITE_ORIGIN + productPath(product),
-    offers: {
-      "@type": "AggregateOffer",
-      priceCurrency: product.currency,
-      lowPrice: product.price.toFixed(2),
-      highPrice: product.maxPrice.toFixed(2),
-      offerCount: product.variants.length || 1,
-      availability: !canPurchase() || product.available === false ? "https://schema.org/OutOfStock" : "https://schema.org/InStock"
-    }
+    url: SITE_ORIGIN + productPath(product)
   };
+  if (product.productType) data.category = product.productType;
+  // Match server-rendered discovery markup; private preview and catalog-only mode are not public purchasing offers.
+  if (shopMode === "open" && product.variants.length && product.variants.every((variant) => Number.isFinite(variant.price) && variant.currency === product.variants[0].currency)) {
+    data.offers = {
+      "@type": "AggregateOffer",
+      url: data.url,
+      priceCurrency: product.variants[0].currency,
+      lowPrice: Math.min(...product.variants.map((variant) => variant.price)).toFixed(2),
+      highPrice: Math.max(...product.variants.map((variant) => variant.price)).toFixed(2),
+      offerCount: product.variants.length,
+      availability: product.variants.some((variant) => variant.available) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock"
+    };
+  }
+  return data;
 }
 
 function openProduct(productId, updateHistory = true) {
