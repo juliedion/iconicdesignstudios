@@ -464,7 +464,7 @@ function setStructuredData(id, data) {
 function listMeta(list) {
   return {
     title: list.slug === "all" ? `Shop all — ${SITE_NAME}` : `${list.name} — ${SITE_NAME}`,
-    description: `${list.intro} Made to order with free standard US shipping.`.slice(0, 300),
+    description: `${list.intro} Complimentary US shipping on select products. Other shipping rates are calculated at checkout.`.slice(0, 300),
     image: list.image && list.image.startsWith("http") ? sized(list.image, 1200) : null
   };
 }
